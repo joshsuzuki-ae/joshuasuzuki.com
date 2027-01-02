@@ -18,7 +18,7 @@ import { hasExchange, mateOf, planFor, givenAt, keptAt } from "../layers/handoff
 // Yards from the camera to his middle through the exchange (`meet`), as
 // he goes by on a screen (`pass`), the furthest he is moved, and how fast.
 export const MESH_ROOM = Object.freeze({
-  meet: 1.3, pass: 1.45, most: 1.05, passMost: 1.4,
+  meet: 1.3, pass: 1.6, most: 1.05, passMost: 1.5,
   lag: 0.3, // furthest a crossing back is held short of the middle for the exchange
   short: 0.2, // how far short of the middle he takes it
   lead: 0.2, // how far on along his way one beside the quarterback takes it
@@ -74,7 +74,7 @@ export function layRoom(X, cx = 0, cy = 0.15, k = 1, o = {}) {
   const lag = X.style === "cross" ? clamp(along + R.short * k, 0, R.lag * k) : -R.lead * k;
   const x = X.mx - cx - hx * lag, y = X.my - cy - hy * lag;
   // Square to his way, on the side he passes.
-  let c = x * -hy + y * hx;
+  const c = x * -hy + y * hx;
   let nx = -hy * Math.sign(c || 1), ny = hx * Math.sign(c || 1);
   if (Math.abs(c) < 0.15) { nx = X.style === "cross" ? 0 : X.from; ny = X.style === "cross" ? 1 : 0.3; }
   // Upfield more than aside, so the exchange stays in the picture.
@@ -193,10 +193,10 @@ export function withMeshRoom(lanes) {
     if (ry < 0 && closing > 0.5) { const u = Math.min(0.8, -ry / closing); meet = l + rvx * side * u; soon = ry + closing * u; }
     if (Math.abs(soon) > 6 || meet > r + 1) return;
     // Beside the camera the whole room; past it he drifts home.
-    const near = ry < 0 ? 1 - smooth(1.2, 5.5, -ry / k) : 1 - smooth(0.6, 4.2, ry / k);
+    const near = ry < 0 ? 1 - smooth(1.2, 5.5, -ry / k) : 1 - smooth(1.5, 5.5, ry / k);
     const want = clamp(r - Math.min(l, meet), 0, R.passMost * k) * near * smooth(0, 0.3, t) * (took ? 1 : going) * (1 - smooth(1.2, 2.2, -l / k));
     let far = want;
-    if (ry > 0.6 * k && !fresh) far = Math.min(far, Math.max(0, o.x * side));
+    if (ry > 1.5 * k && !fresh) far = Math.min(far, Math.max(0, o.x * side));
     if (p.block && p.block.engaged) far = 0;
     G.x = side * far;
   }
@@ -228,8 +228,8 @@ export function withMeshRoom(lanes) {
     if (s.phase === "dead") { G.x = G.y = 0; }
     if (fresh) { o.x = G.x; o.y = G.y; o.vx = o.vy = 0; }
     else if (dt > 0) {
-      const R = MESH_ROOM, now = Math.hypot(o.x, o.y), out = Math.hypot(G.x, G.y) > now || away > 0 && away < 1;
-      let most = G.hurry ? R.hurry : out ? (kind === "screen" ? 4 : R.out) : kind === "screen" ? 2.2 : R.home;
+      const R = MESH_ROOM, now = Math.hypot(o.x, o.y), out = Math.hypot(G.x, G.y) > now;
+      let most = G.hurry ? R.hurry : out ? (kind === "screen" ? 4 : R.out) : kind === "screen" ? 1.8 : R.home;
       if (G.hurry && s.throwInfo && s.throwInfo.targetId === id && s.ball && s.ball.T > 0) most = Math.max(most, Math.min(8, now / Math.max(0.08, s.throwInfo.t + s.ball.T * 0.7 - t)));
       follow(o, G.x, G.y, most * k, (G.hurry ? 45 : kind === "screen" ? 24 : R.grip) * k, dt);
       if (!G.x && !G.y && Math.hypot(o.x, o.y) < 2e-3 && Math.hypot(o.vx, o.vy) < 0.05) o.x = o.y = o.vx = o.vy = 0;
@@ -239,6 +239,7 @@ export function withMeshRoom(lanes) {
     if (!took) return;
     it.x += o.x; it.y += o.y;
     // His legs run the way he is drawn going.
+    if (s.phase === "dead" || it.v) return;
     const v = it.joltV;
     it.joltV = [(v ? v[0] : pvx) + o.vx, (v ? v[1] : pvy) + o.vy];
   }

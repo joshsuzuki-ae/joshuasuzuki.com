@@ -8,7 +8,7 @@ import { clamp, smooth, wrap } from "../locomotion/math.js";
 import { liveEyes } from "./room.js";
 
 // Yards from the camera to the middle of a chest or helmet.
-export const BYSTANDER = Object.freeze({ room: 1.05, soft: 0.4, ahead: 0.3, most: 1.1, out: 3.5, back: 1.5, accel: 18, rise: 0.4, turn: 3 });
+export const BYSTANDER = Object.freeze({ room: 1.15, soft: 0.4, ahead: 0.3, most: 1.1, out: 3.5, back: 1.5, accel: 18, rise: 0.4, turn: 3 });
 
 const hyp = Math.hypot;
 const eased = (d) => {

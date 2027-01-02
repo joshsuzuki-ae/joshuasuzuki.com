@@ -30,7 +30,7 @@ export default function create() {
   const mem = { kept: -1, old: false, due: 0 }, elbows = { b: [null, null], dt: 0 }, head = { yaw: 0, pitch: 0 };
   let X = null, of = null, on = false, over = false, fresh = true, t = 0, lastT = 0;
   let given = -1, kept = -1, D = 0, steer = 0, steerW = 0, arms = 0, shut = 0, twist = 0, free = 1, quit = false, reach = 0;
-  const from = [0, 0, 0];
+  const from = [0, 0, 0], lensAt = [0, 0, 0];
   let seen = false;
 
   const reset = () => {
@@ -78,7 +78,7 @@ export default function create() {
       else if (kept >= 0) want *= 1 - smooth(Math.max(kept, D) + TAKE.fold, Math.max(kept, D) + TAKE.drop, t);
       want *= free;
       arms = first ? want : arms + clamp(want - arms, -dt / 0.25, dt / 0.2);
-      const close = give ? smooth(D + 0.02, D + TAKE.arrive + 0.08, t) : kept >= 0 ? smooth(D - 0.05, D + 0.15, t) : 0;
+      const close = give ? Math.max(0.35, smooth(D - 0.05, D + TAKE.arrive, t)) : kept >= 0 ? smooth(D - 0.15, D + 0.15, t) : 0.35 * smooth(X.T - 0.15, X.T, t);
       shut = first ? close : shut + clamp(close - shut, -dt / 0.15, dt / 0.12);
       if (arms > 0.3 && !busy) m.layer = "handoff";
 
@@ -89,8 +89,8 @@ export default function create() {
         const v = I.speed / (F.scale || 1), cross = X.style === "cross";
         let goal = bearing(X.dx, X.dy);
         goal = lerp(goal, near(bearing(I.vx, I.vy), goal), smooth(1, 2.5, v) * 0.75);
-        const most = cross ? 2.0 : 1.5, open = given >= 0 ? 1 - smooth(D + 0.1, D + 0.6, t) : kept >= 0 ? 1 - smooth(D, D + 0.45, t) : 1;
-        goal = DOWNFIELD + clamp(goal + X.near * 0.25 * open, -most, most);
+        const most = cross ? 1.9 : 1.1, open = given >= 0 ? 1 - smooth(D + 0.1, D + 0.6, t) : kept >= 0 ? 1 - smooth(D, D + 0.45, t) : 1;
+        goal = DOWNFIELD + clamp(goal + X.near * (cross ? 0.2 : 0.1) * open, -most, most);
         steer = first || steerW <= dt / 0.3 + 1e-9 ? goal : steer + clamp(wrap(goal - steer) * damp(0.08, dt), -6 * dt, 6 * dt);
         I.face += wrap(steer - I.face) * smooth(0, 1, steerW);
       } else if (hit) steerW = 0;
@@ -132,16 +132,17 @@ export default function create() {
   };
 
   function pose(b, F, dt, size, w, first, has) {
-    const { sk, pose: B, fk } = b, z = sizeOf(sk), L = z.arm, sg = X.near, eye = F.lens && Math.hypot(F.lens.x - F.eye[0], F.lens.y - F.eye[1]) < 2 ? [F.lens.x, F.lens.y, F.lens.z] : F.eye;
+    const { sk, pose: B, fk } = b, z = sizeOf(sk), L = z.arm, sg = X.near, eye = F.eye;
     elbows.dt = dt;
     if (first) elbows.b[0] = elbows.b[1] = null;
     // Chest opened toward the quarterback.
-    const to = toLocal(b.frame, eye), m0 = midOf(fk), off = wrap(Math.atan2(to[0] - m0[0], to[2] - m0[2]) - chestYaw(fk));
+    if (F.lens && Math.hypot(F.lens.x - eye[0], F.lens.y - eye[1]) < 2) { lensAt[0] = F.lens.x; lensAt[1] = F.lens.y; lensAt[2] = F.lens.z; } else { lensAt[0] = eye[0]; lensAt[1] = eye[1]; lensAt[2] = eye[2]; }
+    const to = toLocal(b.frame, lensAt), m0 = midOf(fk), off = wrap(Math.atan2(to[0] - m0[0], to[2] - m0[2]) - chestYaw(fk));
     const side = off * sg < -2.2 ? off + sg * 2 * Math.PI : off;
-    const tw = clamp(side * 0.55, -0.65, 0.65) * (1 - 0.6 * (given >= 0 || kept >= 0 ? smooth(D + 0.1, D + 0.6, t) : 0));
+    const lim = X.style === "cross" ? 0.6 : 0.45, tw = clamp(side * 0.5, -lim, lim) * (1 - 0.6 * (given >= 0 || kept >= 0 ? smooth(D + 0.1, D + 0.6, t) : 0));
     twist = first ? tw : twist + clamp((tw - twist) * damp(0.08, dt), -3.5 * dt, 3.5 * dt);
     bendTrunk(sk, B, fk, twist * w, (0.03 + 0.1 * shut) * w, 0);
-    const look = given >= 0 || kept >= 0 ? 1 - smooth(D, D + 0.4, t) : 1, ly = clamp((side - twist) * 0.7, -0.9, 0.9) * look, lp = 0.1 + 0.3 * look;
+    const look = given >= 0 || kept >= 0 ? 1 - smooth(D, D + 0.4, t) : 1, ly = clamp((side - twist) * 0.7, -0.9, 0.9) * look, lp = 0.1 + 0.2 * look;
     if (first) { head.yaw = ly; head.pitch = lp; }
     else { head.yaw += clamp((ly - head.yaw) * damp(0.06, dt), -4 * dt, 4 * dt); head.pitch += (lp - head.pitch) * damp(0.06, dt); }
     layHead(sk, B, fk, head, w * 0.8);
@@ -159,16 +160,16 @@ export default function create() {
     const out = given >= 0 ? 1 - smooth(D + 0.04, D + TAKE.arrive + 0.1, t) : kept >= 0 ? 0 : smooth(X.T - 0.3, X.T - 0.05, t);
     reach = first ? out : reach + clamp(out - reach, -dt / 0.2, dt / 0.2);
     if (reach > 0) {
-      const d = sub(toLocal(b.frame, seen ? from : eye), c), n = Math.hypot(d[0], d[2]) || 1, r = Math.min(n, 0.16 * L) * reach;
+      const d = sub(toLocal(b.frame, seen ? from : lensAt), c), n = Math.hypot(d[0], d[2]) || 1, r = Math.min(n, 0.16 * L) * reach;
       c = [c[0] + (d[0] / n) * r, c[1] + 0.03 * L * reach, c[2] + (d[2] / n) * r];
     }
     const had = has ? { c: P(fk, 27), q: Q(fk, 27), wrist: P(fk, sk.sides[1].hand), hq: Q(fk, sk.sides[1].hand), pole: poleOf(sk, fk, 1) } : null;
     const top = sg > 0 ? 0 : 1, low = 1 - top, gap = 1 - shut;
     // Near arm on top, elbow high and forearm across the chest; far arm beneath.
-    const tc = add(c, V([-sg * 0.05 * L * gap, 0.26 * L * gap, -0.04 * L * gap]));
+    const tc = add(c, V([-sg * 0.05 * L * gap, 0.2 * L * gap, -0.04 * L * gap]));
     const th = handOn(sk, top, tc, V([sg * 0.35, 1, -0.35]), V([-sg, -0.1, 0.5]), size);
-    const tp = V([sg * 1.2, lerp(0.35, -0.4, shut), lerp(-0.3, -0.1, shut)]);
-    const lc = add(c, V([-sg * 0.05 * L * gap, -0.22 * L * gap, 0]));
+    const tp = V([sg * 1.1, lerp(0.15, -0.6, shut), lerp(-0.3, -0.2, shut)]);
+    const lc = add(c, V([-sg * 0.05 * L * gap, -0.16 * L * gap, 0]));
     const lh = handOn(sk, low, lc, V([-sg * 0.3, -0.9, 0.3]), V([sg, 0.1, 0.4]), size);
     const lpole = V([-sg * 0.5, -0.85, -0.2]);
     const curl = -0.05 + 0.3 * shut;
