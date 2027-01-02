@@ -14,8 +14,10 @@ export const ORDER = {
   on: true,
   room: 1.25, // yards two runners keep between their middles
   rub: 1.05, // and two who cross by design
+  under: 1.6, // and a flat route going under a teammate
   mesh: 1.5, // yards the high mesh crosser runs over the low one
   spot: 2.6, // yards between two finishes
+  slide: 2.2, // yards a settled man keeps off a teammate he slides toward
   lane: 3.2, // yards between two men running the same way
   twin: 4, // and when motion put one of them on the other's route
   most: 3, // furthest a finish or lane moves
@@ -24,11 +26,13 @@ export const ORDER = {
   waits: [0.15, 0.3, 0.45, 0.6],
   eases: [0.9, 0.82],
   shifts: [0.8, 1.3, 1.9, 2.6],
-  tries: 6,
+  tries: 3,
+  rounds: 2,
   waitCost: 4, // what a second held costs, beside a yard off his line
   easeCost: 10,
   hit: 25,
   live: 2.4, // seconds looked at when a sitter runs on
+  apart: 1.6, // seconds apart two men may pass one place and still be looked at
 };
 
 const H = 0.1;
@@ -179,7 +183,9 @@ function moveEnd(r, kit, dx, dy, last) {
 
 // The stretch of a route run after its first break.
 function laneOf(r) {
-  const L = mainLeg(r);
+  let L = mainLeg(r);
+  // (Of a long route, the stretch that gets run.)
+  if (L.d0 > 22) L = r.route.run.legs.find((q) => q.d0 + q.l > 26) || L;
   if (L.l < 6) return null;
   return L;
 }
@@ -339,11 +345,17 @@ export function firstOf(a, b, lead, t, kit, moved) {
   const pa = !!a.route.run.pre;
   const pb = !!b.route.run.pre;
   if (pa !== pb) return pa ? 0 : 1;
+  // A flat route off the line goes under the man releasing upfield.
+  const fa = ARCS.has(a.route.key);
+  if (t < 2.2 && fa !== ARCS.has(b.route.key)) return fa ? 1 : 0;
   // Out of a bunch or a stack the man in front releases first.
   if (t < 1.8 && gap(a.x, a.y, b.x, b.y) < ORDER.bunch) {
-    if (Math.abs(a.y - b.y) > 0.4) return a.y > b.y ? 0 : 1;
     const ra = kit.rank(a);
     const rb = kit.rank(b);
+    // Unless the man in front crosses the other's stem: he goes under it.
+    const ca = CROSS.has(a.route.key);
+    if (ca !== CROSS.has(b.route.key) && ra !== rb) return ra < rb ? 0 : 1;
+    if (Math.abs(a.y - b.y) > 0.4) return a.y > b.y ? 0 : 1;
     if (ra !== rb) return ra < rb ? 0 : 1;
     if (a === moved || b === moved) return a === moved ? 1 : 0;
   }
@@ -359,7 +371,42 @@ export function firstOf(a, b, lead, t, kit, moved) {
 function roomFor(a, b) {
   const ka = a.route.key;
   const kb = b.route.key;
-  return (MESH[ka] && MESH[kb]) || (gap(a.x, a.y, b.x, b.y) < ORDER.bunch && (ARCS.has(ka) || ARCS.has(kb) || CROSS.has(ka) || CROSS.has(kb))) ? ORDER.rub : ORDER.room;
+  // (He needs a little more of it, with the line in his way.)
+  if (ARCS.has(ka) !== ARCS.has(kb) && gap(a.x, a.y, b.x, b.y) < 6) return ORDER.under;
+  return (MESH[ka] && MESH[kb]) || (gap(a.x, a.y, b.x, b.y) < ORDER.bunch && (CROSS.has(ka) || CROSS.has(kb))) ? ORDER.rub : ORDER.room;
+}
+
+// Whether two men's legs come within `room` of each other at about the
+// same time, by a rough guess from the yards run.
+function mayMeet(a, b, room) {
+  const A = a.route.run;
+  const B = b.route.run;
+  if (A.pre || B.pre || a.jetSnap || b.jetSnap) return true;
+  const lag = (a.startAt || 0) - (b.startAt || 0);
+  const lim = ORDER.span * 8;
+  const m = room + 1.5;
+  for (const P of A.legs) {
+    if (P.d0 > lim) break;
+    const lp = Math.min(P.l, lim - P.d0);
+    for (const Q of B.legs) {
+      if (Q.d0 > lim) break;
+      if (Math.min(P.ax, P.bx) - m > Math.max(Q.ax, Q.bx) || Math.min(Q.ax, Q.bx) - m > Math.max(P.ax, P.bx)) continue;
+      if (Math.min(P.ay, P.by) - m > Math.max(Q.ay, Q.by) || Math.min(Q.ay, Q.by) - m > Math.max(P.ay, P.by)) continue;
+      for (let s = 0; s < lp + 2; s += 2) {
+        const u = Math.min(s, lp);
+        const x = P.ax + P.ux * u;
+        const y = P.ay + P.uy * u;
+        const w = clamp((x - Q.ax) * Q.ux + (y - Q.ay) * Q.uy, 0, Q.l);
+        const dx = Q.ax + Q.ux * w - x;
+        const dy = Q.ay + Q.uy * w - y;
+        if (dx * dx + dy * dy > m * m) continue;
+        const dt = lag + (P.d0 + u - Q.d0 - w) / 7.5;
+        // A man who has stopped stays there.
+        if (Math.abs(dt) < ORDER.apart || (dt > 0 && Q.end && w >= Q.l - 2) || (dt < 0 && P.end && u >= P.l - 2)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function boxOf(r) {
@@ -403,18 +450,22 @@ export function orderRoutes(state, kit) {
       const B = boxes[j];
       if (A[0] < B[1] && B[0] < A[1] && A[2] < B[3] && B[2] < A[3]) {
         const room = roomFor(rs[i], rs[j]);
-        pairs.push({ i, j, room, slack: slackOf(rs[i], rs[j], n, room) });
+        if (!mayMeet(rs[i], rs[j], room)) continue;
+        pairs.push({ i, j, room, slack: slackOf(rs[i], rs[j], n, room), A: null, B: null });
       }
     }
   }
   for (const p of pairs) for (const k of [p.i, p.j]) if (!M[k].T) M[k].T = kit.track(rs[k], 0, n);
   const W = { M, pairs, n, kit, moved };
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < ORDER.rounds; round++) {
     let any = false;
     for (const p of pairs) {
+      // Looked at already as they now run.
+      if (p.A === M[p.i].T && p.B === M[p.j].T) continue;
       const c = nearest(M[p.i].T.at, M[p.j].T.at, 2, n, p.slack);
-      if (c.d >= p.room) continue;
-      if (settle(W, p, c, changed)) any = true;
+      if (c.d < p.room && settle(W, p, c, changed)) any = true;
+      p.A = M[p.i].T;
+      p.B = M[p.j].T;
     }
     if (!any) break;
   }
@@ -590,7 +641,9 @@ function giveWay(W, k, o, c, crosses, lead) {
   for (const cd of cands) {
     if (tried >= ORDER.tries) break;
     if (cd.own >= bestCost) continue;
-    for (const alt of cd.m && !ending ? (L.kind === "square" || dot > 0.7 ? [true, false] : [false, true]) : [false]) {
+    const whole = L.kind === "square" || dot > 0.7;
+    const ways = !cd.m || ending ? [false] : tried + 1 < ORDER.tries ? [whole, !whole] : [whole];
+    for (const alt of ways) {
       apply(cd, alt);
       const V = kit.track(r, 0, n);
       const hit = costOf(W, k, V);
@@ -634,6 +687,31 @@ export function matesNear(state, r) {
     }
   }
   return out;
+}
+
+// How far across a settled man may slide toward x before he crowds a
+// teammate sitting there or about to.
+export function slideRoom(state, r, x) {
+  const way = x > r.x ? 1 : -1;
+  let most = Math.abs(x - r.x);
+  if (most < 1e-6) return x;
+  for (const o of state.receivers) {
+    if (o === r || !o.route || !o.route.run || o.route.run.left) continue;
+    let ox = o.x;
+    let oy = o.y;
+    if (o.status !== "settled") {
+      const L = lastLeg(o);
+      if (!L.end || L.wall) continue;
+      ox = L.bx;
+      oy = L.by;
+    }
+    const dy = Math.abs(oy - r.y);
+    const ahead = (ox - r.x) * way;
+    if (dy >= ORDER.slide || ahead <= 0 || ahead - ORDER.slide >= most) continue;
+    if (o.status !== "settled" && gap(o.x, o.y, ox, oy) > 6) continue;
+    most = Math.min(most, Math.max(0, ahead - Math.sqrt(ORDER.slide * ORDER.slide - dy * dy)));
+  }
+  return r.x + way * most;
 }
 
 // He runs on from a window he meant to sit in: round any teammate in the way.
@@ -680,7 +758,7 @@ export function orderOn(state, r, kit) {
   const was = run.around;
   let best = was;
   let cost = c.cost;
-  for (const m of [1, 1.6, 2.2]) {
+  for (const m of [1.2, 2]) {
     for (const sgn of [sg, -sg]) {
       run.around = was;
       const b = Math.max(s0 + 0.5, s - 1);
