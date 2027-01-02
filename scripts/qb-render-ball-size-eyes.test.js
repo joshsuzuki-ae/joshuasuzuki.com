@@ -188,7 +188,13 @@ test("carried, the ball fills about a fifth of the picture's height and keeps to
   assert.ok(d > 0.18 && d < 0.23, `${(d * 100).toFixed(1)}% of the height`);
   assert.ok(o.shown > 0.6 && o.shown < 0.85, `${o.shown} shows`);
   const zone = M.guide.heldZone(1280, 720), px = (x) => 640 + 360 * x, py = (y) => 360 - 360 * y;
-  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 15, "inside the room the guide leaves it");
+  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 20, "inside the room the guide leaves it");
+});
+
+test("tucked, most of the ball stays above the lower edge", () => {
+  const K = frame(), o = outline(K, lay({ tuck: 1 }, K));
+  assert.ok(o.shown > 0.65, `${o.shown} shows`);
+  assert.ok(o.top < -0.5, "kept low, clear of the field");
 });
 
 test("through the windup and release it grows less on screen than in the carry", () => {

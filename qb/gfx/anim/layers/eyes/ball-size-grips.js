@@ -12,7 +12,7 @@ const LIGHT = { air: 0.5, f: [[26, 12, 22, 2, 1], [9, 12, 20, 2, 0.8], [-9, 13, 
 const SOFT = { air: 0.3, f: [[22, 16, 26], [8, 16, 28], [-6, 18, 28], [-20, 20, 28]], t: [65, 45, 15, 0.2, 3, 1] };
 // Taking a snap, each thumb keeps to its own side of the ball.
 const CUPPED = { air: 0.3, f: [[20, 16, 26], [7, 16, 28], [-6, 18, 28], [-18, 20, 28]], t: [35, 40, 20, 0.3, 4, 0.8] };
-const CLAMP = { air: 0, sink: 4, f: [[14, 40, 70, 1.5, 2.5], [6, 40, 70, 1.5, 2.5], [-4, 45, 46, 1.5, 2], [-14, 45, 41, 1.5, 2]], t: [70, 54, 15, 0.2, 1.5, 1.5] };
+const CLAMP = { air: 0, sink: 4, f: [[14, 25, 68, 1.5, 2.5], [6, 25, 68, 1.5, 2.5], [-4, 50, 35, 1.5, 2], [-14, 50, 30, 1.5, 2]], t: [68, 55, 15, 0.2, 1.5, 1.5] };
 
 // The throwing grip, the same from the carry to the throw: the hand on
 // the tail half, fingers wrapping across toward the laces, the ring and
@@ -39,7 +39,7 @@ export const catchGrips = (att) => ({
 
 // Tucked: the palm on the outside of the upper third, the first two
 // fingers hooked over the top tip.
-export const tuckGrip = (att) => laidOn(att, [-0.86, 0.47, -0.15], [0.81, 0.5, 0.34], { at: -0.3, reach: 0.68, side: -0.04, cup: 2, roll: -3, cock: 3, fit: CLAMP });
+export const tuckGrip = (att) => laidOn(att, [-0.85, 0.49, -0.27], [1, 0.63, 0.4], { at: -0.34, reach: 0.81, side: -0.05, cup: -3, cock: -5, fit: CLAMP });
 
 // Shovelled: palms under either side of the ball.
 const scoop = { at: -0.08, reach: 1.0, side: 0.05, fit: SOFT };

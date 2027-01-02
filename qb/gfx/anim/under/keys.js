@@ -43,7 +43,7 @@ export const PULL = key({
 // attitude, turned a little with his shoulders as on the drop.
 const carried = (k) => key({ ...k, curl: CARRY.curl }, { r: CARRY.r, l: CARRY.l });
 export const GATHER = carried({
-  at: [0.33, -0.905, 1.02],
+  at: [0.33, -0.895, 1.02],
   nose: [-0.21, -0.96, 0.14], over: [-0.92, 0, -0.38],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });
