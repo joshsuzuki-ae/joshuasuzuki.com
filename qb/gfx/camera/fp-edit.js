@@ -172,16 +172,17 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
       const crowd = C.some((c) => c.near.length) ? C : null;
       // When the ball is near enough to share a close shot, and when it must.
       const near = nearFrom(tape, A, 12, 1.0, aspect);
-      const must = clamp(nearFrom(tape, A, 6.5, 0.4, aspect), A.keyT - 0.4, A.keyT - 0.18);
+      const must = clamp(nearFrom(tape, A, 5.5, 0.35, aspect), A.keyT - 0.35, A.keyT - 0.18);
       const after = tip ? { after: tipAfter(tip, A) } : null;
       const carry = (t0, how, more = {}) => {
         const c = { subject: A.subject, air: A.airT, key: A.keyT, must, before: t0 < A.airT, how, ...after, ...more };
         return { carry: c, operate: operator(c), seenFrom: c.must, holdsBall: true };
       };
-      const CLOSE = { stretch: 0.55, keep: 0.45, gain: 1.6, whole: 0.5, push: 0.4, range: 0.5, rate: 0.45, sigma: 1.3, lean: 0.6, room: 0.6, take: 0.7, centre: 0.7 };
-      // A steep ball comes down too fast to share a tight frame early, so
-      // the lens closes a little more as it does.
-      const STEEP = { ...CLOSE, stretch: 0.3, gain: 1.3, whole: 0.4, push: 0.42, range: 0.48, rate: 0.42, zoom: 0.25, keep: 0.3, close: true };
+      // Seen from the side the ball crosses the picture fast, so the lens
+      // closes as it comes in.
+      const CLOSE = { stretch: 0.4, keep: 0.3, gain: 1.3, whole: 0.35, push: 0.45, range: 0.5, rate: 0.55, zoom: 0.25, close: true, sigma: 1.2, lean: 0.6, room: 0.6, take: 0.6, centre: 0.7 };
+      // A steep ball comes down too fast to share a tight frame early.
+      const STEEP = { ...CLOSE, stretch: 0.3, whole: 0.4, push: 0.42, range: 0.48, rate: 0.42 };
       // How high the ball still is half a second out.
       const drop = aloft(tape, A, A.keyT - 0.5).z, steep = drop > 5.8;
       const grab = (t0, both = false) => {
@@ -190,7 +191,7 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
         const b0 = aloft(tape, A, t0), gap = gapOf(P(A.subject, t0), b0, aspect), far = both || gap > 11;
         const half = tip ? 1.1 : 1;
         if (both) Object.assign(g, carry(t0, { ...CLOSE, stretch: 0.3, range: 0.5, lean: 0.4, centre: 0.4 }, { before: true, passer: Math.min(A.relT + 0.25, A.keyT), must: t0, size: 0.2, miss: 1.4, sky: 0.3 }));
-        else Object.assign(g, carry(t0, steep ? STEEP : CLOSE, { size: 0.27, miss: 1.0, sky: 0.3 }));
+        else Object.assign(g, carry(t0, steep ? STEEP : CLOSE, { size: 0.34, miss: 0.8, sky: 0.3 }));
         // Among bodies the low cameras give way to higher ones.
         const packed = crowding(tape, A.subject, opens, A.keyT), jammed = packed > 2.5;
         g.prefer = jammed ? ABOVE : tip ? TIPPED : both ? BOTH : impact(A, far);
