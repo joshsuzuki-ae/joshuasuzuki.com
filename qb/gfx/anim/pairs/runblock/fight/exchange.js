@@ -15,6 +15,8 @@ const SETTLE = 0.72;
 // Every exchange also rocks the pair across and back, at least `ROCK`
 // far, so that even a straight shove moves them sideways.
 const ROCK = 0.2, ROCK_T = 0.5;
+// And the defender is worked out across the blocker and hauled back.
+const TRADE_T = 0.56;
 
 // Fast out, a little past, and back onto the mark.
 function throwTo(u) {
@@ -31,13 +33,13 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
   const pool = POOLS[name] || POOLS.drive, openers = OPENERS[name] || OPENERS.drive;
   const now = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
   const X = {
-    now, rock: 0, name: "", side: 1, breaking: false,
+    now, rock: 0, trade: 0, name: "", side: 1, breaking: false,
     // The hand move each man began last: { kind, t, n }.
     hands: [{ kind: "hold", t: -9, n: 0 }, { kind: "hold", t: -9, n: 0 }],
     step, stop,
   };
   let t = 0, t0 = 0, span = 0.2, move = null, start = 0, len = 0, answered = true, g = 1, struck = !(hit > 0), tempo = 0.9 + R() * 0.2;
-  let last = "", prev = "", spent = false, rockAt = -9, rockBy = 0, rockFrom = 0;
+  let last = "", prev = "", spent = false, rockAt = -9, rockBy = 0, rockFrom = 0, tradeFrom = 0, tradeBy = 0, tradeWay = 1;
 
   function aim(D, side, k, hitT) {
     for (let i = 0; i < N; i++) {
@@ -47,6 +49,7 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     }
     t0 = t; span = hitT / 0.62;
     const by = goal[SWAY] || side * 0.01;
+    tradeFrom = X.trade; tradeWay = -tradeWay; tradeBy = tradeWay * Math.min(1.1, k) * (0.85 + 0.3 * R());
     rockFrom = X.rock; rockAt = t; rockBy = Math.sign(by) * Math.max(ROCK * Math.min(1.1, k), Math.abs(by));
     for (let m = 0; m < 2; m++) {
       const h = X.hands[m];
@@ -98,6 +101,8 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
     for (let i = 0; i < N; i++) now[i] = from[i] + (goal[i] * ease - from[i]) * u;
     const r = (t - rockAt) / ROCK_T;
+    const w = (t - rockAt) / TRADE_T;
+    X.trade = tradeFrom * (1 - smooth(w / 0.4)) + tradeBy * (w < 0.4 ? smooth(w / 0.4) : 1 - smooth((w - 0.4) / 0.6));
     X.rock = rockFrom * (1 - smooth(r / 0.35)) + rockBy * (r < 0.35 ? smooth(r / 0.35) : 1 - smooth((r - 0.35) / 0.65));
     t += DT;
     return now;
@@ -105,7 +110,7 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
   // Lets every channel fall away once the block is over.
   function stop(k) {
     for (let i = 0; i < N; i++) now[i] *= 1 - k;
-    X.rock *= 1 - k;
+    X.rock *= 1 - k; X.trade *= 1 - k;
   }
   return X;
 }

@@ -1,0 +1,43 @@
+// The second blocker of a double team, taking turns with the first
+// (pairs/runblock/fight/tandem.js).
+import { TANDEM, createTandem, tandemAt, tandemSeed, tandemTurn } from "../../pairs/runblock/fight/tandem.js";
+import { clamp, lerp } from "../../locomotion/math.js";
+
+export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: false, want: 0, aim: { x: 0, v: 0 } });
+
+// Reads this moment's turn for the double on defender `id`.
+export function mateTurn(M, id, t) {
+  if (M.id !== id) { M.id = id; M.seed = tandemSeed(id); }
+  return tandemAt(M.T, t, M.seed);
+}
+
+// How far the group is turned for the quarterback at `q`.
+export const mateOpen = (q, x, y, side) => (q && Number.isFinite(q.x) ? tandemTurn(q.x, q.y, x, y, side) : 0);
+
+// Where his hips go, as [along, across] from the defender's chest.
+// `by`: how far across his partner stands. `along`: how far back.
+// `sd`: his side. Writes into `out`.
+export function mateSpot(T, by, along, sd, k, out) {
+  const wide = TANDEM.apart * k, round = TANDEM.round * k;
+  // His turn drives him in; the first man's leaves him a step off.
+  const push = T.mate, give = Math.max(0, T.lead - T.both);
+  let side = Math.max(round, sd * by + wide) + 0.04 * k * give;
+  side = Math.min(side, Math.max(0.75 * k, sd * by + wide));
+  out[0] = clamp(along + (0.16 + 0.18 * push - 0.1 * give - 0.08 * T.back) * k, -1.25 * k, -0.55 * k);
+  out[1] = sd * side;
+  return out;
+}
+
+// Adds his turn to the carriage of his body. `inner`: +1 when his
+// partner is on his left. Fills `out` { lean, low, aim, bank, fwd }.
+export function mateShape(T, inner, rel, out) {
+  const push = T.mate, give = Math.max(0, T.lead - T.both), alt = push - give;
+  out.lean = 0.22 * push - 0.14 * give - 0.1 * T.back;
+  out.low = 0.07 * push - 0.03 * T.back;
+  out.aim = clamp(rel * 0.6, -0.55, 0.55) + inner * 0.25 * alt;
+  out.bank = inner * (0.06 + 0.2 * push - 0.1 * give);
+  out.fwd = 0.13 * push - 0.08 * give - 0.06 * T.back;
+  out.side = -inner * 0.05 * give + inner * 0.03 * push;
+  return out;
+}
+export const mateHand = (T, i, inner) => (inner ? lerp(0, 0.06, T.mate) : 0.08 * Math.sin(T.u * Math.PI) * ((T.n + i) % 2 ? 1 : -0.6));
