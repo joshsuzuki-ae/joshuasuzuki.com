@@ -88,13 +88,3 @@ export function drawnOut(K, c, a, b, thrown, up, out, dip, sag) {
   for (let i = 0; i < 3; i++) c[i] = (c[i] - K.up[i] * sag * K.L * dip) * k;
   return c;
 }
-
-// Brings a whole hold in along the line of sight, giving up `tight` of
-// the carry's extra depth (ball-size-mesh.js).
-export function keepIn(K, o, tight) {
-  if (K.full > 0 && tight > 0) {
-    const k = lerp(1, K.laid / K.far, tight), c = o.c, d = (k - 1) / K.L;
-    o.body[0] += c[0] * d * 0.8; o.body[1] += Math.min(0, c[1]) * d; o.body[2] += c[2] * d;
-    c[0] *= k; c[1] *= k; c[2] *= k;
-  }
-}

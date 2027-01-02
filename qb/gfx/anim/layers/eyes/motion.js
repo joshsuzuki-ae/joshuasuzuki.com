@@ -9,7 +9,9 @@ import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
-import { frameSize, further, follow, cockFor, thrownFor, lowerFor, cockBody, drawnOut, keepIn } from "./ball-size-frame.js";
+import { frameSize, further, follow, cockFor, thrownFor, lowerFor, cockBody, drawnOut } from "./ball-size-frame.js";
+import { OFFERING } from "./ball-size-grips.js";
+import { fitRoom } from "./ball-size-mesh.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -208,6 +210,7 @@ export function carry(K, S, o) {
       // across with the back.
       const x = lerp((0.66 + 0.2 * feed) * side + 0.6 * way * (feed - 0.5), ax, to), sx = clamp(x, -1.2, 1.2);
       keyed(K, MESH, A, x, lerp(0.02 + 0.02 * feed, ay, to), 0.1 + 0.04 * feed);
+      if (S.gives && !S.under) A.hands[1].fit = OFFERING.fit;
       turnHold(A, qa(UP, -0.35 * sx));
       A.twist = -0.45 * sx; A.lean = 0.24 + 0.05 * feed; follow(K, set(A.body, [-0.25 * sx, 0, 0.06]), A.c);
       mixLayout(o, o, A, S.ride);
@@ -221,8 +224,6 @@ export function carry(K, S, o) {
     A.twist = -(0.25 + 0.1 * feed) * S.side; A.lean = 0.2 + 0.05 * feed;
     mixLayout(o, o, A, S.ride);
   }
-  // Kept in front of a back who meets it close.
-  if (S.keep > 0) keepIn(K, o, S.keep * (S.tight || 0));
 
   // The same on a play fake he turns his head for (turned.js).
   if (S.offer > 0.001) {
@@ -257,6 +258,9 @@ export function carry(K, S, o) {
     A.twist = -0.3 * to;
     mixLayout(o, o, A, smooth(0, 1, S.gather));
   }
+
+  // Kept clear of a back who crowds it.
+  if (S.room) fitRoom(K, S.room, o, !S.room.held);
 
   if (S.cock > 0.001 && S.stroke) takeBack(K, S, o, Math.max(0, drift) * roam);
   else if (S.cock > 0.001) {

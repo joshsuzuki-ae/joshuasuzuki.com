@@ -146,6 +146,9 @@ test("every other grip fits the true-size ball", () => {
   const P = M.P;
   assert.equal(P.MESH.r, P.GRIP); assert.equal(P.MESH_LEFT.r, P.GRIP); assert.equal(P.UNDER.r, P.GRIP);
   for (const h of hands) {
+    const eased = fingers(h, { ...P.GRIP, fit: lay({ ride: 1, mesh: 2, side: 1, gives: true }).hands[1].fit }, 1), firm = fingers(h, P.GRIP, 1);
+    closed(eased, "mesh"); throwing(eased, 1, "mesh");
+    assert.ok(tip(eased, 4)[1] - tip(eased, 1)[1] < tip(firm, 4)[1] - tip(firm, 1)[1] - 0.5, "fingers less spread at the mesh");
     const left = fingers(h, P.MESH_LEFT.l, 0);
     closed(left, "left mesh"); throwing(left, 0, "left mesh");
     for (const T of [P.THROWS.bullet, P.THROWS.lob, M.st.strokeOf(0), M.st.strokeOf(1)]) {
@@ -212,19 +215,37 @@ test("tucked and at the mesh, most of the ball stays in view", () => {
   }
 });
 
-test("at a mesh the ball keeps in front of a back met close, and stays out where he has room", () => {
-  const X = { one: false, kind: "rpo", planned: true, x: 10.6, y: 20.6, qx: 10, qy: 20, go: 0.4, meet: 0.65, t: 0.9, gives: false };
-  const back = (off) => ({ x: 11 + off, y: 19 + off, p: { x: 11, y: 19, vx: 0, vy: 0 } }), V0 = { at: [10, 20, 1.8] };
-  assert.equal(M.N.tightAt(X, back(0), V0, {}, 0.6), 1);
-  assert.equal(M.N.tightAt(X, back(0.4), V0, {}, 0.6), 0, "drawn further off");
-  assert.equal(M.N.tightAt({ ...X, one: true }, back(0), V0, {}, 0.6), 0, "one hand under center");
-  assert.ok(M.N.keptIn(X, 1.0, 0.9) === 1 && M.N.keptIn(X, 1.5, 0.9) === 0, "out again once he is by");
-  assert.ok(M.N.easeTight(0, 1, 0.02, false) < 0.2 && M.N.easeTight(0, 1, 0.02, true) === 1);
-  const K = frame(), o = { ride: 1, mesh: 2, side: 1, gives: true, drive: 1 }, a = lay(o, K), b = lay({ ...o, keep: 1, tight: 1 }, K);
-  const [p, q] = [see(K, a.c), see(K, b.c)];
-  assert.ok(Math.abs(p[0] - q[0]) < 1e-6 && Math.abs(p[1] - q[1]) < 1e-6, "same place on screen");
-  assert.ok(Math.abs(p[2] / q[2] - 1.32) < 0.01, "no nearer than the smaller ball was held");
-  solve(K, b).forEach((h) => assert.ok(h.bend < 80 && V.dot(h.s, K.floor) < 0));
+test("at a mesh the ball gives way to a crowding back only as far as needed", () => {
+  const K = frame(), o = { ride: 1, mesh: 2, side: 0, gives: true, drive: 1 }, a = lay(o, K), r0 = V.len(a.c), h = a.c[2];
+  const X = { on: true, one: false, kind: "rpo", t: 0.9 }, V0 = { at: [0, 0, 1.8], face: Math.PI / 2 };
+  const back = (x, y) => ({ x, y, p: { x, y, vx: 0, vy: 0 } });
+  const fitted = (it, man = null, mesh = X) => {
+    const room = M.N.readRoom(M.N.createRoom(), mesh, it, man, V0, {}, 0.8, 1, 1, 0.02, true);
+    return { room, l: lay({ ...o, room }, K) };
+  };
+  const still = (q, what) => assert.ok(V.dist(q.l.c, a.c) < 1e-9, what);
+  still(fitted(back(0, h + 0.8)), "clear ahead");
+  still(fitted(back(1.2, h)), "off to the side");
+  still(fitted(back(0, h + 0.1), null, { ...X, one: true }), "one hand under center");
+  still(fitted(back(0, h + 0.1), null, { ...X, kind: "fake" }), "a fake");
+  // Grazing him, it only moves aside and keeps its distance from the eye.
+  const graze = fitted(back(0.22, h + 0.1));
+  assert.ok(graze.room.aside !== 0 && graze.room.tight === 0 && Math.abs(V.len(graze.l.c) - r0) < 1e-6, "aside at the same distance");
+  assert.ok(M.N.gapTo(graze.room, graze.l.c) > M.N.gapTo(graze.room, a.c));
+  const close = fitted(back(0, h + 0.05));
+  assert.ok(close.room.tight > 0 && r0 / V.len(close.l.c) < 1.25, "in no further than it must");
+  solve(K, close.l).forEach((s) => assert.ok(s.bend < 85 && V.dot(s.s, K.floor) < 0));
+  // Eased back once he is by.
+  M.N.readRoom(close.room, X, back(0, h + 3), null, V0, {}, 1.1, 1, 1, 0.02, false);
+  const was = close.room.tight; lay({ ...o, room: close.room }, K);
+  assert.ok(close.room.tight > 0 && close.room.tight < was);
+  // A back offering his hands from further off.
+  const meet = (y) => ({ meet: { on: true, w: 1, fresh: true, at: [0.1, y, 1.2] } });
+  const met = fitted(back(0.1, h + 0.9), meet(h + 0.3));
+  assert.ok(met.room.tight === 0 && V.len(met.l.c) > r0 && V.len(met.l.c) < r0 * 1.3, "makes up for the shorter reach");
+  const near = fitted(back(0, h + 0.05), meet(h));
+  assert.ok(r0 / V.len(near.l.c) < 1.08, "hardly nearer where he has room");
+  solve(K, met.l).forEach((s) => assert.ok(s.bend < 85 && V.dot(s.s, K.floor) < 0));
 });
 
 test("the takeback keeps its path on screen and only goes out", () => {

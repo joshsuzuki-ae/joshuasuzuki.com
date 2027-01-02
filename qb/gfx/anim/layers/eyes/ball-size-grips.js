@@ -19,6 +19,9 @@ const CLAMP = { air: 0, sink: 4, f: [[14, 25, 68, 1.5, 2.5], [6, 25, 68, 1.5, 2.
 // little fingers over them and the thumb round the other side.
 export const HOLD = { at: -0.2, round: 61, turn: -106, reach: 0.78, side: 0.07, cup: -4, fit: FIRM };
 export const GRIP = onBall(HOLD);
+// Held out to the back, the same hand closes more gently: fingers less
+// spread and curled round the ball.
+export const OFFERING = { ...GRIP, fit: { ...FIRM, air: 0.4, f: [[13, 24, 48, 1.5, 1.5], [5, 26, 48, 1.5, 1.5], [-1, 28, 46, 1.5, 1.5], [-10, 30, 36, 1.5, 1.5]] } };
 // The off hand steadies it from the other side, lower and lighter, its
 // fingers stopping short of the throwing hand's.
 export const STEADYING = { at: -0.04, round: 256, turn: 115, reach: 1.1, side: 0.15, roll: -6, cup: -8, cock: 6, fit: LIGHT };
