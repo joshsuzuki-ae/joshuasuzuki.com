@@ -38,6 +38,10 @@ export const DRIVE = {
   // Share of invented displacement kept (space.js).
   way: 0.6, wayMost: 0.45, wayTurn: 0.75,
   helper: { given: 1.15, found: 1.05, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
+  // The jolt through a block the ball carrier piles into (pile.js): its
+  // size, the least a back's hit shows, yards the pair is knocked along
+  // and across, and radians the far man's pads come up.
+  pile: { on: true, gain: 1, least: 0.7, go: 0.26, across: 0.22, rock: 0.38 },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.

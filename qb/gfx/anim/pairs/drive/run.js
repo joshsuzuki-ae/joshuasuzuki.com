@@ -4,6 +4,7 @@
 import { clamp, lerp, smooth } from "../math.js";
 import { MOVES } from "../runblock/fight/moves.js";
 import { DRIVE, DT, driveOf, kindOf, pickMove } from "./read.js";
+import { drivePile } from "./pile.js";
 
 const SURGE = 0, SWAY = 1, SLIP = 2, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
 const KEYS = ["surge", "sway", "slip", "twist", "open"];
@@ -44,7 +45,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
   const { hit = 1, gain = 1, wait = 0.05, log = null } = o;
   const now = new Float64Array(N), cur = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
   const X = {
-    now, rock: 0, trade: 0, name: "", side: 1, count: 0, age: 0, breaking: false, drive: D,
+    now, rock: 0, trade: 0, name: "", side: 1, count: 0, age: 0, breaking: false, drive: D, pile: drivePile(spec),
     hands: [{ kind: "hold", t: -9, n: 0 }, { kind: "hold", t: -9, n: 0 }],
     step, stop,
   };
@@ -169,13 +170,19 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
   function step(go, toward, soon) {
     D.step();
     if (D.began) held = true;
+    const J = X.pile;
+    if (J.began) {
+      // Piled into, the struck man is driven through and the other rides it.
+      hands(J.first ? "ride" : "punch", J.first ? "punch" : "ride");
+      start = t; then = null;
+    }
     if (!soon) spent = false;
     if (!struck) { if (t >= wait && held) { held = false; strike(); } }
     else if (soon && !spent && !X.breaking && t > 0.25 && MOVES.break) {
       X.breaking = true; broke = t; held = false;
       begin("break", D.ex.win && D.ex.told ? D.ex.dir : toward || D.ex.dir, gain * Math.max(1, D.ex.k), -1, DRIVE.sway);
     } else if (X.breaking && (!soon || t - broke > 0.9)) { X.breaking = false; spent = !!soon; held = true; }
-    else if (!X.breaking && held && (t - start > 0.16 || !X.count)) { held = false; play(); }
+    else if (!X.breaking && held && (t - start > 0.16 || !X.count) && !(J.on && J.u < 0.35)) { held = false; play(); }
     else if (then && t >= then.at) { aim(then.M, then.dir, then.k, then.M.hit || 0.13, 1, 1, 1); then = null; }
     // Between long exchanges they trade on.
     else if (X.count && t - tradeAt > tradeT + 0.04) trade(D.ex.dir, false, gain * D.ex.k * DRIVE.run, 0.36);

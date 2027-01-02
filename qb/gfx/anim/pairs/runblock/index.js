@@ -281,6 +281,7 @@ export function runBlock(spec) {
     step(A, Bm, outcome) {
       if (outcome && !out) leave(A, Bm, outcome);
       const inp = [A, Bm];
+      if (X.pile) X.pile.step(C.axis.x, Q.dbl.x, !!out);
       if (!out) follow(A, Bm); else { ot += DT; X.stop(0.08); for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
       // Two men on one defender keep the same beat.
       const s = sim && stateOf(spec);
@@ -565,8 +566,10 @@ export function runBlock(spec) {
     const two = line ? (first ? Q.dbl.x : dbl) : 0, solo = 1 - 0.45 * two;
     // Turns taken with the second blocker. `tan`: how much they rule.
     const real = !!pal && pal !== mate && line && !out;
-    const tan = sat(to(Q.tan, real ? 1 : 0, 8)) * ramp(t, 0.25, 0.5), own = 1 - 0.85 * tan;
-    const dl = D2.lead * tan, dm = D2.mate * tan, db = D2.both * tan, dk = D2.back * tan, alt = dl - dm;
+    const tan = sat(to(Q.tan, real ? 1 : 0, 8)) * ramp(t, 0.25, 0.5);
+    // The jolt of a ball carrier piling in, which their own fighting gives way to.
+    const J = X.pile && X.pile.on ? X.pile : null, hush = J ? 1 - 0.5 * J.w : 1, own = (1 - 0.85 * tan) * hush, tj = tan * hush;
+    const dl = D2.lead * tj, dm = D2.mate * tj, db = D2.both * tj, dk = D2.back * tj, alt = dl - dm;
     const lv = to(Q.lev, lev, 6);
     const flow = to(Q.flow, clamp(C.across.x * play / 2.5, -1, 1.2), 5);
     // Travelling fast, the pair has less to spare for shoving about.
@@ -574,16 +577,16 @@ export function runBlock(spec) {
     // Working across at pace, they surge and stall along the way.
     const work = to(Q.work, out ? 0 : ramp(Math.abs(C.across.x), 1.3, 3), 5), flowWay = C.across.x >= 0 ? 1 : -1;
     const blow = 1 - ramp(t, 0.35, 0.6), G = lerp(K * calm, 1, blow) * unit, KB = lerp(K, 1, blow);
-    const surge = to(Q.surge, V[SURGE] * G * own + (0.1 * dl + 0.06 * dm + 0.14 * db - 0.14 * dk) * unit + to(Q.push, out ? Q.push.x : T.push * unit * ramp(t, 0.2, 1.4) * (1 - sat(Q.room.x)), 6), 30);
+    const surge = to(Q.surge, V[SURGE] * G * own + (0.1 * dl + 0.06 * dm + 0.14 * db - 0.14 * dk) * unit + to(Q.push, out ? Q.push.x : T.push * unit * ramp(t, 0.2, 1.4) * (1 - sat(Q.room.x)), 6) + (J ? J.surge * unit : 0), 30);
     const across1 = (V[SWAY] * 0.5 + X.rock * 0.8) * own;
     const lag = to(Q.lag, X.trade * flowWay * 0.2 * work * unit, 18);
-    const sway = to(Q.sway, across1 * G * (1 - 0.3 * two) * lerp(0.55, 1.2, across1 > 0 ? Q.left.x : Q.right.x) - lv * alt * 0.12 * unit, 30) + lag;
-    const twist = to(Q.twist, V[TWIST] * K * calm * solo * own + lv * alt * 0.12, 30);
-    const open = to(Q.open, V[OPEN] * (0.6 + 0.4 * K) * unit * own + (0.03 * Math.max(0, -alt) - 0.06 * Math.max(0, alt) + 0.02 * dk - 0.03 * tan - 0.03 * Math.abs(X.trade)) * unit + 0.03 * ease, 30);
+    const sway = to(Q.sway, across1 * G * (1 - 0.3 * two) * lerp(0.55, 1.2, across1 > 0 ? Q.left.x : Q.right.x) - lv * alt * 0.12 * unit + (J ? J.sway * unit : 0), 30) + lag;
+    const twist = to(Q.twist, V[TWIST] * K * calm * solo * own + lv * alt * 0.12 + (J ? J.twist : 0), 30);
+    const open = to(Q.open, V[OPEN] * (0.6 + 0.4 * K) * unit * own + (0.03 * Math.max(0, -alt) - 0.06 * Math.max(0, alt) + 0.02 * dk - 0.03 * tan - 0.03 * Math.abs(X.trade)) * unit + 0.03 * ease + (J ? J.open * unit : 0), 30);
     const slipX = to(Q.slip, V[SLIP] * G * solo, 30);
     // Less of it where the exchange itself is already carrying him that way.
     const carried = (slipX - lv * Q.sway.x * 0.3) / (0.15 * unit);
-    const trade = to(Q.trade, X.trade * STAGE.trade * trades * unit * (0.85 + 0.15 * K) * (1 - two) * (1 - 0.5 * sat(carried * Math.sign(X.trade))), 24) * live;
+    const trade = to(Q.trade, X.trade * hush * STAGE.trade * trades * unit * (0.85 + 0.15 * K) * (1 - two) * (1 - 0.5 * sat(carried * Math.sign(X.trade))), 24) * live;
     // Opened to the quarterback's eyes.
     let stage = 0, seen = 0;
     const eye = eye0 && !out ? eyeOf(stateOf(spec), scale, eyeAt) : null;
@@ -686,13 +689,15 @@ export function runBlock(spec) {
         if (k) { const go1 = ramp(hypot2(I.vx, I.vy), 2, 4.5) * x; pg = lerp(pg, 0.3 - lean, go1); kg = lerp(kg, -12, go1); }
         turn *= live; hips *= live; roll *= live;
       }
+      const jm = J ? J.men[k] : null, jw = J ? J.w : 0;
+      if (jm) { pg += jm.pitch; kg += jm.knee; tg += jm.turn; rg += jm.roll; }
       const load = to(m.load, out ? 0 : m.feet.load, 14);
       // Held, the blocker keeps driving forward and both keep their knees bent.
-      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.2, 0.4 - 0.06 * tan, 1 - blow) : T.lean - 0.07, 0.2, free), 0.86);
-      const bend = clamp(knee + to(m.bend, kg, 22, 0.9), lerp(k ? 46 - 6 * tan : T.knee - 4, 40, free), 76);
+      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.2, 0.4 - 0.06 * tan, 1 - blow) : T.lean - 0.07, 0.2, Math.max(free, jw)), 0.86);
+      const bend = clamp(knee + to(m.bend, kg, 22, 0.9), lerp(k ? 46 - 6 * tan : T.knee - 4, 40, Math.max(free, jw)), 76);
       const tw = to(m.turn, clamp(turn + tg, -0.95, 0.95), 26, 0.9), hp = to(m.hips, hips, 8);
       // Each tips his shoulders out so the helmets pass.
-      const rl = clamp(to(m.roll, roll + rg + mine * (0.06 + 0.16 * Q.duck.x) * live + load * 0.06 + clamp(C.across.x * m.s, -2, 2) * 0.03, 26, 0.9), -0.4, 0.4);
+      const rl = clamp(to(m.roll, roll + rg + mine * (0.06 + 0.16 * Q.duck.x) * live + load * 0.06 + clamp(C.across.x * m.s, -2, 2) * 0.03, 26, 0.9), -0.4 - 0.1 * jw, 0.4 + 0.1 * jw);
       let yaw = ax + (k ? Math.PI : 0);
       if (out) {
         let goal = m.y0;
@@ -738,7 +743,8 @@ export function runBlock(spec) {
       look = yaw + to(m.look, wrap(look - yaw), 9);
       // Each head slips past the other's.
       const slip = (k ? -lv : lv) * live;
-      g.head = lookFrame(g.chest, dir(look, lz), 1.2, madd(mix(upOf(g.chest), UP, 0.8 + 0.2 * Q.duck.x), L, (0.7 + 1.0 * Q.duck.x) * slip));
+      if (jm) { look += jm.look; lz += jm.nod; }
+      g.head = lookFrame(g.chest, dir(look, lz), 1.2, madd(mix(upOf(g.chest), UP, 0.8 + 0.2 * Q.duck.x), L, (0.7 + 1.0 * Q.duck.x) * slip + (jm ? jm.tilt : 0)));
 
       // Shoulders on their mark, hips hung back from them.
       g.pos = [0, 0, z];

@@ -12,7 +12,7 @@ const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 const DT = 1 / 60, UP = Math.PI / 2;
 let M, dice;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", reader: "fight/rep/read.js", rec: "replay.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", pile: "drive/pile.js", reader: "fight/rep/read.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", math: "math.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   ({ rng: dice } = M.math);
@@ -261,4 +261,44 @@ test("spots read straight off the simulation carry the fight's sway", () => {
   const seen = M.reader.createReader(g.spec).helper();
   assert.ok(Math.abs(seen[0] - 10.6) < 1e-9 && Math.abs(seen[1] - 19.95) < 1e-9, `${seen}`);
   assert.equal(h.x, 21);
+});
+
+test("a ball carrier piling into a run block jolts both men", () => {
+  const pile = (o = {}) => ({ a: "q", b: "a", t0: 1.5, t1: 1.7, kind: "pile", x: 20, y: 39.6, nx: 0, ny: 1, close: 6, force: 1, da: { vx: 0, vy: -3 }, db: { vx: -1.2, vy: 0.8 }, side: -1, ...o });
+  const f = fightOf(same(1), { kind: "run" }), s = { t: 0, fights: [f], bumps: [pile()] };
+  assert.equal(M.pile.pileAt(s, "a", "b", 1.4), null, "nothing ahead of the hit");
+  assert.equal(M.pile.pileAt(s, "a", "b", 1.6), s.bumps[0]);
+  assert.equal(M.pile.pileAt(s, "c", "d", 1.6), null);
+  assert.ok(M.pile.pileForce(pile()) > M.pile.pileForce(pile({ force: 0.3 })));
+
+  const run = (bumps) => {
+    const g = stage(fightOf(same(1), { kind: "run" }), "run"), c = M.pair.runBlock(g.spec), rows = [];
+    g.s.bumps = bumps;
+    for (let i = 0; i < 200; i++) {
+      g.s.t += DT; c.step(g.A, g.B, null);
+      rows.push({ t: g.s.t, p: c.poses.map((P) => [P.p[1].slice(), P.p[6].slice()]) });
+    }
+    return rows;
+  };
+  const rec = [pile()], keep = JSON.stringify(rec), hit = run(rec), calm = run([pile({ kind: "brush" })]);
+  assert.equal(JSON.stringify(rec), keep);
+  const off = (r, i, k, j) => Math.hypot(...r.p[k][j].map((v, d) => v - calm[i].p[k][j][d]));
+  for (const k of [0, 1]) {
+    assert.ok(hit.every((r, i) => r.t >= 1.5 || off(r, i, k, 1) < 1e-9));
+    const most = Math.max(...hit.map((r, i) => (r.t < 2.1 ? off(r, i, k, 1) : 0)));
+    assert.ok(most > 0.1, `man ${k} head moved ${most}`);
+  }
+  const i = hit.findIndex((r) => r.t > 1.72), lean = (r) => r.p[1][0][1] - r.p[1][1][1];
+  assert.ok(lean(hit[i]) < lean(calm[i]) - 0.05, "the defender's pads come up");
+  assert.ok(hit[i].p[1][1][1] > calm[i].p[1][1][1] + 0.05, "carried on downfield");
+  const other = run([pile({ db: { vx: 1.2, vy: 0.8 }, side: 1 })]), mid = (r) => (r.p[0][1][0] + r.p[1][1][0]) / 2;
+  assert.ok(mid(hit[i]) < mid(other[i]) - 0.1, "and across the way he is shoved");
+  assert.ok(hit.every((r) => Math.hypot(r.p[0][0][0] - r.p[1][0][0], r.p[0][0][1] - r.p[1][0][1]) > 0.5));
+
+  // The second blocker of a double team feels it too.
+  f.help = "c";
+  const T = M.mate.mateTurn(M.mate.createMate(), "b", 1.7, s);
+  assert.ok(T.pile && T.pile.hit > 0.3);
+  assert.ok(M.mate.mateShape(T, 1, 0, {}).lean > M.mate.mateShape({ ...T, pile: null }, 1, 0, {}).lean + 0.05);
+  assert.equal(M.pile.drivePile(stage(null, "run").spec), null);
 });

@@ -5,6 +5,7 @@
 import { fightNow, createFightNow } from "../../solid-read.js";
 import { clamp, smooth } from "../math.js";
 import { DRIVE, driven, fightOf, forceOf } from "./read.js";
+import { pileMate } from "./pile.js";
 
 const EVERY = 0.33;
 // Seconds the next beat usually comes after the last one's end, and how
@@ -49,7 +50,7 @@ function turn(T, f, i, n, j, u) {
 export function driveTandem(make, T, s, on, t, seed) {
   const f = driven(s) && on != null ? fightOf(s, null, on, t, true, 0.5) : null;
   const B = f && f.beats;
-  if (!B || !B.length) return make(T, t, seed);
+  if (!B || !B.length) { if (T.pile) T.pile = null; return make(T, t, seed); }
   let i = B.length - 1;
   while (i > 0 && B[i].t > t + 0.002) i--;
   const b = B[i], age = Math.max(0, t - b.t), j = turnAt(b, age), c = age / spanOf(b);
@@ -62,5 +63,6 @@ export function driveTandem(make, T, s, on, t, seed) {
   else if (i > 0) turn(T, f, i - 1, n - 1, k, Math.max(0, t - B[i - 1].t) / spanOf(B[i - 1]) - k);
   T.lead = Math.min(T.lead, 1.3); T.mate = Math.min(T.mate, 1.3);
   T.both = Math.min(T.both, 1.15); T.back = Math.min(T.back, 1.15);
+  T.pile = pileMate(s, f, on, t, T.pile);
   return T;
 }
