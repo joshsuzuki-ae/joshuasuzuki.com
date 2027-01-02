@@ -1,5 +1,6 @@
 // When and where a loose ball meets the turf, as the picture draws it.
 import { drawnBounces } from "./bounces-drawn.js";
+import { looseTouch, looseBounces } from "../../../js/gameday/solid-loose.js";
 
 const GRAVITY = 10.73;
 export const TOUCHED = new Set(["dropped", "broken up", "contested", "tipped", "batted at the line"]);
@@ -39,6 +40,8 @@ export function bounces(b, why, t) {
 // `next`: the new renderer is drawing. `inside`: heard from the helmet.
 // `game`: what main.js lends, or null. `s` is the play's state, to be read only.
 export function missBounces(s, b, why, t, { next = false, inside = true, game = null } = {}) {
+  const touch = s && b ? looseTouch(s, b) : null;
+  if (touch) return looseBounces(s, b, touch);
   const drawn = next ? drawnBounces(b, (b && b.why) || why, t, inside) : null;
   if (!drawn) return bounces(b, why, t);
   drawn[0].note = { falls: Math.round(drawn[0].t * 100) / 100 };
