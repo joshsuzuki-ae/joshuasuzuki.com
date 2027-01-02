@@ -131,6 +131,8 @@ function afterCatch(place, each, seconds = 1.5) {
     for (const p of [...rest, man, s.qb]) Object.assign(p, { vx: 0, vy: 0 });
     for (const p of rest) Object.assign(p, { x: eye.x, y: eye.y - 20 });
     Object.assign(man, { x: eye.x, y: eye.y + 11, carry: null });
+    // (Still running: the view chooses before contact.)
+    s.tackle = s.struggle = null;
     place(rest.filter((p) => p.pos === "OL"), eye, man);
     for (let i = 0; i < seconds * 60; i++) {
       s.t += DT;
@@ -156,21 +158,24 @@ test("after a short catch the view stays down when clear and rises gently when a
   assert.ok(climb < 2.4, `climbs at ${climb} yd/s`);
 });
 
-test("after the catch a lean goes round one man, keeps off bodies and carries on in the tackle", () => {
+test("after the catch a lean goes round one man, keeps off bodies and holds through the tackle", () => {
   const man = (id, x, y, pos = "OL") => ({ id, x, y, vx: 0, vy: 0, pos });
-  const run = (others, still = false) => {
+  const run = (others, hit = 90) => {
     const qb = man("qb", 20, 10, "QB"), c = man("c", 20, 22, "WR");
     const s = { qb, t: 3, phase: "yac", offense: [qb, c, ...others], defense: [] };
     const o = createClearing();
     startClearing(o, 20, 10, 20, 10, c, 0);
-    for (let i = 0; i < 90; i++) stepClearing(o, s, c, still ? { x: 20, y: 22 } : null, still, 20, 10, 1.8, DT, false);
+    for (let i = 0; i < 90; i++) stepClearing(o, s, c, i >= hit ? { x: 20, y: 22 } : null, i >= hit, 20, 10, 1.8, DT, false);
     return { o, s };
   };
-  for (const still of [false, true]) {
-    const { o, s } = run([man("a", 20.25, 12.5)], still);
+  for (const hit of [90, 45]) {
+    const { o, s } = run([man("a", 20.25, 12.5)], hit);
     assert.ok(o.x < 19.7 && o.x >= 20 - CLEARING.lean - 1e-6, `leans left (${o.x})`);
     assert.ok(hidden(s, o.x, o.y, 1.8 + o.up, 20, 22, "c") < 0.3);
   }
+  // Brought down at once, nothing new is begun.
+  const down = run([man("a", 20.25, 12.5)], 0).o;
+  assert.deepEqual([down.x, down.y, down.up], [20, 10, 0]);
   // With a man standing where that lean would go, it doesn't go there.
   const beside = man("b", 18.8, 10);
   const { o } = run([man("a", 20.25, 12.5), beside]);

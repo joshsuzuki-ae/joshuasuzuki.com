@@ -1,8 +1,11 @@
 // Keeping the runner in sight after a catch (see watch.js). The view
 // looks along the way he is about to run and leans round whoever will
 // stand in between. Where no lean clears him it rises a little, once.
-// Both carry on through the tackle. Nobody on the field is moved for it.
+// Where everyone will be when he is brought down is known ahead
+// (watch-ahead.js), so both are chosen before contact and settle once the
+// tackle begins. Nobody on the field is moved for it.
 import { clamp, lerp, smooth, ease, createTrack, trackSet, trackPlan, trackTo } from "./track.js";
+import { createAhead, stepAhead, endAhead, momentAt, knownTo, knows, working } from "./watch-ahead.js";
 
 // The lean goes `lean` yards either way, `span` at a time, at about `pace`
 // yards a second, and keeps `room` from any body. The rise goes up to
@@ -10,10 +13,23 @@ import { clamp, lerp, smooth, ease, createTrack, trackSet, trackPlan, trackTo } 
 // more than `stir` is leaned for; one a lean leaves hidden more than
 // `lost` is risen for. `way` weighs what is seen on the way to a lean and
 // `fade` how much less men well down the look count. Choosing goes on for
-// `late` seconds into a tackle.
+// `late` seconds into a tackle: none, so the view settles there (SETTLE).
 export const CLEARING = Object.freeze({
   lean: 1.1, steps: 6, pace: 2.6, room: 1.1, lift: 1.1, climb: 1.8,
-  every: 0.1, stir: 0.12, lost: 0.3, cost: 0.1, back: 0.25, gain: 0.08, hold: 0.45, late: 1.0, way: 0.7, sure: 2, fade: 0.5, span: 1.5,
+  every: 0.1, stir: 0.12, lost: 0.3, cost: 0.1, back: 0.25, gain: 0.08, hold: 0.45, late: 0, way: 0.7, sure: 2, fade: 0.5, span: 1.5,
+});
+
+// From contact on, a lean under way eases to a stop over about `lean`
+// seconds and within `most` yards, one that was turning back within
+// `backMost` over `back`, and a rise within `climb` over `rise`.
+// Before that, from `soon` seconds out (wholly from `full`), the view is
+// chosen for the tackle itself, each of its moments weighing `weight`,
+// with these in place of CLEARING's. No turn back begins inside `last`.
+// `fade` is CLEARING's for the way ahead when that is known.
+export const SETTLE = Object.freeze({
+  lean: 0.45, most: 0.4, back: 0.25, backMost: 0.15, rise: 0.5, climb: 0.28,
+  soon: 2, full: 1, weight: 2, stir: 0.1, lost: 0.18, cost: 0.06, gain: 0.05, need: 0.07, more: 0.04, first: 0.6, last: 0.4,
+  fade: 0.2, wait: 0.25,
 });
 
 // A man between, standing up after the catch, and the heights on the
@@ -34,9 +50,18 @@ const men = new Float64Array(32 * 6); // x, y, vx, vy, big, drag
 let count = 0;
 let fade = 0;
 let turns = 1;
+// When the way ahead is known: where the men are at each moment of it and
+// at each of LATER, seconds after contact, with him at `scene`.
+const LATER = [0.15, 0.35, 0.6, 0.9, 1.3];
+const scene = new Float64Array(LATER.length * 3);
+const there = new Float64Array(LATER.length * 32 * 3); // x, y, big
+const then = new Float64Array(N * 32 * 3);
+let known = 0;
+let meet = 9; // seconds to contact
+let soon = 0;
 
 export function createClearing() {
-  return { on: false, x: 0, y: 0, ax: 0, ay: 0, rx: 1, ry: 0, k: createTrack(0), want: 0, way: 0, up: 0, base: 0, wait: 0, t: 0, moved: -9, still: 0, grip: 0, ox: 0, oy: 0, turns: 0, doubt: 0 };
+  return { on: false, x: 0, y: 0, ax: 0, ay: 0, rx: 1, ry: 0, k: createTrack(0), want: 0, way: 0, up: 0, base: 0, wait: 0, t: 0, moved: -9, still: 0, grip: 0, ox: 0, oy: 0, turns: 0, doubt: 0, turned: false, rose: false, rest: false, brake: false, ahead: createAhead() };
 }
 
 // Takes over from a camera at (x, y) beside eyes at (ex, ey), `up` over them.
@@ -60,6 +85,7 @@ export function startClearing(o, ex, ey, x, y, c, up, vx = 0, vy = 0, wx = 0, wy
   o.up = o.base = up;
   o.wait = o.t = o.still = o.grip = o.turns = o.doubt = 0;
   o.moved = -9;
+  o.turned = o.rose = o.rest = o.brake = false;
   const owed = wx * o.rx + wy * o.ry;
   if (Math.abs(owed) > 0.02) {
     o.want = clamp(l + owed, Math.min(l, -CLEARING.lean), Math.max(l, CLEARING.lean));
@@ -113,6 +139,44 @@ function foresee(s, c, spot, still) {
   }
 }
 
+// How far down he is `t` seconds after contact.
+const lowered = (t) => smooth((t - 0.1) / 0.6);
+
+function lay(a, f, out, from) {
+  let n = 0;
+  for (let i = 0; i < a.men.length && n < 32; i++) {
+    if (i === a.ci || i === a.qi) continue;
+    const j = (from + n++) * 3;
+    const p = a.men[i];
+    out[j] = f[i * 3 + 2] ? 1e4 : f[i * 3];
+    out[j + 1] = f[i * 3 + 1];
+    out[j + 2] = isBig(p) ? 1 : 0;
+  }
+  return n;
+}
+
+// The known way ahead, and the tackle when it is near.
+function foreseeKnown(a, s) {
+  meet = Math.max(0, a.hit - s.t);
+  soon = knownTo(a) >= a.hit + 0.6 ? 1 - smooth((meet - SETTLE.full) / (SETTLE.soon - SETTLE.full)) : 0;
+  for (let i = 0; i < N; i++) {
+    const t = s.t + WHEN[i];
+    const f = momentAt(a, t);
+    path[i * 3] = f[a.ci * 3];
+    path[i * 3 + 1] = f[a.ci * 3 + 1];
+    path[i * 3 + 2] = lowered(t - a.hit);
+    known = lay(a, f, then, i * 32);
+  }
+  if (soon <= 0) return;
+  for (let q = 0; q < LATER.length; q++) {
+    const f = momentAt(a, a.hit + LATER[q]);
+    scene[q * 3] = f[a.ci * 3];
+    scene[q * 3 + 1] = f[a.ci * 3 + 1];
+    scene[q * 3 + 2] = lowered(LATER[q]);
+    lay(a, f, there, q * 32);
+  }
+}
+
 function gather(s, o, c, still) {
   count = 0;
   fade = still ? 0 : CLEARING.fade;
@@ -146,21 +210,39 @@ function gather(s, o, c, still) {
 
 // How much of him is hidden from (ex, ey, ez) at moment i.
 function coverAt(i, ex, ey, ez) {
-  const dx = path[i * 3] - ex;
-  const dy = path[i * 3 + 1] - ey;
-  const low = path[i * 3 + 2];
+  if (known) return coverOf(path, i, then, SETTLE.fade, ex, ey, ez);
+  return coverOf(path, i, null, fade, ex, ey, ez);
+}
+// The same at moment i of `way`, among the men `at` has there or, without
+// it, those gathered carried on.
+function coverOf(way, i, at, dim, ex, ey, ez) {
+  const dx = way[i * 3] - ex;
+  const dy = way[i * 3 + 1] - ey;
+  const low = way[i * 3 + 2];
   const d = Math.hypot(dx, dy);
   if (d < 3.5) return 0;
   const ux = dx / d;
   const uy = dy / d;
   const t = WHEN[i];
+  const many = at ? known : count;
   let worst = 0;
   let sum = 0;
-  for (let m = 0; m < count; m++) {
-    const j = m * 6;
-    const on = men[j + 5] * (1 - Math.exp(-t / men[j + 5]));
-    const px = men[j] + men[j + 2] * on - ex;
-    const py = men[j + 1] + men[j + 3] * on - ey;
+  for (let m = 0; m < many; m++) {
+    let px;
+    let py;
+    let big;
+    if (at) {
+      const j = (i * 32 + m) * 3;
+      px = at[j] - ex;
+      py = at[j + 1] - ey;
+      big = at[j + 2];
+    } else {
+      const j = m * 6;
+      const on = men[j + 5] * (1 - Math.exp(-t / men[j + 5]));
+      px = men[j] + men[j + 2] * on - ex;
+      py = men[j + 1] + men[j + 3] * on - ey;
+      big = men[j + 4];
+    }
     let along = px * ux + py * uy;
     if (along < 0.2 || along > d - BODY.gap) continue;
     let off = px * uy - py * ux;
@@ -171,7 +253,6 @@ function coverAt(i, ex, ey, ez) {
       along *= BODY.near / r;
       off *= BODY.near / r;
     }
-    const big = men[j + 4];
     const hw = BODY.half + BODY.wide * big;
     const sh = BODY.shoulders + BODY.big * big;
     const top = sh + BODY.tall;
@@ -186,7 +267,7 @@ function coverAt(i, ex, ey, ez) {
       for (let a = 0; a < 3; a++) c += under * (1 - smooth((Math.abs(off - ACROSS[a] * u) - w + 0.06) / 0.24));
     }
     // (Men well down the way to him are less surely in it.)
-    c = (c / 9) * (1 - fade * smooth((u - 0.35) / 0.4));
+    c = (c / 9) * (1 - dim * smooth((u - 0.35) / 0.4));
     sum += c;
     if (c > worst) worst = c;
   }
@@ -202,11 +283,25 @@ function cover(o, l, ez) {
   let w = 0;
   let worst = 0;
   for (let i = 0; i < N; i++) {
+    // (Past contact the tackle's own moments count.)
+    const share = WHEN[i] > meet ? 1 - soon : 1;
+    if (share <= 0) continue;
     const at = lerp(l, lerp(from, l, smooth(WHEN[i] / T)), CLEARING.way);
     const c = coverAt(i, o.ax + o.ox + o.rx * at, o.ay + o.oy + o.ry * at, ez);
-    sum += c * WEIGHT[i];
-    w += WEIGHT[i];
-    if (c > worst) worst = c;
+    sum += c * WEIGHT[i] * share;
+    w += WEIGHT[i] * share;
+    if (c * share > worst) worst = c * share;
+  }
+  if (soon > 0) {
+    const wt = SETTLE.weight * soon;
+    const ex = o.ax + o.ox + o.rx * l;
+    const ey = o.ay + o.oy + o.ry * l;
+    for (let q = 0; q < LATER.length; q++) {
+      const c = coverOf(scene, q, there, 0, ex, ey, ez);
+      sum += c * wt;
+      w += wt;
+      if (c * soon > worst) worst = c * soon;
+    }
   }
   return lerp(sum / w, worst, 0.4);
 }
@@ -236,6 +331,8 @@ const PICK = { l: 0, c: 0, cost: 0 };
 // The best lean at eye height ez.
 function bestLean(o, ez, most, here) {
   const C = CLEARING;
+  const per = lerp(C.cost, SETTLE.cost, soon);
+  const gain = lerp(C.gain, SETTLE.gain, soon);
   const now = o.k.x;
   const free = Math.min(C.room, roomOn(o, now, now));
   PICK.l = o.want;
@@ -244,15 +341,15 @@ function bestLean(o, ez, most, here) {
     const l = (i / C.steps) * most;
     const by = l - o.want;
     if (Math.abs(by) < 0.1 || Math.abs(l - now) > C.span) continue;
-    // Once it has set off one way it turns back once at most (and once
-    // more in the tackle), and only for a look that is badly hidden.
+    // Once it has set off one way it turns back once at most, only for a
+    // look that is badly hidden and never just before contact.
     const against = o.way * by < 0;
-    if (against && (o.turns >= turns || here < C.lost || o.t - o.moved < C.hold)) continue;
+    if (against && (o.turns >= turns || here < C.lost || o.t - o.moved < C.hold || meet < SETTLE.last)) continue;
     if (roomOn(o, now, l) < free - 0.02) continue;
     const c = cover(o, l, ez);
     const turn = against ? C.back : 0;
-    const cost = c + C.cost * Math.abs(l - now) + turn;
-    if (cost < PICK.cost - C.gain) {
+    const cost = c + per * Math.abs(l - now) + turn;
+    if (cost < PICK.cost - gain) {
       PICK.l = l;
       PICK.c = c;
       PICK.cost = cost;
@@ -263,7 +360,10 @@ function bestLean(o, ez, most, here) {
 
 function go(o, l) {
   const by = l - o.k.x;
-  if (o.way * (l - o.want) < 0) o.turns++;
+  if (o.way * (l - o.want) < 0) {
+    o.turns++;
+    o.turned = true;
+  } else if (Math.abs(o.k.v) < 0.2) o.turned = false;
   o.want = l;
   o.way = Math.sign(by);
   o.moved = o.t;
@@ -278,8 +378,10 @@ function go(o, l) {
 
 function choose(o, s, c, spot, still, ez, calm) {
   const C = CLEARING;
+  const S = SETTLE;
   foresee(s, c, spot, still);
   gather(s, o, c, still);
+  if (!still && knows(o.ahead, c) && knownTo(o.ahead) >= s.t + 0.6) foreseeKnown(o.ahead, s);
   const most = C.lean * (calm ? 0.5 : 1);
   // Someone has stepped into the way: pull up.
   const now = o.k.x;
@@ -289,7 +391,7 @@ function choose(o, s, c, spot, still, ez, calm) {
     trackPlan(o.k, o.want, 0, 0.3, 4);
   }
   const here = cover(o, o.want, ez + o.up);
-  if (here < C.stir) {
+  if (here < lerp(C.stir, S.stir, soon)) {
     o.doubt = 0;
     return;
   }
@@ -298,24 +400,76 @@ function choose(o, s, c, spot, still, ez, calm) {
   const left = pick.c;
   const top = Math.max(o.base, C.lift * (calm ? 0.6 : 1));
   // (A blockage only foreseen has to hold for a moment.)
-  o.doubt = left > C.lost ? o.doubt + 1 : 0;
-  if (o.doubt > 0 && o.up < top - 0.05 && (o.doubt >= C.sure || still || coverAt(0, o.x, o.y, ez + o.up) > 0.5)) {
+  o.doubt = left > lerp(C.lost, S.lost, soon) ? o.doubt + 1 : 0;
+  if (o.doubt > 0 && o.up < top - 0.05 && (o.doubt >= C.sure || still || soon > 0.3 || coverAt(0, o.x, o.y, ez + o.up) > 0.5)) {
     // No lean clears him: the least rise that does, with the lean that suits it.
     let best = left;
     let up = o.up;
+    const first = lerp(0.4, S.first, soon);
+    const need = lerp(0.12, S.need, soon);
+    const more = lerp(0.06, S.more, soon);
     for (let i = 1; i <= 3; i++) {
-      const u = lerp(o.up, top, 0.4 + 0.3 * (i - 1));
+      const u = lerp(o.up, top, first + ((1 - first) / 2) * (i - 1));
       const p = bestLean(o, ez + u, most, cover(o, o.want, ez + u));
-      if (p.c < best - (up === o.up ? 0.12 : 0.06)) {
+      if (p.c < best - (up === o.up ? need : more)) {
         best = p.c;
         up = u;
         l = p.l;
         if (best < 0.15) break;
       }
     }
+    if (up > o.up) o.rose = true;
     o.up = up;
   }
   if (l !== o.want) go(o, l);
+}
+
+// Eases a moving channel to rest the way it is going, over about T
+// seconds and no further than `most` yards or `goal`. Returns where it stops.
+function coast(k, goal, T, most) {
+  const speed = Math.abs(k.v);
+  const dir = k.v < 0 ? -1 : 1;
+  const left = Math.max(0, (goal - k.x) * dir);
+  let d = Math.min(most, left, (speed * T) / 2);
+  if (d < 0.005) return trackSet(k, k.x);
+  // (Slowing evenly covers half of speed times time. Between a third and
+  // the whole of that, a cubic to rest never turns back.)
+  let span = clamp((2 * d) / speed, 0.2, 1.3 * T);
+  d = Math.max(d, Math.min(left, (speed * span) / 2.6));
+  span = Math.max(0.05, Math.min(span, (2.8 * d) / speed));
+  const to = k.x + dir * d;
+  const v = k.v;
+  const e = -dir * d;
+  trackSet(k, k.x, v);
+  k.g = k.raw = to;
+  k.move = { e, v, a: (2 * (-3 * e - 2 * v * span)) / (span * span), c3: (2 * e + v * span) / (span * span * span), c4: 0, c5: 0, T: span, t: 0 };
+  return to;
+}
+
+// The tackle has begun: a lean under way comes to rest.
+function settle(o) {
+  const S = SETTLE;
+  o.rest = true;
+  o.brake = o.rose;
+  o.doubt = 0;
+  if (Math.abs(o.want - o.k.x) < 1e-4 && Math.abs(o.k.v) < 1e-3) return;
+  o.want = o.turned ? coast(o.k, o.want, S.back, S.backMost) : coast(o.k, o.want, S.lean, S.most);
+}
+
+// And a rise under way, on `k`, the channel of the camera's height bound
+// for `z`.
+export function settleRise(o, k, z) {
+  o.brake = false;
+  const left = z - k.x;
+  if (!(left > 0.01)) return;
+  // (What is left of the flight's own rise is kept.)
+  const owed = left - (o.up - o.base);
+  if (owed > 0.02) {
+    o.up = o.base;
+    trackPlan(k, z - left + owed, 0, Math.max(SETTLE.rise, owed), 3);
+    return;
+  }
+  o.up -= z - coast(k, z, SETTLE.rise, SETTLE.climb);
 }
 
 // One frame. (ex, ey) are his eyes and `ez` their height; `spot` is where
@@ -324,9 +478,14 @@ export function stepClearing(o, s, c, spot, still, ex, ey, ez, dt, calm) {
   if (!(dt > 0)) return;
   o.t += dt;
   if (still) o.still += dt;
+  else if (o.still > 0) {
+    // He has got loose after all: choose afresh.
+    o.rest = o.brake = false;
+    o.still = o.wait = o.doubt = 0;
+  }
   // While nothing is asked of it the view rides with his eyes; once it
   // has moved off them it holds its ground.
-  const busy = o.moved > -9 || o.up > o.base;
+  const busy = o.moved > -9 || o.rose;
   if (busy) o.grip = Math.min(1, o.grip + dt / 0.15);
   const k = 1 - smooth(o.grip) * (1 - ease(dt, 0.5));
   o.ax += (ex - o.ax) * k;
@@ -338,9 +497,17 @@ export function stepClearing(o, s, c, spot, still, ex, ey, ez, dt, calm) {
     o.ay = ey + ((o.ay - ey) * 0.4) / off;
   }
   o.wait -= dt;
-  if (o.wait <= 0 && o.still < CLEARING.late) {
+  const a = o.ahead;
+  if (still) endAhead(a);
+  else stepAhead(a, s, c, 0, dt);
+  if (still && o.still > CLEARING.late) {
+    if (!o.rest) settle(o);
+  } else if (o.wait <= 0 && !(working(a) && o.t < SETTLE.wait && a.hit === Infinity && (!knows(a, c) || knownTo(a) < s.t + 1.2))) {
+    // (A moment's wait at the catch for the way ahead to be known.)
     o.wait = CLEARING.every;
     choose(o, s, c, spot, still, ez, calm);
+    known = soon = 0;
+    meet = 9;
   }
   const l = trackTo(o.k, o.want, 0, 10, dt);
   o.x = o.ax + o.ox + o.rx * l;
