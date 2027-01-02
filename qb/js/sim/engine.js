@@ -22,6 +22,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
+import { lineKeeps, lineCaught, lineAfter } from "./line-engine.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -6083,6 +6084,7 @@ function startYac(state, carrier, res) {
     for (const p of state.offense) p.faceTarget = null;
     startCarry(state, carrier);
     trackBlocks(state);
+    if (state.rpoRun && state.rpoRun.front) lineCaught(state, res.kind === "complete");
   }
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }
@@ -6127,6 +6129,7 @@ function yacStep(state, dt) {
       else d.down -= dt;
       continue;
     }
+    if (offenseBall && state.rpoRun && state.rpoRun.front && lineAfter(state, d, c, dt)) continue;
     if (offenseBall && stillBlocked(state, d)) {
       brake(d, dt);
       continue;
@@ -6210,6 +6213,10 @@ const ADD_ON_HOLD = 1.6;
 // get off the block.
 const SHED_AFTER_THROW = 0.7;
 function stillBlocked(state, d) {
+  if (state.rpoRun && state.rpoRun.front) {
+    const k = lineKeeps(state, d);
+    if (k !== null) return k;
+  }
   return !!(d.rush && d.rush.phase === "engaged" && state.ball.releaseT != null && state.t < state.ball.releaseT + SHED_AFTER_THROW);
 }
 

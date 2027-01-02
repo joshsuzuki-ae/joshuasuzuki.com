@@ -153,7 +153,8 @@ export function fitStep(state, dt) {
   return state.t >= m.at - dt * 0.5;
 }
 
-export function fitRun(state, runType, side) {
+// `kept`: pairs already locked up when the ball is handed off (line-engine.js).
+export function fitRun(state, runType, side, kept = null) {
   const S = SCHEMES[runType] || SCHEMES.insideZone;
   const B = RUNBLOCK;
   const g = dice(state, "runfit");
@@ -232,6 +233,32 @@ export function fitRun(state, runType, side) {
   const backEnd = front.length && front[0].l < -2.5 * w ? front[0] : null;
   const inner = (d) => d !== end && d !== backEnd;
   const climbers = [];
+  const held = [];
+  if (kept) {
+    for (const h of kept) {
+      const m = line.find((e) => e.id === h.by);
+      const d = fit.foes.find((e) => e.id === h.on);
+      if (!m || !d || d.role === "read" || d.lvl > 1) continue;
+      if (!h.two) {
+        give(m, d, S.kind === "zone" && d.lvl === 0 ? "reach" : d.lvl ? "climb" : "base", S.kind === "zone" ? 0.4 : 0.2);
+        held.push({ h, m, d });
+        continue;
+      }
+      const q = held.find((e) => e.d === d && !e.h.two);
+      if (!q) continue;
+      m.job = "combo";
+      m.on = d.id;
+      m.mate = q.m.id;
+      q.m.mate = m.id;
+      m.leave = g.range(B.combo[0], B.combo[1]) * S.combo;
+      const lb = nearest(second, d.l + 0.8, freeFoe, 5);
+      if (lb) {
+        m.next = lb.id;
+        taken.add(lb.id);
+      }
+      held.push({ h, m, d });
+    }
+  }
 
   if (S.kind === "gap") {
     // Pullers: the backside guard, and on counter the man outside him.
@@ -364,6 +391,7 @@ export function fitRun(state, runType, side) {
   // Outcomes of the line's blocks, before the result is known.
   for (const m of fit.men) {
     if (m.unit !== "line" || !m.on || m.mate || m.job === "pull") continue;
+    if (kept && held.some((e) => e.m === m)) continue;
     const d = front.find((e) => e.id === m.on);
     if (!d) continue;
     if (m.luck < B.beaten * 0.6) {
@@ -397,6 +425,23 @@ export function fitRun(state, runType, side) {
       q.rush.winSide = side;
       q.rush.move = "power";
     }
+  }
+  for (const { h, m, d } of held) {
+    const p = state.byId[m.id];
+    const q = state.byId[d.id];
+    const l = dist(p, q) || 1;
+    m.since = h.since;
+    m.ox = (p.x - q.x) / l;
+    m.oy = (p.y - q.y) / l;
+    m.rec = h.rec;
+    m.until = (d.lvl === 0 ? B.hold : B.holdUp) * Math.max(0.8, m.hold);
+    m.off = 0;
+    d.off = 0;
+    state.blocks[h.rec].t1 = null;
+    d.by.push(m.id);
+    if (p.block) p.block.engaged = true;
+    q.blockedUntil = state.t + 30;
+    mirror(state, fit, d);
   }
   return fit;
 }
