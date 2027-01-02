@@ -1,5 +1,6 @@
 import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
+import { feelPush, markStep } from "./route-run.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
@@ -5090,8 +5091,11 @@ function receiverStep(state, r, dt) {
   const run = r.route && r.route.run;
   if (state.playAction && fakeStep(state, r, dt)) return run && trackBreaks(r, state.t);
   if (run && !run.left) {
+    if (state.solid) feelPush(r, state.t, dt);
     trackBreaks(r, state.t);
-    return receiverMove(state, r, dt);
+    receiverMove(state, r, dt);
+    if (state.solid && !run.left) markStep(r, state.t, dt);
+    return;
   }
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) meetSpot(state, r);
   if (screenLegs(state, r, dt)) return;
