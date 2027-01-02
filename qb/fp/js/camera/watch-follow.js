@@ -3,13 +3,14 @@
 // shares of its half width, `room`.
 import { struggleOf } from "./measured.js";
 import { clamp, lerp, smooth, ease, wrap, trackPlan, trackStop } from "./track.js";
+import { TURN } from "./watch-turn.js";
 
-// A quick throw is left a little off the middle, on the side it was thrown
-// to: `slack` of the way at most, for throws in the air under `quick`
-// seconds. After the catch the head takes up the runner's pace over `take`
-// seconds, starting at `first` of it, and lets him drift `drift` off the
-// middle before it pulls back in earnest.
-export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow: 1.4, take: 0.8, first: 0.3, drift: 0.22, pull: 1.0, hard: 1.4, weight: 5.5 });
+// A quick throw is left off the middle, on the side it was thrown to
+// (leaveFor in watch-turn.js). After the catch the head takes up the
+// runner's pace over `take` seconds, starting at `first` of it, and lets
+// him drift `drift` off the middle before it pulls back in earnest. What
+// he was left off the middle is given up over about `give` seconds.
+export const FOLLOW = Object.freeze({ take: 0.8, first: 0.3, drift: 0.22, pull: 1.0, hard: 1.4, weight: 5.5, give: 0.9, edge: 0.6 });
 
 // The rest after the whistle. `keep` is how far off the middle a man may
 // stay, `past` how far a quick turn may carry on beyond him before it pulls
@@ -21,14 +22,7 @@ export const FOLLOW = Object.freeze({ slack: 0.12, share: 0.5, quick: 0.6, slow:
 export const HOLD = Object.freeze({ keep: 0.1, brake: 0.8, past: 0.12, hard: 0.35, most: 0.25, td: 1.6, int: 1.25, push: 0.1, pushInt: 0.06, under: 0.2, seat: 0.16, floor: 0.5, tight: 33 });
 
 export function createFollow() {
-  return { slack: 0, aim: 0, rate: 0, since: 0, tip: null, over: 0 };
-}
-
-// How far off the catch point to aim a throw `off` radians from where the
-// head points (positive when the head is left of it).
-export function slackFor(off, flight, room, calm = false) {
-  const most = FOLLOW.slack * room * (1 - smooth((flight - FOLLOW.quick) / (FOLLOW.slow - FOLLOW.quick))) * (calm ? 1.3 : 1);
-  return clamp(off * FOLLOW.share, -most, most);
+  return { slack: 0, aim: 0, rate: 0, since: 0, tip: null, over: 0, owed: 0 };
 }
 
 // Carry the aim on one frame after the catch. `yaw` is where he is and
@@ -38,9 +32,13 @@ export function followOn(o, yaw, rate, room, dt, calm = false) {
   o.since += dt;
   const take = smooth(o.since / (calm ? FOLLOW.take * 1.3 : FOLLOW.take));
   const e = wrap(yaw - o.aim);
-  const out = Math.min(2.5, Math.abs(e) / (FOLLOW.drift * room));
+  o.owed = Math.min(o.owed, Math.abs(e)) * Math.exp(-dt / FOLLOW.give);
+  // (Never let him near the edge, whatever was owed.)
+  const left = Math.max(Math.abs(e) - o.owed, Math.abs(e) - (FOLLOW.edge - FOLLOW.drift) * room, 0);
+  const out = Math.min(2.5, left / (FOLLOW.drift * room));
   const pull = FOLLOW.pull * 0.6 * take + FOLLOW.hard * out * out;
-  const want = clamp(rate * lerp(FOLLOW.first, 1, take) + pull * e, -3, 3);
+  const top = lerp(TURN.top, TURN.most, smooth((Math.abs(e) / room - 0.6) / 0.4));
+  const want = clamp(rate * lerp(FOLLOW.first, 1, take) + pull * e, -top, top);
   o.rate += (want - o.rate) * ease(dt, FOLLOW.weight + 4 * smooth(out - 1));
   o.aim += o.rate * dt;
   return o.aim;
@@ -68,7 +66,7 @@ export function restYaw(k, to, room, hold) {
   // Only what lies outside the kept room is taken up.
   const goal = at - clamp(off, -keep, keep);
   const far = Math.abs(goal - k.x);
-  const T = Math.max(HOLD.brake, Math.min(hold ? hold.time * 0.8 : 1.1, 0.6 + 1.2 * Math.sqrt(far)));
+  const T = Math.max(HOLD.brake, Math.min(hold ? hold.time * 0.8 : 1.1, 0.6 + 1.2 * Math.sqrt(far)), (1.875 * far) / TURN.top);
   // A turn still under way onto a far-off man carries on to him.
   if (far > 0.3 * room && (Math.abs(k.v) < 0.05 || (goal - k.x) * k.v < 0)) {
     trackPlan(k, goal, 0, T, 6);

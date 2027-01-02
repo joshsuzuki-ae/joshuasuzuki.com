@@ -46,6 +46,7 @@ import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
+import { easeAside } from "./camera/watch-sight.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
@@ -4521,10 +4522,12 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const filmShifts = filmed ? replayCam.shift(drawState) : null;
   const turned = !filmed && !preview && !replay ? headTurn(view) : undefined;
   const nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
+  const asideShifts = !filmed && !preview && !replay && helmet ? easeAside(view, drawState) : null;
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
+    restoreNearLens(asideShifts);
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
   }
@@ -4979,6 +4982,7 @@ function frame(now, paint = true) {
     viewCtx.asked = turnAsked(input.st, ctl, s, app.pocket.mode === "choose");
     viewCtx.pace = app.pocket.scale;
     viewCtx.holding = !!holdThrow && !holdThrow.fired;
+    viewCtx.opens = !!ctl.openingTurn;
     viewCtx.aspect = picture.size.w / picture.size.h;
     // A frame that isn't drawn leaves the world's word on his eyes a frame
     // older. A frame or two old it is still his eyes (a capture that draws
