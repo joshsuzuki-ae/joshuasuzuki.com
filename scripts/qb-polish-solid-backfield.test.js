@@ -6,7 +6,8 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied } from "../qb/js/sim/unseen.js";
-import { gapOf } from "../qb/js/sim/solid-read.js";
+import { gapOf, drivesAcross } from "../qb/js/sim/solid-read.js";
+import { withMeshRoom } from "../qb/gfx/anim/mesh/room.js";
 import { createPair, clearPair, pairRule } from "../qb/js/sim/solid-rules.js";
 import { ROOM } from "../qb/js/sim/backfield-room.js";
 import { keepStep, stepRoom } from "../qb/js/sim/backfield-keep.js";
@@ -273,7 +274,7 @@ test("on a zone read the man inside the read end leaves him alone", () => {
 
 // The shovel flipped on time: how near the ball passes the faking back.
 function flip(i) {
-  const s = until(snap("shovel", "gunTrey", i), 0.7);
+  const s = until(snap("shovel", "gunTrey", i, { playerEyes: true }), 0.7);
   const rb = s.byRole.rb;
   assert.ok(command(s, { type: "throw", id: s.rpoRun.flip, throwType: "bullet" }));
   assert.ok(!s.throwQueue.fakeHold, "no second hold on top of the ride");
@@ -284,7 +285,25 @@ function flip(i) {
     near = Math.min(near, apart(s.ball, rb));
     step(s);
   }
-  return { near, at: s.throwInfo.t, due: s.drop.shovel, mesh: [s.mesh.x, s.mesh.y] };
+  return { near, at: s.throwInfo.t, due: s.drop.shovel, mesh: [s.mesh.x, s.mesh.y], drives: drivesAcross(s) };
+}
+
+// How far across the helmet view draws the back off his path after a pull.
+function drawnAcross(i) {
+  const s = snap("shovel", "gunTrey", i);
+  const rb = s.byRole.rb;
+  const room = withMeshRoom({ reset() {}, get: () => null, update() {} });
+  const opt = { frame: { eyes: s.qb.id, steadyEye: true }, dt: DT, scale: 1, cut: true };
+  assert.ok(command(s, { type: "pull" }));
+  let most = 0;
+  while (s.phase === "live" && s.t < s.drop.mesh + 1.2) {
+    step(s);
+    room.update([{ p: rb, x: rb.x, y: rb.y }], s, opt);
+    opt.cut = false;
+    const o = room.get(rb.id);
+    if (o) most = Math.max(most, o[0] * s.rpoRun.side);
+  }
+  return most;
 }
 
 test("the shovel flip goes by behind the faking back, a moment later", () => {
@@ -301,7 +320,18 @@ test("the shovel flip goes by behind the faking back, a moment later", () => {
     assert.ok(on.near > off.near + 0.3, `${on.near.toFixed(2)} against ${off.near.toFixed(2)}`);
     assert.ok(on.at - off.at < 0.12 && Math.abs(on.at - on.due) < 0.02, `left at ${on.at}, was ${off.at}`);
     assert.deepEqual(on.mesh, off.mesh, "the mesh stays out of the read");
+    assert.ok(on.drives && !off.drives);
   }
+  // The helmet view leaves that to the engine.
+  const drawn = drawnAcross(0);
+  ROOM.flip.on = false;
+  let was;
+  try {
+    was = drawnAcross(0);
+  } finally {
+    ROOM.flip.on = true;
+  }
+  assert.ok(drawn < 0.3 && was > drawn + 0.3, `drawn ${drawn.toFixed(2)} yd across, was ${was.toFixed(2)}`);
   // The give is still made at the mesh, within reach.
   const g = until(snap("shovel", "gunTrey", 1), 3);
   assert.equal(g.result.kind, "run");

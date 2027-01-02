@@ -13,6 +13,7 @@ import { aheadX, aheadY } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { clamp, smooth, damp } from "../locomotion/math.js";
 import { meshOf, tackleAt } from "../sim-read.js";
+import { drivesAcross } from "../solid-read.js";
 import { HOME, createHome, timeToBody, shareClear, startHome, stepHome } from "./home.js";
 import { hasExchange, mateOf, planFor, givenAt, keptAt } from "../layers/handoff/plan.js";
 
@@ -168,8 +169,9 @@ export function withMeshRoom(lanes) {
     const far = Math.max(L.far * come, top) * left;
     G.x = L.nx * far + L.lx * come * left; G.y = L.ny * far + L.ly * come * left;
     // The ball pulled for a shovel, he carries on across and leaves the
-    // man it is flipped to in sight.
-    if (X.kind === "shovel" && kept >= 0 && X.flipSide) {
+    // man it is flipped to in sight. Where the simulation already takes
+    // him across, he needs no more.
+    if (X.kind === "shovel" && kept >= 0 && X.flipSide && !drivesAcross(s)) {
       away = smooth(gone - 0.05, gone + 0.4, t) * (1 - smooth(gone + 1.0, gone + 2.4, t));
       G.x -= X.flipSide * R.aside * k * away;
     }
@@ -248,8 +250,9 @@ export function withMeshRoom(lanes) {
     } else screenGoal(s, it, t, k, rx, ry, rvx, rvy, G);
     if (s.phase === "dead") { G.x = G.y = 0; }
     // Once the exchange is settled he heads home in time for the bodies ahead.
-    // On a shovel that is thrown he carries on across as before.
-    const settled = kind === "mesh" && gone >= 0 && !fresh && !(X.kind === "shovel" && givenAt(s) < 0);
+    // On a shovel that is thrown he carries on across as before, unless the
+    // simulation takes him across itself.
+    const settled = kind === "mesh" && gone >= 0 && !fresh && !(X.kind === "shovel" && givenAt(s) < 0 && !drivesAcross(s));
     const homing = settled && !G.hurry && s.phase !== "dead" && goHome(list, it, q, t, k, dt, rx, ry, rvx, rvy);
     if (settled && !homing && (G.hurry || s.phase === "dead")) H.on = H.cut = true;
     if (fresh) { o.x = G.x; o.y = G.y; o.vx = o.vy = 0; }
