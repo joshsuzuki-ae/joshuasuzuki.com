@@ -6,7 +6,8 @@
 // `nose` is the end of the ball that leads in flight. Carried, it points
 // down, and the tail, by the throwing hand's forefinger, is on top.
 import { norm } from "../../vec.js";
-import { onBall, laidOn, attitude, facing, rolledBy } from "./clutch.js";
+import { attitude, facing, rolledBy } from "./clutch.js";
+import { GRIP, STEADY, LET, MIRROR, catchGrips, tuckGrip, shovelGrips } from "./ball-size-grips.js";
 
 const n = (v) => norm(v);
 const free = (at, fwd, palm) => ({ at, fwd: n(fwd), palm: n(palm) });
@@ -15,33 +16,15 @@ const free = (at, fwd, palm) => ({ at, fwd: n(fwd), palm: n(palm) });
 // The game asks for its true size (football/ball-size.js).
 export const GROW = 1;
 
-// How the fingers close (players/hands.js). `air`: room under the palm.
-// f: per finger from the forefinger [spread, bend at the knuckle, bend
-// beyond, how firmly that bend is kept, how hard it seeks the ball].
-// t: the thumb [swing, lift, bend, root, how firmly, how hard].
-const FIRM = { air: 0.8, f: [[16, 14, 30], [6, 16, 32], [1, 18, 32], [-6, 22, 34]], t: [70, 60, 20, 0.4, 2] };
-const LIGHT = { air: 0.4, f: [[28, 14, 22, 2, 1], [10, 12, 18, 2, 0.7], [-10, 13, 16, 2, 0.5], [-28, 16, 16, 2, 0.5]], t: [55, 40, 10, 0.3, 2, 0.8] };
-const SOFT = { air: 0.3, f: [[22, 14, 22], [8, 15, 24], [-6, 17, 24], [-20, 20, 24]], t: [60, 35, 10, 0.2, 3, 0.6] };
-// Taking a snap, each thumb keeps to its own side of the ball.
-const CUPPED = { ...SOFT, t: [30, 35, 20, 0.3, 4, 0.5] };
-const CLAMP = { air: 0, sink: 4, f: [[12, 40, 55, 1.5, 2], [3, 40, 55, 1.5, 2], [-8, 38, 50, 1.5, 2], [-18, 35, 45, 1.5, 2]], t: [45, 30, 15, 0.2, 1.5, 1.5] };
-
-// The throwing grip, the same from the carry to the throw: the hand on
-// the tail half, fingers wrapping across toward the laces, the ring and
-// little fingers over them and the thumb round the other side.
-const HOLD = { at: -0.23, round: 64, turn: -98, reach: 0.98, side: 0.2, roll: 12, cup: -10, cock: 8, fit: FIRM };
-export const GRIP = onBall(HOLD);
-// The off hand steadies it from the other side, lower and lighter.
-const STEADY = onBall({ at: 0.03, round: 248, turn: 112, reach: 1.1, side: 0.15, roll: -8, cup: -10, cock: 6, fit: LIGHT });
-// Through the fastest part of the swing the hand pivots about the middle
-// of the palm, fingers toward the nose, so the wrist stays in line.
-const LET = onBall({ ...HOLD, at: -0.165, round: 56, turn: -66 });
+// The throwing grip, the same from the carry to the throw
+// (ball-size-grips.js).
+export { GRIP };
 
 // In the pocket: upright before the throwing shoulder, the tail leaning
 // a little back and the laces turned away under the fingers. Both thumbs
 // lie on the near side.
 export const CARRY = {
-  at: [0.32, -0.895, 1.0],
+  at: [0.33, -0.91, 1.0],
   ...facing([-0.2, -0.975, 0.1], GRIP, [-0.88, 0, -0.47]),
   r: GRIP, l: STEADY,
   pole: [n([0.45, -0.9, -0.1]), n([-0.55, -0.8, -0.25])], curl: [0.25, 0.25],
@@ -53,12 +36,10 @@ export const CARRY = {
 // laces toward the eye, before the hands work them round. `offer`: the
 // right hand as it waits for the snap, back to the eye; the left mirrors it.
 const met = attitude([-0.2, -0.4, 1], [-0.08, 0.92, 0.36]);
-const cup = { at: -0.15, reach: 0.9, side: 0, fit: CUPPED };
 export const CATCH = {
-  at: [0, -0.68, 0.95], ...met, show: 90,
-  r: laidOn(met, [-0.85, 0, -0.3], [-0.1, 0.8, 0.6], cup),
-  l: laidOn(met, [0.85, 0.15, -0.3], [0.1, 0.8, 0.6], { ...cup, at: -0.05, fit: { ...CUPPED, t: [40, 35, 20, 0.3, 4, 0.5] } }),
-  offer: free([0.17, -0.95, 0.9], [-0.5, 0.7, 0.5], [0.1, 0.55, 0.8]),
+  at: [0, -0.71, 0.97], ...met, show: 90,
+  ...catchGrips(met),
+  offer: free([0.19, -0.97, 0.92], [-0.5, 0.7, 0.5], [0.1, 0.55, 0.8]),
   pole: [n([0.5, -0.85, -0.1]), n([-0.5, -0.85, -0.1])], curl: [-0.2, -0.2],
   body: [0, 0, 0], twist: 0, lean: 0.15, roll: 0,
 };
@@ -67,13 +48,13 @@ export const CATCH = {
 // and leaned a little, a hand either side. By the time his body is back
 // in view the stand-in hands (anim/under/) have brought it to the carry.
 export const UNDER = {
-  ...CARRY, at: [0.2, -0.92, 0.96],
+  ...CARRY, at: [0.2, -0.93, 0.96],
   ...facing([-0.38, -0.9, 0.2], GRIP, [-0.88, 0.1, -0.45]),
 };
 
 // Held out to the back at the mesh in both hands, in the same grip.
 export const MESH = {
-  at: [0, -0.8, 0.95],
+  at: [0, -0.82, 0.97],
   ...rolledBy(facing([0.1, -0.95, 0.2], GRIP, [-0.88, 0, -0.47]), -30),
   r: GRIP, l: STEADY,
   pole: [n([0.6, -0.8, -0.1]), n([-0.6, -0.8, -0.1])], curl: [0.25, 0.25],
@@ -82,7 +63,6 @@ export const MESH = {
 
 // Reached out to the left in the off hand alone, which takes it up as
 // the throwing hand would.
-const MIRROR = onBall({ ...HOLD, round: -HOLD.round, turn: -HOLD.turn, roll: -HOLD.roll });
 export const MESH_LEFT = {
   ...MESH, ...rolledBy(facing([-0.1, -0.95, 0.2], MIRROR, [0.88, 0, -0.47]), 30),
   l: MIRROR,
@@ -92,11 +72,11 @@ export const MESH_LEFT = {
 // the forearm up the outside and the nose down toward the elbow.
 const tucked = attitude([-0.3, -0.92, -0.23], [-0.6, 0.3, 0.75]);
 export const TUCK = {
-  at: [0.66, -0.93, 0.9], ...tucked,
-  r: laidOn(tucked, [-0.9, 0.3, -0.12], [0.6, 0.75, 0.3], { at: -0.34, reach: 0.95, side: 0.1, cup: 5, roll: -10, fit: CLAMP }),
+  at: [0.68, -0.95, 0.9], ...tucked,
+  r: tuckGrip(tucked),
   l: STEADY,
   free: free([-0.85, -1.22, 0.85], [-0.15, 0.55, 0.8], [-0.95, -0.2, 0.1]),
-  pole: [n([-0.7, -0.6, -0.4]), n([-0.8, -0.8, 0.1])], curl: [0.5, 0.3],
+  pole: [n([-0.7, -0.6, -0.4]), n([-1, -0.96, 0.14])], curl: [0.5, 0.3],
   // The shoulder comes out beside the ball, so the forearm runs in line
   // with the hand.
   body: [-0.45, -0.1, 0.25], twist: 0, lean: 0.2, roll: 0,
@@ -182,11 +162,9 @@ export const THROWS = {
 // The shovel: the ball gathered low in both hands, palms under it, then
 // pushed out underhand. `push` is where it leaves them.
 const cupped = attitude([0, 0.1, 1], [-0.87, 0.5, -0.05]);
-const scoop = { at: -0.05, reach: 1.2, side: 0, fit: SOFT };
 export const SHOVEL = {
-  at: [0, -0.86, 0.92], push: [0, -0.72, 1.12], ...cupped,
-  r: laidOn(cupped, [-0.75, -0.6, 0], [0.1, 0.3, 0.95], scoop),
-  l: laidOn(cupped, [0.75, -0.6, 0], [-0.1, 0.3, 0.95], scoop),
+  at: [0, -0.86, 0.94], push: [0, -0.73, 1.12], ...cupped,
+  ...shovelGrips(cupped),
   pole: [n([0.55, -0.85, -0.1]), n([-0.55, -0.85, -0.1])], curl: [0.1, 0.1],
   body: [0, -0.03, 0], twist: 0, lean: 0.22, roll: 0,
 };

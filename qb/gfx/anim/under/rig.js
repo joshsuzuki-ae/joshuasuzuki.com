@@ -8,8 +8,6 @@ import { clamp, lerp, smooth } from "../locomotion/math.js";
 import { setSocket } from "../grip.js";
 import { placeOn } from "../layers/eyes/clutch.js";
 
-const GIRTH = 0.305;
-const girthAt = (x) => GIRTH * Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, Math.abs(x) * 2), 1.95)), 0.72);
 const square = (n, v) => { const p = perp(v, n); return dot(p, p) > 1e-8 ? norm(p) : norm(cross(n, Math.abs(n[1]) < 0.9 ? UP : FWD)); };
 const swing = (a, b, t) => (t <= 0 ? a : t >= 1 ? b : norm(qv(qs([0, 0, 0, 1], between(a, b), t), a), a));
 const soft = (x, r) => (x >= r ? x : x <= -r ? 0 : ((x + r) * (x + r)) / (4 * r));
@@ -33,21 +31,15 @@ export function keyHold(f, k, c, size, turn, open = 0) {
   const D = (v) => qv(turn, v);
   const nose = D(k.nose), lace = square(nose, D(k.lace));
   const hands = [k.l, k.r].map((g, i) => {
-    if (g.held) {
-      const h = placeOn(f.knuckle, { ...g, out: D(g.out), along: D(g.along), seat: D(g.seat) }, i, [0, 0, 0], nose, size, 0, {});
-      const q = handQ(f.sk.sides[i], h.fwd, h.palm);
-      return { at: palmOf(f, i, h.wrist, q), q, hang: D(k.hang[i]), pole: null, curl: k.curl[i] };
-    }
-    const o = square(nose, D(g.out)), d = square(o, D(g.along));
-    const deep = girthAt(g.slide) * size * 0.95 + 0.22 * f.palm;
-    let at = mad(mad(mul(nose, g.slide * size), o, deep), d, (1 - g.back) * f.palm), dir = d;
+    const h = placeOn(f.knuckle, { ...g, out: D(g.out), along: D(g.along), seat: D(g.seat) }, i, [0, 0, 0], nose, size, 0, {});
+    let q = handQ(f.sk.sides[i], h.fwd, h.palm), at = palmOf(f, i, h.wrist, q);
     if (open > 0) {
       // A wedge: heels stay together and the fingers part.
-      const O = k.open[i];
-      dir = norm(mad(d, o, O[0] * open));
+      const O = k.open[i], o = mul(h.palm, -1), d = h.fwd;
       at = mad(mad(at, o, O[1] * f.L * open), d, O[2] * f.palm * open);
+      q = handQ(f.sk.sides[i], norm(mad(d, o, O[0] * open)), h.palm);
     }
-    return { at, q: handQ(f.sk.sides[i], dir, mul(o, -1)), hang: D(k.hang[i]), pole: null, curl: lerp(k.curl[i], 0.05, open) };
+    return { at, q, hang: D(k.hang[i]), pole: null, curl: lerp(k.curl[i], 0.05, open) };
   });
   return { c, nose, lace, hands, mid: null, chest: qm(qa(UP, k.twist), qa(LEFT, k.lean)) };
 }

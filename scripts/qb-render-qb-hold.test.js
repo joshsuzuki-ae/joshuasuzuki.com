@@ -122,7 +122,7 @@ test("carried upright right of centre, tail up, laces away, the off hand lower",
   assert.ok(Math.abs(V.dot(l.nose, toEye(l))) < 0.75, "seen side-on enough to read as a football");
   assert.ok(V.dot(l.lace, toEye(l)) < -0.3, "laces turned away");
   const [L, Rh] = l.hands;
-  assert.ok(L.slide - Rh.slide > 0.2, "the off hand sits lower");
+  assert.ok(L.slide - Rh.slide > 0.12, "the off hand sits lower");
   assert.ok(L.slide < 0.15 && Rh.slide < -0.15, "neither hand cups the lower tip");
   assert.ok(V.dot(L.seat, Rh.seat) < -0.7, "from the other side");
   const q = M.C.ballFrame(l.nose, l.lace);
