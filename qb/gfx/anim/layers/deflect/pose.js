@@ -83,6 +83,8 @@ export function begin(D, m, F, r, k, now, cut = false) {
     if (D.t - now < D.span) D.span = clamp(D.t - now + 0.01, DEFLECT.least, D.span);
     D.late = D.t - now < D.span - 0.005;
   }
+  // A miss told late is a gesture after the ball, and takes its time.
+  D.come = D.late && !D.will ? 0.28 : Math.max(DEFLECT.least, 0.16);
   D.tied = tiedUp(s, r, m, r ? Math.max(r.t0, Math.min(now, r.t)) : rec.t);
   D.mode = "go"; D.live = 1; D.set = D.posed = D.looked = false; D.fresh = true; D.give = 0; D.way = 0; D.fix = D.fixed = D.took = D.holds = false; D.short = 0; D.rise = 0; D.at = D.pt.slice();
   D.face = I.face; D.look.yaw = D.look.pitch = 0; D.bend.b[0] = D.bend.b[1] = null;
@@ -184,7 +186,7 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   const up = smooth(-span, -span * 0.2, u);
   D.age += dt;
   // Begun inside its own span, it comes in from nothing.
-  const come = D.late ? smooth(0, Math.max(DEFLECT.least, 0.16), D.age) : 1;
+  const come = D.late ? smooth(0, D.come, D.age) : 1;
   if (D.style === "struck") {
     D.hands = 0; D.body = u < 0 ? 0 : 1 - smooth(0.25, R, u); D.eyes = 0;
   } else if (D.mode === "held") {
@@ -330,7 +332,7 @@ function trunk(D, m, pose, dt) {
     const need = over - sy;
     // No higher than there was time to get up.
     const high0 = Math.min(D.tied ? 0.12 : DEFLECT.hop, 5.35 * Math.max(0, D.span - 0.02) ** 2 * 1.3);
-    const hop = need > 0.03 && high0 > 0.05 ? clamp(need + 0.04, Math.min(0.08, high0), high0) : 0;
+    const hop = need > 0.03 && high0 > 0.05 && !(D.late && D.come > 0.2) ? clamp(need + 0.04, Math.min(0.08, high0), high0) : 0;
     // Once off the ground the jump is what it is.
     const aloft = D.trunk.lift > 0.02;
     D.hop = D.posed && !m.cut ? D.hop + (hop - D.hop) * damp(aloft ? 0.4 : 0.05, dt) : hop;
@@ -509,7 +511,10 @@ export function poseDeflect(D, m, F, dt) {
     const want = qv(inv, sub(aheadOf(D, m), top));
     let rel = qv(inv, sub(within(D, m, add(mid, qv(lv, fit(sk, want, D.size, D.one, 0.1))), mid, lv), mid));
     // Hands already up follow a moving point without a jolt.
-    if (w > 0.05 && D.aw && (D.aw[0] > 0 || D.aw[1] > 0) && !m.cut && D.fix) rel = mix(D.rel, rel, Math.max(damp(0.02, dt), smooth(0.12, 0.03, left)));
+    if (w > 0.05 && D.aw && (D.aw[0] > 0 || D.aw[1] > 0) && !m.cut && D.fix) {
+      const go = sub(rel, D.rel), n = len(go), most = (D.will ? 9 : 4) * dt + 1e-6;
+      rel = mad(D.rel, go, Math.min(Math.max(damp(0.02, dt), smooth(0.12, 0.03, left)), most / Math.max(n, 1e-6)));
+    }
     D.rel = rel; D.c0 = rel; D.f0 = m.frame.face; D.v0 = qv(inv, dirLocal(m.frame, D.vel));
     D.short = dist(rel, want);
     c = add(mid, qv(lv, rel));

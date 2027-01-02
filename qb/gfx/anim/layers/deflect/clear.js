@@ -38,7 +38,7 @@ function bodies(c, x, y, far, skip) {
 // { c, s, lift, lands } to lay over the run with swerve().
 export function swerveFor(c, at, from, lands, r, u0 = 0) {
   const sc = c.scale || 1, end = Math.min(LOOK, Math.max(0.3, lands));
-  r += 0.06 * sc;
+  r += 0.1 * sc;
   const L = bodies(c, from[0], from[1], 9 * sc);
   if (!L.length) return null;
   const n = Math.ceil(end / STEP), P = new Float64Array(n * 3), o = [0, 0, 0];
