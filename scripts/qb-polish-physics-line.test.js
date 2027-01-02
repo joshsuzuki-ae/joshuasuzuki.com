@@ -152,3 +152,21 @@ test("the shovel's man crosses behind the line untouched", () => {
     assert.ok(near > 0.5, `came within ${near.toFixed(2)}`);
   }
 });
+
+test("linemen on screens keep out of one another before the catch", () => {
+  let close = 0;
+  for (let i = 0; i < 8; i++) {
+    const s = snap(i, "teScreen", "aceTwins", i % 2 ? FP : {});
+    const line = lineOf(s);
+    let near = 9;
+    const watch = () => {
+      if (s.phase !== "live" && s.phase !== "air") return;
+      for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) near = Math.min(near, apart(line[a], line[b]));
+    };
+    until(s, 1.3, watch);
+    throwFirst(s);
+    until(s, 3, watch);
+    if (near < 0.4) close++;
+  }
+  assert.ok(close <= 1, `${close} of 8`);
+});

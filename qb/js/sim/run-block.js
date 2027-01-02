@@ -19,7 +19,7 @@ import { createRng } from "./rng.js";
 import { integrate } from "./players.js";
 import { meshStep, meshDone } from "./mesh.js";
 import { keepBox } from "./run-game.js";
-import { PICK, pickFoe, stepClear } from "./line-engine.js";
+import { PICK, pickFoe, stepClear, meetClimber } from "./line-engine.js";
 
 export const RUNBLOCK = {
   getOff: [0.05, 0.15], // seconds before a lineman moves
@@ -612,7 +612,10 @@ export function moveFit(state, dt, run) {
       continue;
     }
     if (d.by.length) pair(state, fit, S, d, q, flow, dt, run);
-    else foe(state, fit, S, d, q, flow, dt, run, rb);
+    else {
+      foe(state, fit, S, d, q, flow, dt, run, rb);
+      if (d.lvl > 0 && !(run && (d.id === run.tackler || d.id === run.misser))) meetClimber(state, fit, d, q, dt);
+    }
     if (q.cover && q.cover.gaits && d.gait !== 2 && t > d.off) {
       // What his coverage record says of how he moves. He only comes
       // forward, so his hips never open.
@@ -1248,7 +1251,8 @@ function apart(state, fit, dt, run) {
         const o = fit.men[j];
         // Two men going for the same defender come in shoulder to shoulder.
         if (m.on && m.on === o.on) room = 0.6;
-      }
+        else if (m.unit === "line" && o.unit === "line" && m.job !== "pull" && o.job !== "pull") room = PICK.spread;
+      } else if (i >= nb && I.held && J.held) room = PICK.spread;
       // The man going for the tackle is seen sooner.
       const one = I.w === 0 || J.w === 0;
       if (!parting(a, b, one ? room + 0.15 : room, one ? A.lookRb : I.held && J.held ? A.look * 0.5 : A.look, one ? A.mostRb : A.most, (i + j) % 2 ? 1 : -1)) continue;

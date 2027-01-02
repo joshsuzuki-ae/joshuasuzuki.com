@@ -22,7 +22,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
-import { lineKeeps, lineCaught, lineAfter, planQuick } from "./line-engine.js";
+import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -4404,6 +4404,7 @@ export function step(state, dt = DT) {
       }
     }
     if (state.screen) screenStep(state, null, dt);
+    if (state.screen && state.screen.kind) for (const b of state.offense) keepApart(state, b, dt);
     if (state.screen && state.screen.rules) screenContact(state);
     for (const d of state.defense) {
       defenderStep(state, d, dt);

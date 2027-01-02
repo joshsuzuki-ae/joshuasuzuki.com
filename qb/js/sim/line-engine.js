@@ -788,6 +788,9 @@ export const PICK = {
   sustain: 1.6, // scale on how long an even block is kept
   past: 6, // yards further past the carrier gets before it is let go
   clear: 2.4, // yards he gives a man he can't take
+  spread: 1.1, // yards neighbouring linemen and pairs keep between them
+  square: 3.2, // yards from which a defender turns to meet a climber
+  gather: 2.5, // yd/s he gathers to
 };
 
 // The free defender in reach of lineman `m` at `p`, or null.
@@ -803,6 +806,8 @@ export function pickFoe(state, fit, m, p, own, run) {
     if (e.id === m.was && state.t < (m.left || 0) + PICK.again) continue;
     const o = state.byId[e.id];
     if (o.down > 0 || o.y < p.y - 0.6) continue;
+    // Not a man running across him at speed.
+    if (e.lvl > 0 && hypot(o.vx - p.vx, o.vy - p.vy) > 4) continue;
     const g = dist(o, p);
     if (g >= bd) continue;
     if (run && dist(o, run.rb) < 2) continue;
@@ -832,4 +837,56 @@ export function stepClear(state, fit, p, out) {
     out.y += (dy / g) * w * 2;
   }
   return out;
+}
+
+// Before the catch on a called screen, a lineman in protection with nobody
+// in his hands keeps off his neighbours. After his own step.
+export const APART = { room: 1.0, push: 5, most: 3, acc: 14 };
+export function keepApart(state, b, dt) {
+  const sc = state.screen;
+  if (!sc || !sc.kind || b.pos !== "OL" || b.down > 0 || (b.block && b.block.engaged) || (b.screenBlock && b.screenBlock.released)) return;
+  let px = 0;
+  let py = 0;
+  for (const o of state.offense) {
+    if (o === b || o.pos !== "OL") continue;
+    const dx = b.x - o.x + (b.vx - o.vx) * 0.15;
+    const dy = b.y - o.y + (b.vy - o.vy) * 0.15;
+    if (dx > APART.room || dx < -APART.room || dy > APART.room || dy < -APART.room) continue;
+    const g = hypot(dx, dy);
+    if (g >= APART.room) continue;
+    const hx = ((b.home || b).x - (o.home || o).x) || 1;
+    const nx = g < 0.1 ? Math.sign(hx) : dx / g;
+    const ny = g < 0.1 ? 0 : dy / g;
+    const w = Math.min(APART.most, (APART.room - g) * APART.push);
+    // Only what is still missing of that pace apart.
+    const have = (b.vx - o.vx) * nx + (b.vy - o.vy) * ny;
+    const add = Math.max(0, w - have);
+    px += nx * add;
+    py += ny * add;
+  }
+  if (px || py) {
+    const want = b.kin ? b.kin.want : 0;
+    const asked = b.kin ? b.kin.asked : false;
+    ease(b, b.vx + px, b.vy + py, APART.acc, dt);
+    if (b.kin) {
+      b.kin.want = want;
+      b.kin.asked = asked;
+    }
+  }
+}
+
+// A second-level defender whom a climbing lineman is about to reach
+// squares up to him and gathers.
+export function meetClimber(state, fit, d, q, dt) {
+  for (const m of fit.men) {
+    if (m.on !== d.id || m.unit !== "line" || m.rec >= 0) continue;
+    const b = state.byId[m.id];
+    const g = dist(b, q);
+    if (g > PICK.square || q.y < b.y - 0.3) return;
+    face(q, b.x, b.y);
+    const v = hypot(q.vx, q.vy);
+    const most = PICK.gather + (g - 1.2) * 2;
+    if (v > most) ease(q, (q.vx / v) * most, (q.vy / v) * most, 8, dt);
+    return;
+  }
 }
