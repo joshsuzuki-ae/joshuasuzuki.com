@@ -4,7 +4,7 @@ import { TANDEM, createTandem, tandemAt, tandemSeed, tandemTurn } from "../../pa
 import { driveTandem } from "../../pairs/drive/tandem.js";
 import { pileShape } from "../../pairs/drive/pile.js";
 import { driven } from "../../pairs/drive/read.js";
-import { holdMate, createHold, holdOn, movedBy } from "../../pairs/drive/steady.js";
+import { createHold, holdOn, movedBy } from "../../pairs/drive/steady.js";
 import { clamp, lerp } from "../../locomotion/math.js";
 
 export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: false, want: 0, aim: { x: 0, v: 0 }, w: { x: 0, v: 0 }, hold: createHold(), held: false });
@@ -34,8 +34,6 @@ export function mateSpot(T, by, along, sd, k, out) {
   return out;
 }
 
-// The same for the second blocker `M`, who holds on to his man.
-export const mateHold = (M, spot, sd, k) => (M.held ? holdMate(spot, sd, k) : spot);
 // How far the pair he joins was moved after contact posed `q`.
 export const mateMoved = (M, q, s, dt, on) => movedBy(M.hold, q, dt, on && driven(s));
 // Keeps his offset (ox, oy) up with a goal that runs off. 0..1.

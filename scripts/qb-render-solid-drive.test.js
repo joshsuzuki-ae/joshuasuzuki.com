@@ -442,20 +442,15 @@ test("the second blocker of a double team stays on his man when the pair is shov
 
   const f = fightOf(TRADE, { kind: "run" }), s = { t: 1, fights: [f] }, mate = M.mate.createMate();
   f.help = "c";
-  const T = M.mate.mateTurn(mate, "b", 1, s);
-  // His partner thrown across in front of the defender, or left behind.
-  for (const [by, along] of [[0.3, -1], [0.6, -1.4], [-0.4, -1.6]]) {
-    const [x, y] = M.mate.mateHold(mate, M.mate.mateSpot(T, by, along, 1, 1, [0, 0]), 1, 1);
-    assert.ok(Math.hypot(x, y) <= M.read.DRIVE.steady.far && y <= M.read.DRIVE.steady.wide && y > 0.4);
-  }
+  M.mate.mateTurn(mate, "b", 1, s);
   // A spot that runs off is kept up with.
-  const lag = (on) => {
+  const lag = (on, who = mate) => {
     const ox = { x: 0, v: 0 }, oy = { x: 0, v: 0 };
     let gx = 0, most = 0;
-    M.mate.mateKeep(mate, ox, oy, 0, 0, DT, 1, false);
+    M.mate.mateKeep(who, ox, oy, 0, 0, DT, 1, false);
     for (let i = 0; i < 40; i++) {
       if (i > 5 && i < 25) gx += 3 * DT;
-      M.mate.mateKeep(mate, ox, oy, gx, 0, DT, 1, on);
+      M.mate.mateKeep(who, ox, oy, gx, 0, DT, 1, on);
       ox.x += (gx - ox.x) * 0.1;
       most = Math.max(most, gx - ox.x);
     }
@@ -466,10 +461,10 @@ test("the second blocker of a double team stays on his man when the pair is shov
   const gp = new Float64Array(90), q = { fk: { gp }, frame: { x: 10.3, y: 20, face: 0, k: 1 }, owned: 1, over: false, took: { body: { pelvis: [10, 20, 1] } } };
   for (let i = 0; i < 30; i++) M.mate.mateMoved(mate, q, s, DT, true);
   assert.ok(Math.abs(mate.hold.sx - 0.3) < 0.01 && Math.abs(mate.hold.sy) < 1e-6);
-  // Without fights he stands where he always did.
+  // Without fights he moves as he always did.
   const plain = M.mate.createMate();
   M.mate.mateTurn(plain, "b", 1, { t: 1 });
-  assert.deepEqual(M.mate.mateHold(plain, [-1.3, 1.2], 1, 1), [-1.3, 1.2]);
+  assert.equal(lag(true, plain), lag(false, plain));
 });
 
 test("a block that ends on its way in is replayed from where it was shown", () => {

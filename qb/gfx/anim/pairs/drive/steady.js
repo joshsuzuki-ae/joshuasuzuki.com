@@ -98,22 +98,6 @@ export function createSteady() {
   return S;
 }
 
-// Where the second blocker of a double team stands, [along, across] from
-// the defender's chest, kept on his half of him however his partner is
-// thrown about.
-export function holdMate(spot, sd, k) {
-  const K = DRIVE.steady;
-  if (!K.on) return spot;
-  let a = spot[0], b = sd * spot[1];
-  const wide = K.wide * k, knee = wide - 0.15 * k;
-  if (b > knee) b = knee + 0.15 * k * Math.tanh((b - knee) / (0.15 * k));
-  const d = hyp(a, b), far = K.far * k, near = far - 0.15 * k;
-  // Closer in behind him, keeping clear of his partner.
-  if (d > near) { const e = near + 0.15 * k * Math.tanh((d - near) / (0.15 * k)); a = -Math.sqrt(Math.max(0, e * e - b * b)); }
-  spot[0] = a; spot[1] = sd * b;
-  return spot;
-}
-
 // Carries the second blocker's offset (springs ox, oy) along with a goal
 // (gx, gy) that runs off from him, so that he stays on his man. `H` is
 // his own memory of it. Returns how much quicker to close, 0..1.

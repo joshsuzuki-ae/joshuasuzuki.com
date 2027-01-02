@@ -16,7 +16,7 @@ import { OPEN } from "./stance/getoff.js";
 import { leanRoom } from "./trench.js";
 import { createShape, shape, chestYaw, leanOf, strideOf, open } from "./runblock/shape.js";
 import { createScene, createRead, readScene, readBlocker, blocker, NONE, ZONE, DOWN, PULL, CLIMB, DOUBLE, STALK, CONVOY, EASE } from "./runblock/scene.js";
-import { createMate, mateTurn, mateOpen, mateSpot, mateShape, mateHand, mateHold, mateKeep, mateMoved } from "./runblock/tandem.js";
+import { createMate, mateTurn, mateOpen, mateSpot, mateShape, mateHand, mateKeep, mateMoved } from "./runblock/tandem.js";
 import { CARRY } from "./runblock/carry.js";
 import { roomFrom } from "./runblock/cover.js";
 import { createSteps, startSteps, stepSteps } from "./runblock/steps.js";
@@ -265,7 +265,6 @@ export default function create() {
         o.track += mateOpen(W.s && W.s.qb, R.foe.x, R.foe.y, sd);
         const vx = Math.cos(o.track), vy = Math.sin(o.track);
         mateSpot(mateTurn(o.M, R.foe.p.id, t, W.s), -(ax - fx) * vy + (ay - fy) * vx, (ax - fx) * vx + (ay - fy) * vy, sd, k, SPOT);
-        mateHold(o.M, SPOT, sd, k);
         tx = fx + vx * SPOT[0] - vy * SPOT[1]; ty = fy + vy * SPOT[0] + vx * SPOT[1];
       }
       // The hips ride a little behind his spot.
