@@ -4351,6 +4351,7 @@ export function catchContest(state, r, thrown = null) {
 const LANE_REACH = 0.95;
 function laneMan(state, qb, C, type, r) {
   const arc = solveArc(qb, C, type, leadArm(state, r, C, type));
+  if (state.solid && readsLanes(state)) return inLane(state, arc, C, type, r.id);
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
     const ps = pointSegment(d, qb, C);

@@ -59,7 +59,8 @@ const FLOAT = new Set(["swing", "tunnel", "screen"]);
 
 const covering = (d) => !(d.rush && d.rush.phase !== "dropped");
 
-// The kind of ball for a throw to `r` now.
+// The kind of ball for a throw to `r` now. (On solid bodies this is where
+// the choice starts: lane-read.js may take another to clear a body.)
 export function pickThrow(state, r, after) {
   const route = r.route;
   const key = route ? route.key : "";
@@ -234,9 +235,19 @@ export function raceTo(state, C, T, id = null, type = "bullet") {
   return { late: by === null ? Infinity : lateFor(room, air), by, room };
 }
 
-// A man in the lane where the ball passes within his reach.
-export function inLane(state, arc, C) {
+// On solid bodies the lane is read off the real flight (lane-read.js sets
+// this once, as it loads): rushers and teammates count too.
+let solidLane = null;
+export const readLanesWith = (fn) => (solidLane = fn);
+
+// A man in the lane where the ball passes within his reach. `type` and `id`
+// say which throw it is, for solid bodies.
+export function inLane(state, arc, C, type = "bullet", id = null) {
   const qb = state.qb;
+  if (state.solid && solidLane) {
+    const man = solidLane(state, arc, C, type, id);
+    if (man !== undefined) return man;
+  }
   for (const d of state.defense) {
     if (!covering(d)) continue;
     const ps = pointSegment(d, qb, C);

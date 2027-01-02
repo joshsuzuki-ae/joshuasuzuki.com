@@ -10,7 +10,7 @@ import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { solveArc, throwFeel, feelZ } from "./ball.js";
 import { laneRisk } from "./ball-body.js";
-import { raceTo, roomAt, reactOf, lateFor } from "./ball-read.js";
+import { raceTo, roomAt, reactOf, lateFor, readLanesWith, inLane } from "./ball-read.js";
 
 export const LANE_READ = {
   on: true,
@@ -267,8 +267,19 @@ export function laneContestFor(state, r, plain, how, type = null) {
   const m = lookAt(state, r);
   const c = type ? kindOf(state, r, m, type, how) : state.pressure.level === "hurried" ? kindOf(state, r, m, "bullet", how) : pickOf(state, r, m, plain, how);
   const { late, by, room } = race(state, r, c);
-  return { late, by, T: c.arc.T, C: { x: c.P.x, y: c.P.y }, lane: c.lane.risk >= LANE_READ.flag ? c.lane.by : null, room, risk: c.lane.risk, type: c.type };
+  return { late, by, T: c.arc.T, C: { x: c.P.x, y: c.P.y }, lane: inLane(state, c.arc, c.P, c.type, r.id), room, risk: c.lane.risk, type: c.type };
 }
+
+const named = (lane) => (lane.risk >= LANE_READ.flag ? lane.by : null);
+// The man in the way of a throw coming down at `P`.
+export function laneManTo(state, arc, P, type, id) {
+  const r = id != null && memo.s === state && memo.t === state.t && state.byId ? state.byId[id] : null;
+  const m = r && memo.men.get(r);
+  const c = m && m.kinds[type];
+  if (c && c.P === P && c.arc === arc) return named(c.lane);
+  return named(riskTo(state, { id }, P, type, arc));
+}
+readLanesWith((state, arc, P, type, id) => (readsLanes(state) ? laneManTo(state, arc, P, type, id) : undefined));
 
 // What goes on throwInfo.lane for a `type` throw to `r`: null when the lane
 // was clear. `plain` is the kind his route asks for.
