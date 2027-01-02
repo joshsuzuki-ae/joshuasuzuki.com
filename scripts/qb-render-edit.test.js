@@ -30,8 +30,9 @@ const MID = find(DAYS, (A) => A.T > 0.8 && A.relT > 1.2 && (A.hitT ?? A.end) - A
 const QUICK = find([DAYS[1], DAYS[5], ...DAYS], (A) => A.T < 0.5 && A.dist < 20 && A.relT > 1.2);
 
 // A throw stopped in the air and marked as tipped by the defender nearest
-// the ball, who is put beside it.
-function tipped() {
+// the ball, who is put beside it. `out(b)` gives the touch the velocity
+// a snap with solid bodies sends the ball off with.
+function tipped(out = null) {
   for (const [date, book] of DAYS) {
     const s = snap(date, book), frames = [];
     const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
@@ -51,6 +52,7 @@ function tipped() {
         by.x += dx; by.y += dy;
         s.phase = "dead"; b.state = "dead";
         s.result = { kind: "incomplete", why: "tipped", by: by.id, yards: 0, t: s.t };
+        if (out) s.ballTouch = { t: s.t, by: by.id, kind: "tip", part: "hand", x: b.x, y: b.y, z: b.z, force: 0.5, lane: true, with: null, out: out(b) };
         record(s, frames);
         const tail = createIncompleteTail(s, { missTapeT: frames.length * DT });
         while (!tail.done) { tail.step(DT); record(s, frames); }
@@ -124,6 +126,24 @@ test("a tipped pass is followed on the man who tipped it", () => {
   assert.equal(analyze(plain, { whistle: true }).subject, TIP.s.throwInfo.targetId);
   const other = readTape(MID.s, MID.frames);
   assert.equal(readTip(other, analyze(other, { whistle: true })), null);
+});
+
+test("the replay follows a tipped ball the way the touch sent it", () => {
+  // Knocked off square to the throw.
+  const P = tipped((b) => { const a = Math.atan2(b.target.y - b.from.y, b.target.x - b.from.x) + Math.PI / 2; return { vx: 6 * Math.cos(a), vy: 6 * Math.sin(a), vz: 3 }; });
+  const tape = readTape(P.s, P.frames), A = analyze(tape, { whistle: true }), tip = readTip(tape, A);
+  assert.ok(tip && P.s.incompleteTail.touch);
+  const at = tape.B(A.keyT), rest = tape.B(A.end);
+  assert.ok(Math.hypot(rest.x - at.x, rest.y - at.y) > 3);
+  for (let t = A.keyT; t <= A.end; t += 0.1) {
+    const l = tip.loose(t), b = tape.B(t);
+    assert.ok(Math.hypot(l.x - b.x, l.y - b.y, l.z - b.z) < 0.3, `${(t - A.keyT).toFixed(1)} s on`);
+  }
+  const d = build(P, SH, fresh);
+  for (let t = A.keyT + 0.2; t < A.end; t += 0.2) {
+    const l = tape.B(t);
+    assert.ok(inside(cam(d, t), SH, l.x, l.y, l.z, 0.02), `loose ball ${(t - A.keyT).toFixed(1)} s on`);
+  }
 });
 
 test("the passer is harder to pick out against his line, and throws vary their look", () => {
