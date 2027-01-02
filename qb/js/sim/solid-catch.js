@@ -1,7 +1,7 @@
 // Pair rules for men going for the same pass. See solid-rules.js.
-// The man the ball is thrown to holds his line to it. He and the defender
-// playing it with him may hand fight closer than free bodies; everyone
-// else gives way round them.
+// The man the ball is thrown to mostly holds his line to it. He and the
+// defender playing it with him may hand fight closer than free bodies;
+// everyone else gives way round them, and shares the knock if they meet.
 
 import { gapOf } from "./solid-read.js";
 
@@ -9,8 +9,9 @@ export const CATCH_RULES = {
   on: true,
   fight: 0.8, // share of two free bodies' gap the target and his defender keep
   clear: 0.05, // yards more than that gap anyone else keeps off the target
-  share: 0.15, // share of a crossing the target takes while the ball is far off
-  near: 0.6, // seconds before arrival from which he takes none
+  share: 0.15, // share of a way round that the target takes
+  met: 0.4, // and of a real collision with a third man, so he shoves nobody aside
+  near: 0.6, // seconds before arrival from which cover-space.js leaves the catch alone
   hold: 0.25, // seconds after the catch that the pair may still be that close
 };
 
@@ -70,7 +71,7 @@ export function catchRule(state, a, b, how, out) {
     if (M && M.def && a.side === "D" && b.side === "D" && (a.id === M.def || b.id === M.def)) {
       const o = a.id === M.def ? b : a;
       if (!free(state, o)) return false;
-      out.give = a.id === M.def ? 0.15 : 0.85;
+      out.give = a.id === M.def ? 0.3 : 0.7;
       out.kind = "";
       return true;
     }
@@ -87,10 +88,14 @@ export function catchRule(state, a, b, how, out) {
     return true;
   }
   const left = ball.T - (state.t - ball.releaseT);
-  // With time to get back on his line he takes a little of it, so that
-  // the other man isn't shoved aside.
-  const g = left > R.near ? R.share : 0;
-  out.gap = gapOf(a, b) + R.clear;
+  // The other man does most of the steering round. Once they meet, the
+  // target takes his part of the knock.
+  const gap = gapOf(a, b) + R.clear;
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  const soon = gap + 0.25;
+  const g = dx * dx + dy * dy < soon * soon ? R.met : R.share;
+  out.gap = gap;
   out.give = first ? g : 1 - g;
   // cover-space.js steers defenders round him until the last moments.
   const room = o.legs && o.legs.room;

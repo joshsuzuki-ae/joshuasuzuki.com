@@ -25,6 +25,7 @@ export const CATCH_BODY = {
   lead: 0.55, // seconds before arrival that the contest is settled
   again: 0.36, // and looked at once more when nobody was credited then
   soonest: 0.05, // never sooner than this after the release
+  kept: 1, // share of two bodies' gap a projected run keeps off the receiver
   far: 3.2, // yards off the ball past which nobody is looked at
   hands: 0.51, // seconds before arrival that hands go up
   after: 0.3, // and how long they stay up after it
@@ -51,10 +52,13 @@ export const CATCH_BODY = {
   edgeAcc: 8, // yd/s^2 the receiver gives way with
   // What genuine contests win back for those given up, by depth
   // (short, medium, deep): scale on what a defender takes, and on picks.
-  edge: [1, 1, 1],
-  picks: [1, 1, 1],
+  edge: [1.35, 0.85, 1.05],
+  picks: [1.15, 1, 1],
   bands: [10, 20],
   bandOver: 4,
+  // For contestRoom: yards added to `room` close in and farther out, by depth.
+  readNear: [-0.3, 0.1, 0],
+  readFar: [0.25, 0.1, 0],
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -77,8 +81,11 @@ const oddsAt = (air) => ({ edge: byDepth(CATCH_BODY.edge, air), picks: byDepth(C
 // `room`, the yards ballSteer leaves a defender off a ball `air` downfield.
 export function contestRoom(room, air) {
   if (!CATCH_BODY.on) return room;
-  const e = byDepth(CATCH_BODY.edge, air);
-  return Math.max(0, room - (e - 1) * 1.2 * clamp(1 - (room - 1.6) / 1.4, 0, 1));
+  const B = CATCH_BODY;
+  const shift = lerp(byDepth(B.readNear, air), byDepth(B.readFar, air), clamp((room - 1.2) / 0.8, 0, 1));
+  // Nothing changes at the ball itself or well clear of anyone.
+  const w = clamp(room / 0.6, 0, 1) * clamp((4 - room) / 1, 0, 1);
+  return Math.max(0, room + shift * w);
 }
 
 const dice = (state, what) => {
@@ -213,6 +220,7 @@ function ownRun(state, d, rg, n, dt) {
   const V = view(state, [R], [g]);
   const react = reactOf(state, d);
   const h = n > 12 ? dt * 2 : dt;
+  const gap = gapOf(d, r) * CATCH_BODY.kept;
   let t = 0;
   let s = dt;
   while (t < left - 1e-6) {
@@ -220,6 +228,22 @@ function ownRun(state, d, rg, n, dt) {
     g.y += g.vy * s;
     R.x += R.vx * s;
     R.y += R.vy * s;
+    // Bodies keep him off the receiver, as solid.js does.
+    const ox = g.x - R.x;
+    const oy = g.y - R.y;
+    const o2 = ox * ox + oy * oy;
+    if (o2 < gap * gap && o2 > 1e-6) {
+      const o = Math.sqrt(o2);
+      const nx = ox / o;
+      const ny = oy / o;
+      g.x = R.x + nx * gap;
+      g.y = R.y + ny * gap;
+      const into = (g.vx - R.vx) * nx + (g.vy - R.vy) * ny;
+      if (into < 0) {
+        g.vx -= nx * into;
+        g.vy -= ny * into;
+      }
+    }
     t += s;
     s = Math.min(h, left - t);
     if (s <= 1e-6) break;
@@ -384,7 +408,7 @@ const fightOf = (d, r) => CATCH_BODY.fight * (gapOf(d, r) / 0.6);
 // Where `d` gets to in `n` steps going for (tx, ty), round the receiver
 // who runs from `r` to (rx, ry).
 function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt) {
-  const g = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, kin: null };
+  const g = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, kin: null, by: false };
   const left = n * dt;
   const o = { x: r.x, y: r.y, vx: (rx - r.x) / left, vy: (ry - r.y) / left };
   const top = topOf(d);
@@ -398,6 +422,8 @@ function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt) {
     g.y += g.vy * s;
     o.x += o.vx * s;
     o.y += o.vy * s;
+    // The receiver has run past him.
+    if ((g.x - o.x) * (tx - rx) + (g.y - o.y) * (ty - ry) < 0) g.by = true;
   }
   return g;
 }
@@ -406,7 +432,7 @@ const TURNS = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4];
 
 // Picks the side of the receiver `d` plays the ball from: the one he is
 // on, turned only as far as it takes to get there without crossing him.
-function choose(state, M, d, r, R, G, n, dt, scr) {
+function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
   const B = CATCH_BODY;
   const b = state.ball;
   const P = b.target;
@@ -427,8 +453,14 @@ function choose(state, M, d, r, R, G, n, dt, scr) {
   const floor = Math.min(fightOf(d, r), c) * 0.85;
   let best = null;
   let top = -Infinity;
-  for (let i = 0; i < TURNS.length; i++) {
-    const a = base + TURNS[i];
+  let crowd = false;
+  for (const q of ghosts) if (q !== G && len(q.x - R.x, q.y - R.y) < 1.8) crowd = true;
+  // Where the receiver runs past him, the side he is left on.
+  const past = g > 0.3 && Math.abs(angleDiff(base, atan2(gy, gx))) > 1.4;
+  let by = false;
+  for (let i = 0; i < TURNS.length + (past && by ? 1 : 0); i++) {
+    const turn = i < TURNS.length ? TURNS[i] : angleDiff(base, atan2(gy, gx));
+    const a = base + turn;
     const ux = cos(a);
     const uy = sin(a);
     M.ux = ux;
@@ -457,14 +489,21 @@ function choose(state, M, d, r, R, G, n, dt, scr) {
     else if (M.play === "breakup") spare = handOf(d) - off;
     else if (M.play === "contest") spare = gapOf(d, r) + B.touch - gap;
     else spare = handOf(d) + 0.25 - off;
-    let score = Math.min(spare, 0.25) * 4 - Math.abs(TURNS[i]) * 0.5 - len(end.x - S.x, end.y - S.y) * 0.5;
+    let score = Math.min(spare, 0.25) * 4 - Math.min(Math.abs(turn), 1.4) * 0.5 - len(end.x - S.x, end.y - S.y) * 0.5;
+    if (end.by) {
+      by = true;
+      score -= 1.2;
+    }
     // In a contest, the shoulder nearer the ball.
     if (M.play === "contest") score -= Math.max(0, off - 0.8) * 1.5;
+    let jam = 0;
+    if (crowd) for (const q of ghosts) if (q !== G) jam = Math.max(jam, 0.9 - len(q.x - S.x, q.y - S.y));
+    score -= jam;
     if (score > top) {
       top = score;
       best = { ux, uy, ex, ey, spare, off, gap };
     }
-    if (i === 0 && spare > 0.15 && (M.play !== "contest" || off < 0.9)) break;
+    if (i === 0 && spare > 0.15 && !jam && !by && (M.play !== "contest" || off < 0.9)) break;
   }
   if (!best) return null;
   M.ux = best.ux;
@@ -548,7 +587,7 @@ function plan(state, n, dt, M) {
     M.play = play;
     M.gx = M.gy = 0;
     if (play === "catch") M.show = clamp(len(G.x - R.x, G.y - R.y), M.body + 0.06, B.show);
-    got = choose(state, M, d, r, R, G, n, dt, scr);
+    got = choose(state, M, d, r, R, G, n, dt, scr, ghosts);
     if (!got || got.spare < B.slack) {
       // What he can't do one way he may do the other.
       const alt = play === "contest" ? "breakup" : play === "breakup" && len(R.x - P.x, R.y - P.y) < 1.2 ? "contest" : play === "pick" ? "breakup" : null;
@@ -556,7 +595,7 @@ function plan(state, n, dt, M) {
       if (alt) {
         M.play = alt;
         M.gx = M.gy = 0;
-        got = choose(state, M, d, r, R, G, n, dt, scr);
+        got = choose(state, M, d, r, R, G, n, dt, scr, ghosts);
         if (got && got.spare >= B.slack) M.lost = `${play}>${alt}`;
         else got = null;
       }
@@ -737,7 +776,7 @@ function note(W, p) {
   const v = W[p.id] || (W[p.id] = [0, 0, 0, 0]);
   v[0] = p.x;
   v[1] = p.y;
-  // Without the step aside his own steering is about to take off.
+  // With the step aside his own steering has taken off for this step.
   const R = p.legs && p.legs.room;
   const off = R && !R.held;
   v[2] = off ? p.vx + R.sx : p.vx;
@@ -822,6 +861,12 @@ export function catchBodyStep(state, dt) {
   for (const o of M.others) {
     const q = state.byId[o.id];
     if (!freeMan(q, state.t)) continue;
+    if (inLane(state, q.id)) {
+      // He is playing the ball in flight; that comes first.
+      delete M.pace[q.id];
+      if (q.solid) q.solid.blind = false;
+      continue;
+    }
     held(M, q, dt, b);
     S.x = inX(rx + o.ox);
     S.y = inY(ry + o.oy);
@@ -832,8 +877,14 @@ export function catchBodyStep(state, dt) {
   }
   if (edged) hold(M, r);
   if (d) hold(M, d);
-  for (const o of M.others) hold(M, state.byId[o.id]);
+  for (const o of M.others) if (!inLane(state, o.id)) hold(M, state.byId[o.id]);
   if (M.again) remember(state, r);
+}
+
+function inLane(state, id) {
+  const R = state.reaches;
+  for (let i = R.length - 1; i >= 0; i--) if (R[i].id === id && R[i].hit === null && R[i].kind === "lane") return true;
+  return false;
 }
 
 function remember(state, r) {
@@ -985,7 +1036,7 @@ function record(state, M, res, man) {
     // Off his hands: on a little with him, up or down, to one side.
     const on = 1.5 + 1.5 * j;
     const lat = side * (1 + 1.2 * k);
-    touch.out = { vx: r.vx * 0.6 + ux * on - uy * lat, vy: r.vy * 0.6 + uy * on + ux * lat, vz: j < 0.6 ? 1.5 + 2 * k : -0.5 - k };
+    touch.out = leaves(r.vx * 0.6 + ux * on - uy * lat, r.vy * 0.6 + uy * on + ux * lat, j < 0.6 ? 1.5 + 2 * k : -0.5 - k, ux, uy);
   } else {
     const d = by;
     const gap = r ? len(d.x - r.x, d.y - r.y) : 9;
@@ -1024,17 +1075,29 @@ function record(state, M, res, man) {
       let oy = sy * 0.7 + uy * 0.6 + ux * side * 0.25 * j;
       const ol = len(ox, oy) || 1;
       const sp = clamp(vin * (0.22 + 0.12 * k), 3.5, 7.5);
-      touch.out = { vx: (ox / ol) * sp + d.vx * 0.3, vy: (oy / ol) * sp + d.vy * 0.3, vz: clamp(clamp(vz * 0.2, -1.5, 1) + (j < 0.55 ? 1.5 + 2.5 * k : -0.5 - k), -2.5, 4.5) };
+      touch.out = leaves((ox / ol) * sp + d.vx * 0.3, (oy / ol) * sp + d.vy * 0.3, clamp(clamp(vz * 0.2, -1.5, 1) + (j < 0.55 ? 1.5 + 2.5 * k : -0.5 - k), -2.5, 4.5), ux, uy);
     } else {
       touch.part = "hands";
       touch.force = clamp(0.35 + closing / 8 + 0.1 * j, 0, 1);
       // Jarred loose: up and away from the hit.
       const sp = 2 + 1.5 * k + Math.min(2, closing * 0.3);
       const lat = side * (0.5 + k);
-      touch.out = { vx: r.vx * 0.5 + nx * sp - ny * lat, vy: r.vy * 0.5 + ny * sp + nx * lat, vz: 1.8 + 2.2 * j };
+      touch.out = leaves(r.vx * 0.5 + nx * sp - ny * lat, r.vy * 0.5 + ny * sp + nx * lat, 1.8 + 2.2 * j, nx, ny);
     }
   }
   state.ballTouch = touch;
+}
+
+// The velocity a loose ball leaves with, kept between 3 and 10 yd/s across.
+function leaves(vx, vy, vz, ux, uy) {
+  let h = len(vx, vy);
+  if (h < 0.3) {
+    vx = ux;
+    vy = uy;
+    h = 1;
+  }
+  const k = clamp(h, 3, 10) / h;
+  return { vx: vx * k, vy: vy * k, vz };
 }
 
 // A pick on the right read thrown on time is broken up instead.
@@ -1051,5 +1114,5 @@ export function savedPick(state) {
   k.kind = "breakup";
   k.part = "hand";
   k.force = Math.max(k.force, 0.5);
-  k.out = { vx: ((fx / fl) * 0.6 - (fy / fl) * side * 0.8) * 4.5 + d.vx * 0.3, vy: ((fy / fl) * 0.6 + (fx / fl) * side * 0.8) * 4.5 + d.vy * 0.3, vz: 1 + 2 * g.next() };
+  k.out = leaves(((fx / fl) * 0.6 - (fy / fl) * side * 0.8) * 4.5 + d.vx * 0.3, ((fy / fl) * 0.6 + (fx / fl) * side * 0.8) * 4.5 + d.vy * 0.3, 1 + 2 * g.next(), fx / fl, fy / fl);
 }
