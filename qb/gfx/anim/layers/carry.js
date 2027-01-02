@@ -477,7 +477,7 @@ export default function create() {
       const share = kept ? 1 - m.owned : 1;
       if (share <= 1e-3 || (!R.on && hit)) { reset(R); return false; }
       const on = want && !hit;
-      const C = m.catcher;
+      const C = m.deflect && m.deflect.holds ? m.deflect : m.catcher;
       if (C && C.mode === "held" && m.intent.ball.on) {
         // The catch keeps the ball, and its tuck ends in this carry.
         if (!R.on) { R.on = true; R.w = 1; }
