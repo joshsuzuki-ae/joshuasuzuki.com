@@ -1621,6 +1621,7 @@ function spreadHolds(state, c, S, dt) {
 // and men holding him keep their hold; everyone else gives way.
 export function spaceOut(state, c, S, dt) {
   if (S) spreadHolds(state, c, S, dt);
+  if (state.solid) return; // solid.js keeps everyone else apart
   const O = state.offense;
   const D = state.defense;
   const n = O.length;

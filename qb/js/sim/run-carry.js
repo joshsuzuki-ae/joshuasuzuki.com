@@ -3,6 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
+import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -807,6 +808,7 @@ export function createCarry(state, run) {
   const finish = () => {
     film.done = true;
     state.phase = "dead";
+    if (state.solid) endSolid(state);
     if (R.back) rb.faceTarget = null;
     endFit(state);
     return true;
