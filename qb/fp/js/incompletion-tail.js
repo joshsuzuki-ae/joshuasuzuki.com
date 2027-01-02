@@ -1,6 +1,7 @@
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../../js/sim/field.js";
 import { DT } from "../../js/sim/engine.js";
 import { deadBall } from "../../js/gameday/motion.js";
+import { tailTouch } from "../../js/gameday/solid-loose.js";
 
 // Single tunable constant for how long live play and All-22 / Teach Tape
 // replay keep rolling after an incomplete pass before the result comes up.
@@ -108,6 +109,9 @@ export function createIncompleteTail(state, meta = {}) {
     elapsed: 0,
     active: true,
   };
+  // Knocked loose, it leaves as the touch sent it.
+  const touch = tailTouch(state);
+  if (touch) tail.touch = touch;
   state.incompleteTail = tail;
 
   let stepIndex = 0;
