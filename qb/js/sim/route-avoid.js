@@ -298,8 +298,10 @@ export function avoidPocket(state) {
 
 function plan(r, M, bodies, n, scratch) {
   const first = { i: -1 };
-  let bumps = [];
-  let step = null;
+  // (A way round a teammate planned already stays.)
+  const had = r.route.run.around;
+  let bumps = had ? had.bumps : [];
+  let step = had ? had.step : null;
   const start0 = r.startAt;
   let start = start0;
   const run = r.route.run;
@@ -308,7 +310,7 @@ function plan(r, M, bodies, n, scratch) {
   // His own release gives way to the way round.
   if (rel0) {
     run.rel = null;
-    T = runTrack(r, 0, n, null, start);
+    T = runTrack(r, 0, n, had, start);
   }
   let now = hits(T, bodies, n, first, M);
   // Only his release took him there.
@@ -377,7 +379,7 @@ function plan(r, M, bodies, n, scratch) {
         }
       }
       if (to && moveStop(r, to[0], to[1])) {
-        T = runTrack(r, 0, n, null, start);
+        T = runTrack(r, 0, n, had, start);
         now = hits(T, bodies, n, first, M);
         changed = true;
       }
@@ -429,7 +431,7 @@ function plan(r, M, bodies, n, scratch) {
         if (!G) continue;
         r.route.pts = G.pts;
         run.legs = G.legs;
-        const U = runTrack(r, 0, n, null, start);
+        const U = runTrack(r, 0, n, had, start);
         r.route.pts = pts0;
         run.legs = legs0;
         const h = hits(U, bodies, n, null, M);
@@ -466,7 +468,7 @@ function plan(r, M, bodies, n, scratch) {
           for (const sh of [0.9, 1.3, 1.8]) {
             const B = { a: -3, b: -2, c: 2, d: 4 + sh * AVOID.ret, x: -L.uy * sh * sg, y: L.ux * sh * sg };
             const W = { t, x: r.x + B.x, y: r.y + B.y };
-            const U = runTrack(r, 0, n, aroundOf([B], W), start0);
+            const U = runTrack(r, 0, n, aroundOf([...bumps, B], W), start0);
             // A back in the pocket would sooner just go.
             const own = sh * AVOID.cost + (r.y < run.los - 3 ? AVOID.shuffle : 0);
             const h = hits(U, bodies, n, null, M);
@@ -476,7 +478,7 @@ function plan(r, M, bodies, n, scratch) {
         }
         // Or he goes sooner.
         const w = Math.max(0.25, Math.min(start0 - 0.2, i * H - 0.6)) - start0;
-        const E = runTrack(r, 0, n, null, start0 + w);
+        const E = runTrack(r, 0, n, had, start0 + w);
         const f2 = { i: -1 };
         const own = -w * AVOID.waitCost * AVOID.sooner;
         cands.push({ B: null, wait: w, own, guess: own + hits(E, bodies, n, f2, M), T: E });
