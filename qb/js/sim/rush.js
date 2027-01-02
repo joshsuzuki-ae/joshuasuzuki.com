@@ -10,6 +10,13 @@ import { FIGHT_RULES, wayOn, plainHip, offHip } from "./solid-fight.js";
 import { afterThrowMan } from "./line-late.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
+// Scratch for one match: the cheapest way to each point of it, how that
+// way got there, and what each rusher costs left free.
+let DP = new Float64Array(256);
+let HOW = new Uint8Array(256);
+let FREE_COST = new Float64Array(32);
+let ENTRY = new Float64Array(32);
+
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
 // are free: they are the QB's to beat with a hot throw.
@@ -18,13 +25,6 @@ import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocket
 // linemen are responsible for: the down linemen and the Mike the QB pointed
 // out. A lineman blocks only a man in the count; a back or tight end in the
 // protection takes whoever is left on his side.
-// Scratch for one match: the cheapest way to each point of it, how that
-// way got there, and what each rusher costs left free.
-let DP = new Float64Array(256);
-let HOW = new Uint8Array(256);
-let FREE_COST = new Float64Array(32);
-let ENTRY = new Float64Array(32);
-
 export function assignProtection(blockers, rushers, slide, ballX, count = null) {
   // (The rules below are written for the narrower front: front.js.)
   if (isWide(blockers, ballX)) return assignProtection(inNarrow(blockers, ballX), inNarrow(rushers, ballX), slide, ballX, count);

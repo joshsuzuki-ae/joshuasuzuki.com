@@ -472,8 +472,38 @@ export function fitRun(state, runType, side, kept = null) {
 
 // ------------------------------------------------------------ blocks
 
-export const foeOf = (fit, id) => fit.foes.find((d) => d.id === id);
-export const manOf = (fit, id) => fit.men.find((m) => m.id === id);
+export function foeOf(fit, id) {
+  const L = fit.foes;
+  for (let i = 0; i < L.length; i++) if (L[i].id === id) return L[i];
+  return undefined;
+}
+export function manOf(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].id === id) return L[i];
+  return undefined;
+}
+// The first man going for defender `id`.
+function manOn(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].on === id) return L[i];
+  return undefined;
+}
+function wanted(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].on === id || L[i].next === id) return true;
+  return false;
+}
+// The fit moveFit() is working on, whose players BODIES holds.
+let fitting = null;
+// The player of record `r`.
+function bodyOf(state, fit, r) {
+  if (fit === fitting) {
+    const nb = fit.men.length;
+    for (let i = nb; i < BODIES.length; i++) if (BODIES[i].r === r) return BODIES[i].p;
+    for (let i = 0; i < nb; i++) if (BODIES[i].r === r) return BODIES[i].p;
+  }
+  return state.byId[r.id];
+}
 
 function kindOf(m, d) {
   if (m.job === "pull") return "pull";
@@ -627,9 +657,13 @@ export function moveFit(state, dt, run) {
   const flow = flowAt(S, t) * side;
   const rb = state.byRole.rb;
   before(state, fit);
-
-  for (const d of fit.foes) {
-    const q = state.byId[d.id];
+  fitting = fit;
+  ahead = false;
+  const F = fit.foes;
+  const nb = fit.men.length;
+  for (let i = 0; i < F.length; i++) {
+    const d = F[i];
+    const q = BODIES[nb + i].p;
     if (q.down > 0) {
       q.down = Math.max(0, q.down - dt);
       ease(q, 0, 0, dt, 8);
@@ -653,8 +687,10 @@ export function moveFit(state, dt, run) {
       }
     }
   }
-  for (const m of fit.men) {
-    const p = state.byId[m.id];
+  const M = fit.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    const p = BODIES[i].p;
     if (p.down > 0) {
       p.down = Math.max(0, p.down - dt);
       ease(p, 0, 0, dt, 8);
@@ -664,6 +700,7 @@ export function moveFit(state, dt, run) {
     else seek(state, fit, S, m, p, flow, dt, run, rb);
   }
   apart(state, fit, dt, run);
+  fitting = null;
 }
 
 // The share of its pace (vx, vy) a pair `calm` of the way settled keeps.
@@ -740,7 +777,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     vy += c.y * 3;
   }
   ease(q, vx, vy, dt, acc);
-  face(q, state.byId[m.id]);
+  face(q, bodyOf(state, fit, m));
   if (q.rush) q.rush.engagedT += dt;
 }
 
@@ -750,25 +787,44 @@ const backEndOf = (fit) => {
   return b;
 };
 
-const CL = { x: 0, y: 0 };
+const CL = { x: 0.5, y: 0.5 };
+// The carrier's path just ahead of him, the same for everyone in one step
+// of moveFit(): x, y and heading at four moments.
+const AHEAD = new Float64Array(16);
+let ahead = false;
 // A push away from the carrier's path just ahead of him.
 function clearOf(q, run, room) {
   CL.x = 0;
   CL.y = 0;
+  if (!ahead) {
+    for (let i = 0; i < 16; i += 4) {
+      const c = run.at(run.t + (i >> 2) * 0.25);
+      AHEAD[i] = c.x;
+      AHEAD[i + 1] = c.y;
+      AHEAD[i + 2] = c.hx;
+      AHEAD[i + 3] = c.hy;
+    }
+    ahead = true;
+  }
   let best = room;
-  for (let i = 0; i < 4; i++) {
-    const c = run.at(run.t + i * 0.25);
-    const dx = q.x - c.x;
-    const dy = q.y - c.y;
+  const far2 = room * room * 1.0001 + 1e-9;
+  const qx = q.x;
+  const qy = q.y;
+  for (let i = 0; i < 16; i += 4) {
+    const dx = qx - AHEAD[i];
+    const dy = qy - AHEAD[i + 1];
+    if (dx * dx + dy * dy > far2) continue;
     const d = hypot(dx, dy);
     if (d < best) {
       best = d;
+      const hx = AHEAD[i + 2];
+      const hy = AHEAD[i + 3];
       // Sideways off his line.
-      let s = dx * c.hy - dy * c.hx;
+      let s = dx * hy - dy * hx;
       s = Math.abs(s) < 0.05 ? (q.num % 2 ? 1 : -1) : Math.sign(s);
       const w = (room - d) / room;
-      CL.x = c.hy * s * w;
-      CL.y = -c.hx * s * w;
+      CL.x = hy * s * w;
+      CL.y = -hx * s * w;
     }
   }
   return CL;
@@ -776,7 +832,7 @@ function clearOf(q, run, room) {
 
 function hold(state, fit, S, m, p, dt, run) {
   const d = foeOf(fit, m.on);
-  const q = state.byId[d.id];
+  const q = bodyOf(state, fit, d);
   const age = state.t - m.since;
   // Where he wants to stand on his man.
   let wx = m.lev * fit.side;
@@ -869,7 +925,7 @@ function hold(state, fit, S, m, p, dt, run) {
   }
 }
 
-const OFF = { x: 0, y: 0 };
+const OFF = { x: 0.5, y: 0.5 };
 function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const B = RUNBLOCK;
   const t = state.t;
@@ -877,7 +933,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const X = (l) => state.ballX + l * side;
   if (t < m.off) return ease(p, 0, 0, dt);
   let d = m.on ? foeOf(fit, m.on) : null;
-  let q = d ? state.byId[d.id] : null;
+  let q = d ? bodyOf(state, fit, d) : null;
   if (q && (q.down > 0 || (d.by.length && !(m.job === "combo" || m.mate)) || (run && d.id === run.tackler && run.left < 0.9) || (run && d.id === run.misser))) {
     m.on = null;
     d = q = null;
@@ -991,10 +1047,9 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     for (const e of fit.foes) {
       if (e.by.length || e.id === m.was || e.lvl === 2 || e.role === "read") continue;
       if (run && (e.id === run.tackler || e.id === run.misser)) continue;
-      if (fit.men.some((o) => o.on === e.id || o.next === e.id)) continue;
-      const o = state.byId[e.id];
+      const o = bodyOf(state, fit, e);
       const g = dist(o, p);
-      if (g < bd && o.y > p.y - 0.5 && !(o.down > 0)) {
+      if (g < bd && o.y > p.y - 0.5 && !(o.down > 0) && !wanted(fit, e.id)) {
         bd = g;
         best = e;
       }
@@ -1081,7 +1136,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
 
   const x0 = state.ballX + d.l * side;
   if (d.lvl === 0) {
-    const claimed = fit.men.some((m) => m.on === d.id);
+    const claimed = manOn(fit, d.id) !== undefined;
     d.claimed = claimed;
     face(q, rb);
     if (d.role === "rush" || (S.sell && t < S.sell + 0.2)) {
@@ -1089,7 +1144,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
       runTo(q, x0 + out * (d.role === "rush" ? 0.8 : 0), los - (d.role === "rush" ? 2.6 : 0.8), d.role === "rush" ? 4.2 : 2.6, dt, 0.5);
       return;
     }
-    if (claimed && d === backEndOf(fit) && S.kind === "gap" && d.l < -3.4 * fit.wide) {
+    if (claimed && S.kind === "gap" && d.l < -3.4 * fit.wide && d === backEndOf(fit)) {
       // The backside end on a gap run comes inside to the hinge.
       return runTo(q, state.ballX - side * 3.2 * fit.wide, los + d.f - S.give, 2.4, dt, 0.3);
     }
@@ -1129,7 +1184,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
 
   // Deep men: give ground, then come downhill once they read run.
   face(q, rb);
-  const stalker = fit.men.find((m) => m.on === d.id);
+  const stalker = manOn(fit, d.id);
   if (t < d.read + (S.sell ? 0.8 : 0)) {
     ease(q, side * 0.3, d.f < 3 ? 1.5 : 1.3 * d.k, dt, 4);
     return;
@@ -1189,7 +1244,7 @@ function chase(state, fit, d, q, dt, run) {
 // gives way less than a free one, and his whole block moves with him; the
 // carrier, the quarterback and the man making the tackle give none.
 const BODIES = [];
-const FIX = [];
+let FIX = new Float64Array(64);
 const MEET = { x: 0.5, y: 0.5, hard: false };
 // Where each body stands and how it moves, for one pass of apart().
 let PX = new Float64Array(32), PY = new Float64Array(32), PVX = new Float64Array(32), PVY = new Float64Array(32);
@@ -1283,6 +1338,7 @@ function apart(state, fit, dt, run) {
     PY = new Float64Array(n * 2);
     PVX = new Float64Array(n * 2);
     PVY = new Float64Array(n * 2);
+    FIX = new Float64Array(n * 4);
   }
   for (let i = 0; i < n; i++) {
     const B = BODIES[i];
@@ -1384,12 +1440,21 @@ function apart(state, fit, dt, run) {
     }
   }
 
+  const still = A.mostRb >= 0 && A.back * dt >= 0;
   for (let i = 0; i < n; i++) {
     const B = BODIES[i];
     const a = B.p;
     const r = B.r;
     let x = FIX[2 * i];
     let y = FIX[2 * i + 1];
+    if (x === 0 && y === 0 && r.sx === 0 && r.sy === 0 && still) {
+      // No step aside now or before: what follows would leave him as he is.
+      r.sx += x - r.sx;
+      r.sy += y - r.sy;
+      if (a.y > END_LINE_OPP - 1 && a.vy > 0) a.vy = Math.max(0, a.vy - 8 * dt);
+      else if (a.y < END_LINE_OWN + 1 && a.vy < 0) a.vy = Math.min(0, a.vy + 8 * dt);
+      continue;
+    }
     const l = hypot(x, y);
     if (l > A.mostRb) {
       x *= A.mostRb / l;
