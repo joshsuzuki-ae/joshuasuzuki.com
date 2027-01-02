@@ -79,20 +79,32 @@ export const SCREEN_SPACE = {
   // The carrier's choice of way.
   look: 1.1, // seconds ahead
   every: 0.1, // seconds between looks
-  fan: 0.95, // radians either side of straight upfield
+  fan: 0.85, // radians either side of straight upfield
   steps: 6,
   body: 1.15, // yards he wants from a teammate or a held man
   bodyCost: 6,
   foe: 2.6, // and from a free defender
-  foeCost: { rb: 3, te: 4, bubble: 2, other: 4 },
+  foeCost: { rb: 4, te: 4, bubble: 2, other: 4 },
   turnCost: 2.2, // per radian off upfield
-  stayCost: 1.0, // per radian off the way he has
-  stayFor: 0.5, // seconds a cut holds before he cuts back
-  wishCost: 0.8, // per radian off the engine's own heading
+  stayCost: 1.2, // per radian off the way he has
+  // Committing to a lane. Within `bend` radians of it he adjusts freely.
+  // Leaving it costs `cutCost` more, and one cut turns him `cutMost` at most.
+  bend: 0.16,
+  cutCost: 0.7,
+  cutMost: 1.0,
+  holdFor: 0.6, // seconds he holds a cut before he leaves it for another
+  stayFor: 1.4, // and before he cuts back across the field
+  backCost: 2, // more for cutting back across within twice that
+  againCost: 1.2, // and for any other cut within that
+  cutTo: 3.5, // what a new lane may cost at most, unless his own runs into a body
+  onHim: 2.6, // yards within which a free tackler ahead leaves no time to cut
+  wishCost: 0.6, // per radian off the engine's own heading
   out: { rb: 0.25, te: 0.1, bubble: 0.05, other: 0.1 }, // radians outside he leans out of the catch
   outFor: 1.6,
   edge: 2.5,
-  swing: 3.2, // radians a second his chosen way moves
+  swing: 2.6, // radians a second his chosen way moves
+  drive: 3.2, // yd/s he keeps at least once he is going
+  makeRoom: 1.5, // yards off his lane a free blocker in front of him steps
   dodge: { rb: 0.5, te: 0.5, bubble: 0.85, other: 0.5 }, // share of his gathering left while he has open grass to go to
 
   // Pursuit: chasers running the same way take lanes of their own.
@@ -111,9 +123,12 @@ export const SCREEN_SPACE = {
 
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
-  odds: { rb: 1.15, te: 1.15, bubble: 1, other: 1 },
+  odds: { rb: 1.25, te: 1.3, bubble: 1, other: 1 },
   pursue: { rb: -0.03, te: -0.02, bubble: 0.11, other: 0 },
-  sooner: { rb: 0.1, te: 0.05 }, // seconds earlier the line releases
+  sooner: { rb: 0.1, te: 0.12 }, // seconds earlier the line releases
+  // Whether rushers the line lets through go by inside it. On a back's
+  // screen that brings them to the quarterback too soon.
+  letIn: { rb: false, te: true },
 };
 
 const G = SCREEN_SPACE;
@@ -452,7 +467,7 @@ export function closeAim(state, b, d, carrier, top) {
     tx = lerp(b.x, tx, clamp((b.y - state.los) / G.lift, 0, 1) * 0.5);
   }
   aimAt(tx, ty);
-  return carrier ? SPOT : byQb(state, b);
+  return carrier ? makeRoom(carrier, b, g) : byQb(state, b);
 }
 
 // Where a blocker with nobody to take goes. Fills { x, y, top, vEnd, follow }.
@@ -497,20 +512,49 @@ export function spareAim(state, b, carrier, top) {
     SPOT.top = Math.min(top, b.y < carrier.y - 2.5 && g < G.far ? top : G.jog);
     SPOT.vEnd = SPOT.top;
   } else SPOT.follow = true;
-  return aimAt(inside(x), y);
+  aimAt(inside(x), y);
+  return makeRoom(carrier, b, 9);
+}
+
+// A free blocker just ahead in the carrier's lane steps out of it.
+function makeRoom(c, b, g) {
+  const k = c.carry;
+  if (!k || k.pick == null || g < 2.5) return SPOT;
+  const ux = sin(k.pick);
+  const uy = cos(k.pick);
+  const mx = b.x - c.x;
+  const my = b.y - c.y;
+  const along = mx * ux + my * uy;
+  const off = mx * -uy + my * ux;
+  if (along < 0 || along > 5 || Math.abs(off) > G.makeRoom) return SPOT;
+  const sb = b.screenBlock;
+  const to = (SPOT.x - c.x) * -uy + (SPOT.y - c.y) * ux;
+  // (k.lookAt is the time of his next look.)
+  if (!sb.roomWay || !(sb.roomAt > k.lookAt - 0.5)) sb.roomWay = Math.abs(off) > 0.4 ? Math.sign(off) : to >= 0 ? 1 : -1;
+  sb.roomAt = k.lookAt;
+  const w = sb.roomWay;
+  // Going on out that side already.
+  if (to * w > G.makeRoom + 1) return SPOT;
+  const out = w * (G.makeRoom + 0.8) - off;
+  SPOT.x = inside(b.x + ux * 2.5 - uy * out);
+  SPOT.y = b.y + uy * 2.5 + ux * out;
+  SPOT.follow = false;
+  SPOT.vEnd = SPOT.top;
+  return SPOT;
 }
 
 // The velocity a held pair works at once the ball is caught: off the
 // carrier's path, to the side the pair is on.
 export function sealAim(state, b, d, carrier, wx, wy, out, read) {
   const sb = b.screenBlock;
-  const way = carrier.carry && carrier.carry.way != null ? carrier.carry.way : 0;
+  // Off the lane he has chosen, so that the two agree on a side.
+  const way = carrier.carry && carrier.carry.pick != null ? carrier.carry.pick : 0;
   const v = len(carrier.vx, carrier.vy);
   let ux = sin(way);
   let uy = cos(way);
   if (v > 1.5) {
-    ux = lerp(ux, carrier.vx / v, 0.6);
-    uy = lerp(uy, carrier.vy / v, 0.6);
+    ux = lerp(ux, carrier.vx / v, 0.3);
+    uy = lerp(uy, carrier.vy / v, 0.3);
     const l = len(ux, uy) || 1;
     ux /= l;
     uy /= l;
@@ -673,7 +717,7 @@ export function roundAim(state, b, tx, ty, skip) {
 function sealOff(sb, d, b, along, off, ux, uy, out) {
   if (along < -1.2 || along > 9 || Math.abs(off) > G.sealIn + 1.5) return out;
   // Once chosen the side holds unless the pair is plainly on the other.
-  if (!sb.sealWay || (sb.sealWay * off < -1.5 && along > 3)) sb.sealWay = Math.abs(off) > 0.4 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
+  if (!sb.sealWay || (sb.sealWay * off < -0.8 && along > 1.5)) sb.sealWay = Math.abs(off) > 0.4 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
   const w = clamp((G.sealIn + 1.5 - Math.abs(off)) / 1.5, 0, 1) * clamp((9 - along) / 3, 0, 1);
   // Close in front of him the pair gives ground upfield as it clears.
   const give = clamp((3.5 - along) / 2.5, 0, 1) * clamp(1.5 - Math.abs(off), 0, 1) * G.sealGive;
@@ -781,7 +825,7 @@ export function chaseAim(state, d, c, tx, ty, g, dt) {
 // Scratch for one look, filled afresh each time.
 const NEAR = [];
 const WAY = { x: 0, y: 1, open: 0 };
-const LOOK = { n: 0, shut: 0 };
+const LOOK = { n: 0, shut: 0, wall: false };
 
 function nearBy(p, foe, want) {
   const o = NEAR[LOOK.n] || (NEAR[LOOK.n] = { x: 0, y: 0, vx: 0, vy: 0, foe: false, want: 0 });
@@ -800,9 +844,12 @@ function laneCost(c, ang, v, foeCost, most) {
   const uy = cos(ang);
   let cost = 0;
   let shut = 0;
+  let wall = false;
   for (let i = 0; i < LOOK.n; i++) {
     const o = NEAR[i];
     const want = o.want;
+    // A body alongside only leans on him.
+    const by = !o.foe && (o.x - c.x) * ux + (o.y - c.y) * uy < 0.8;
     let worst = 0;
     for (let s = 1; s <= 4; s++) {
       const t = (G.look * s) / 4;
@@ -829,20 +876,24 @@ function laneCost(c, ang, v, foeCost, most) {
       }
     }
     if (worst > 0) {
-      cost += worst * (o.foe ? foeCost : G.bodyCost);
+      cost += worst * (o.foe ? foeCost : by ? G.bodyCost * 0.4 : G.bodyCost);
       if (cost >= most) return cost;
       if (!o.foe && worst > shut) shut = worst;
+      if (!o.foe && !by && worst > 0.6) wall = true;
     }
   }
   const ex = c.x + ux * v * G.look;
   if (ex < G.edge) cost += (G.edge - ex) * 2;
   if (ex > FIELD_WIDTH - G.edge) cost += (ex - FIELD_WIDTH + G.edge) * 2;
   LOOK.shut = shut;
+  LOOK.wall = wall;
   return cost;
 }
 
-// The way the carrier takes, given the engine's heading (ux, uy). `read`:
-// how far the defense has read a screen held too long. Returns { x, y, open }.
+// The way the carrier takes, given the engine's heading (ux, uy). He picks
+// a lane and stays in it: small bends inside it, a cut only to a plainly
+// better one, and no cutting back across the field soon after. `read`: how
+// far the defense has read a screen held too long. Returns { x, y, open }.
 export function carryWay(state, c, ux, uy, chasers, dt, read) {
   const k = c.carry;
   const sc = state.screen;
@@ -850,10 +901,10 @@ export function carryWay(state, c, ux, uy, chasers, dt, read) {
   const wish = clamp(atan2(ux, Math.max(uy, 0.2)), -G.fan, G.fan);
   const lean = sc.side * (G.out[sc.kind] || 0) * clamp(1 - since / G.outFor, 0, 1);
   if (k.way == null) {
-    k.way = k.pick = k.noted = clamp(wish + lean, -G.fan, G.fan);
+    k.way = k.pick = k.lane = k.noted = clamp(wish + lean, -G.fan, G.fan);
     k.lookAt = 0;
     k.open = 0;
-    k.cutAt = -9;
+    k.cutAt = k.leftAt = -9;
     k.cutWay = 0;
     k.notedAt = -9;
     k.boxed = 0;
@@ -871,22 +922,27 @@ export function carryWay(state, c, ux, uy, chasers, dt, read) {
       if (p === c || p.y < c.y - 1.5 || Math.abs(p.x - c.x) > 9 || p.y - c.y > 10) continue;
       nearBy(p, false, G.body + gapOf(c, p) - 0.6);
     }
+    let pressed = false;
     for (const d of chasers) {
       if (d.down > 0 || d.y < c.y - 2 || Math.abs(d.x - c.x) > 10 || d.y - c.y > 11) continue;
-      const held = d.blockedUntil > state.t + 0.3;
+      const held = d.blockedUntil > state.t;
+      if (!held && d.y > c.y && len(d.x - c.x, d.y - c.y) < G.onHim) pressed = true;
       nearBy(d, !held, held ? G.body + 0.3 : G.foe);
     }
     const base = clamp(wish * 0.6 + lean, -G.fan, G.fan);
     const foeCost = G.foeCost[sc.kind] * (1 - read);
-    const fresh = state.t < k.cutAt + G.stayFor;
+    const ago = state.t - k.cutAt;
+    const held = state.t - k.leftAt;
+    const ownOf = (a) => G.turnCost * Math.abs(a - lean) + G.stayCost * Math.abs(a - k.pick) + G.wishCost * Math.abs(a - base);
+    // Inside his lane.
     let best = k.pick;
-    let bc = Infinity;
-    let shut = 0;
-    const tries = LOOK.n ? 2 * G.steps + 3 : 2;
-    for (let i = 0; i < tries; i++) {
-      const a = i === 0 ? k.pick : i === 1 ? base : ((i - 2 - G.steps) / G.steps) * G.fan;
-      if (fresh && (a - k.pick) * k.cutWay < -0.2) continue;
-      const own = G.turnCost * Math.abs(a - lean) + G.stayCost * Math.abs(a - k.pick) + G.wishCost * Math.abs(a - base);
+    let bc = ownOf(best) + laneCost(c, best, v, foeCost, Infinity);
+    let shut = LOOK.shut;
+    const stuck = LOOK.wall;
+    for (let i = -1; i <= 2; i++) {
+      const a = clamp(i === 2 ? clamp(base, k.lane - G.bend, k.lane + G.bend) : k.lane + i * G.bend, -G.fan, G.fan);
+      if (Math.abs(a - best) < 0.03) continue;
+      const own = ownOf(a);
       if (own >= bc) continue;
       const cost = own + laneCost(c, a, v, foeCost, bc - own);
       if (cost < bc) {
@@ -895,10 +951,45 @@ export function carryWay(state, c, ux, uy, chasers, dt, read) {
         shut = LOOK.shut;
       }
     }
-    if (Math.abs(best - k.pick) > 0.25) {
-      k.cutAt = state.t;
-      k.cutWay = Math.sign(best - k.pick);
+    // Out of it, to another.
+    let cut = false;
+    if (held >= (stuck ? G.holdFor * 0.6 : G.holdFor) && (!pressed || stuck)) {
+      const tries = LOOK.n ? 2 * G.steps + 2 : 1;
+      for (let i = 0; i < tries; i++) {
+        const a = i === 0 ? base : ((i - 1 - G.steps) / G.steps) * G.fan;
+        const turn = a - k.lane;
+        const size = Math.abs(turn);
+        if (size <= G.bend + 0.05 || size > G.cutMost + (stuck ? 0.3 : 0)) continue;
+        let own = ownOf(a) + G.cutCost;
+        if (ago < 2 * G.stayFor) {
+          // Back toward straight upfield he may come; across it he waits.
+          const back = turn * k.cutWay < 0;
+          const across = back && (a - lean) * k.cutWay < -0.15;
+          if (across && ago < G.stayFor) continue;
+          if (across) own += G.backCost;
+          else if (!back && held < G.stayFor && !stuck) own += G.againCost;
+        }
+        if (own >= bc) continue;
+        const met = laneCost(c, a, v, foeCost, Math.min(bc - own, stuck ? Infinity : G.cutTo));
+        if (own + met < bc && (stuck || met < G.cutTo)) {
+          bc = own + met;
+          best = a;
+          shut = LOOK.shut;
+          cut = true;
+        }
+      }
     }
+    if (cut) {
+      bc -= G.cutCost;
+      const turn = best - k.lane;
+      // Straightening up keeps the memory of the cut he made.
+      if (!(turn * k.cutWay < 0 && (best - lean) * k.cutWay >= -0.15 && ago < 2 * G.stayFor)) {
+        k.cutWay = Math.sign(turn);
+        k.cutAt = state.t;
+      }
+      k.leftAt = state.t;
+      k.lane = best;
+    } else if (!LOOK.n || bc < 1) k.lane += clamp(best - k.lane, -0.05, 0.05);
     k.pick = best;
     k.open = clamp(1 - bc / 4, 0, 1);
     const moved = best - k.noted;

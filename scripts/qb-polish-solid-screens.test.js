@@ -5,7 +5,7 @@ import { step } from "../qb/js/sim/engine.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
-import { SCREEN_SPACE, spaced, roundAim } from "../qb/js/sim/screen-space.js";
+import { SCREEN_SPACE, spaced, roundAim, carryWay } from "../qb/js/sim/screen-space.js";
 import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
@@ -30,6 +30,8 @@ function play(i, fp) {
   const backs = s.offense.filter((p) => p.passWay || (p.screenBlock && p.screenBlock.passWay));
   const row = { s, man, kind: sc.kind, qb: 99, shared: 0, looks: 0, close: 0, stack: 0, pile: 0, backs: backs.length, split: 0, spread: null };
   const run = new Map();
+  const cuts = { at: null, way: 0, t: -9, back: 0, walk: 0, slow: 0 };
+  row.cuts = cuts;
   playScreen(s, onTime, {
     each: (q) => {
       if (q.tackle) return;
@@ -45,6 +47,18 @@ function play(i, fp) {
         row.caught = true;
         const xs = sc.ol.map((id) => q.byId[id].x);
         row.spread = xs.length > 1 ? Math.max(...xs) - Math.min(...xs) : -1;
+      }
+      if (post && man.carry && man.carry.lane != null) {
+        const k = man.carry;
+        if (cuts.at !== null && Math.abs(k.lane - cuts.at) > 0.2) {
+          const way = Math.sign(k.lane - cuts.at);
+          if (way === -cuts.way && q.t - cuts.t < 1.2 && k.lane * way > 0.4) cuts.back++;
+          cuts.way = way;
+          cuts.t = q.t;
+        }
+        cuts.at = k.lane;
+        cuts.slow = q.t - k.t0 > 0.6 && Math.hypot(man.vx, man.vy) < 2 ? cuts.slow + 1 / 60 : 0;
+        cuts.walk = Math.max(cuts.walk, cuts.slow);
       }
       if (post) {
         let n = 0;
@@ -124,6 +138,31 @@ test("the carrier picks his way through traffic and keeps off his own men", () =
   assert.ok(mean(CAUGHT.map((r) => r.pile)) < 4.2, `${mean(CAUGHT.map((r) => r.pile))} men round the carrier`);
   const long = PLAYED.filter((r) => r.stack > 1.5).length;
   assert.ok(long <= 3, `${long} screens with teammates stacked over 1.5 s`);
+});
+
+test("the carrier commits to the lane he cuts to", () => {
+  assert.ok(CAUGHT.filter((r) => r.cuts.back > 0).length <= 2);
+  assert.ok(CAUGHT.filter((r) => r.cuts.walk > 0.6).length <= 1);
+  const s = screenSnap(screenSetup(2).setup);
+  s.offense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 90, vx: 0, vy: 0 }));
+  s.defense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 100, vx: 0, vy: 0, down: 0, blockedUntil: 0 }));
+  const c = s.byId[s.screen.targetId];
+  const [d, e, f] = s.defense;
+  Object.assign(c, { x: 26, y: 50, vx: 0, vy: 5, carry: { t0: s.t - 2, screen: true } });
+  const look = (n) => { for (let i = 0; i < n; i++) { s.t += 1 / 60; carryWay(s, c, 0, 1, s.defense, 1 / 60, 0); } };
+  look(10);
+  Object.assign(d, { x: 26.3, y: 53.5, blockedUntil: s.t + 9 });
+  Object.assign(f, { x: 27.5, y: 53.5, blockedUntil: s.t + 9 });
+  look(20);
+  const lane = c.carry.lane;
+  assert.ok(lane < -0.2, `cut to ${lane}`);
+  // A body now shows up in that lane: he does not cut back across the field.
+  Object.assign(f, { x: 45, y: 100 });
+  const x = 26 + Math.sin(lane) * 3.5, y = 50 + Math.cos(lane) * 3.5;
+  Object.assign(d, { x: x - 1.2, y });
+  Object.assign(e, { x, y, blockedUntil: s.t + 9 });
+  look(50);
+  assert.ok(c.carry.lane < 0.15, `cut back to ${c.carry.lane}`);
 });
 
 test("a free blocker aims round a teammate in his way", () => {

@@ -555,7 +555,8 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
     const w = clamp((1 - when / span) * 1.7, 0, 1) * clamp((3 - miss) / 1.5, 0, 1) * clamp(front / 0.4, 0, 1);
     if (w > press) press = w;
   }
-  if (!k.out && spaced(state)) {
+  const own = !k.out && spaced(state);
+  if (own) {
     const w = carryWay(state, c, ux, uy, chasers, dt, readOf(state));
     ux = w.x;
     uy = w.y;
@@ -568,6 +569,7 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
   if (k.gathered > 0.01 && want > k.meets) {
     want = lerp(want, k.meets + late, k.gathered * clamp(0.5 + since, 0, 1));
     dec = K.gatherDec;
+    if (own) want = Math.max(want, Math.min(cruise, G.drive));
   }
   const l = hypot(ux, uy) || 1;
   const hx = ux / l;
@@ -604,6 +606,11 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
       c.kin.want = want;
       c.kin.asked = true;
     }
+    return true;
+  }
+  if (own && v < G.drive * 0.8) {
+    // Knocked off his stride he gets going again with his feet.
+    ease(c, hx * want, hy * want, K.feet, dt);
     return true;
   }
   go(c, hx, hy, want, dt, K.carryTurn, dec, a.usage ? a.usage.drive : 1);

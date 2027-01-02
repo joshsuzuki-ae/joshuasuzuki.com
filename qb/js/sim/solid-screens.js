@@ -1,10 +1,10 @@
 // Pair rules for called and option screens. See solid-rules.js.
 //
-// Held pairs, the carrier among teammates and free rushers are left to the
-// solver's defaults. Settled here: the screen man keeps his line on the way
-// out, a blocker and the man he is going for meet without steering off or
-// losing speed, blockers go round defenders they aren't taking, and men in
-// the crowd round a screen keep a body's width from each other.
+// Held pairs and free rushers are left to the solver's defaults. Settled
+// here: the screen man keeps his line on the way out and in the lane he
+// picks with the ball, a blocker and the man he is going for meet without
+// steering off or losing speed, blockers go round defenders they aren't
+// taking, and men in the crowd round a screen keep a body's width apart.
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
@@ -23,9 +23,11 @@ export const SCREENS_RULES = {
   packGive: 0.25, // share the chaser nearer the ball takes off another
   packNear: 4, // yards from the carrier inside which chasers don't steer round each other
   manGive: 0, // share of a correction the screen man takes before the catch
-  heldGive: 0.5, // share the carrier takes from a held defender
+  heldGive: 0.4, // share the carrier takes from a held defender
+  mateGive: 0.3, // from a free teammate
+  tiedGive: 0.5, // and from one in a block
   roundGive: 0.7, // the blocker's share going round a defender he isn't taking
-  slow: 3, // yd/s under which the carrier and chasers leave the steering to others
+  slow: 3, // yd/s under which chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
   idleRate: 4,
   idleRoom: 2.5, // yards ahead of him that have to be clear first
@@ -63,7 +65,12 @@ const d2 = (a, b) => (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
 // Once a step, before any pair is looked at.
 export function screensStep(state, dt, how) {
   const sc = state.screen;
-  if (!R.on || !sc || how !== "play" || !sc.space || state.tackle) return;
+  if (!R.on || !sc || how !== "play" || !sc.space) return;
+  if (state.tackle) {
+    const c = state.byId[state.carrier];
+    if (c && c.solid && c.carry && c.carry.screen) c.solid.blind = false;
+    return;
+  }
   const S = SCREEN_SPACE;
   if (S.on && S.roundOn && S.own) {
     // These find their own way round bodies (screen-space.js).
@@ -78,12 +85,25 @@ export function screensStep(state, dt, how) {
       else if (sb.own) sb.own = b.solid.blind = false;
     }
   }
+  if (state.phase === "live" && S.on && S.letIn[sc.kind] && sc.releasedAt != null && state.t < sc.releasedAt + 0.8) {
+    // The line releases outside; the rushers it lets through go by inside.
+    const qb = state.qb;
+    for (const r of state.rushers) {
+      const rs = r.rush;
+      if (!rs || rs.phase !== "free" || rs.readsScreen || rs.round == null) continue;
+      const o = state.byId[rs.round];
+      if (!o || o.pos !== "OL" || !o.screenBlock || !o.screenBlock.released) continue;
+      // solid-fight.js counts +1 to the left of his lane to the quarterback.
+      const left = -(qb.y - r.y);
+      rs.roundSide = left * sc.side > 0 ? -1 : 1;
+    }
+  }
   if (state.phase !== "yac") return;
   const c = state.byId[state.carrier];
   if (!c || !c.carry || !c.carry.screen) return;
-  // The carrier or a chaser just getting going, or working round a body,
-  // isn't held to the pace he had when a swerve began.
-  if (c.solid) c.solid.blind = c.vx * c.vx + c.vy * c.vy < R.slow * R.slow;
+  // The carrier keeps the lane he picked. A chaser just getting going, or
+  // working round a body, isn't held to the pace he had when a swerve began.
+  if (c.solid) c.solid.blind = !c.carry.out;
   const D = state.defense;
   for (let i = 0; i < D.length; i++) {
     const d = D[i];
@@ -143,7 +163,10 @@ export function screensRule(state, a, b, how, out) {
   if (post && o.id === state.carrier) {
     // Round a held defender he goes himself. One who runs into him may
     // still get an arm on him.
-    if (held && o.carry && o.carry.screen) return set(out, Math.min(free, R.close), share(a, o, R.heldGive), true, "");
+    if (held && o.carry && o.carry.screen) {
+      out.slip = true;
+      return set(out, Math.min(free, R.close), share(a, o, R.heldGive), false, "");
+    }
     return false;
   }
   if (!sb) {
@@ -185,7 +208,19 @@ function mates(state, a, b, out, free) {
   const ta = tied(state, a);
   const tb = tied(state, b);
   const c = post ? state.byId[state.carrier] : null;
-  if (post && (!c || a === c || b === c || !c.carry || !c.carry.screen)) return false;
+  if (post && (!c || !c.carry || !c.carry.screen)) return false;
+  if (post && (a === c || b === c)) {
+    if (c.carry.out) return false;
+    const gap = floor(out, free);
+    // A free teammate steps out of his lane; past a block he slides by.
+    if (c === a ? tb : ta) {
+      out.soft = 0.3;
+      out.slip = true;
+      return set(out, gap, share(a, c, R.tiedGive), false, out.kind);
+    }
+    set(out, gap, share(a, c, R.mateGive), true, out.kind);
+    return style(out, 0.7, 0.1, 0.9, 0.4, 0.8);
+  }
   if (!post) {
     // In the pocket only pairs with a screen blocker or the man he holds.
     if (!(a.screenBlock && a.screenBlock.released) && !(b.screenBlock && b.screenBlock.released) && !a.heldBy && !b.heldBy) return false;
