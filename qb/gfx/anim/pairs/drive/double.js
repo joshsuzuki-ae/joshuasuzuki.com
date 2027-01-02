@@ -101,11 +101,11 @@ export function driveRhythm(make, R, job) {
     if (owed && since > 0.28 && (t > 0.16 || o.M === MOVES.hit)) { owed = false; take(); }
     const M = o.M, u = t - M.at, brace = M === MOVES.brace;
     if (u >= 0 && !struck) { struck = true; if (!brace) { o.n++; o.landed = true; } }
-    const hold = M.hold || 0.06;
+    const hold = Math.max(M.hold || 0.06, len - M.at - 0.2);
     const b = pulse(u, M.at ? 0.09 : 0.06, hold, 0.3);
     const load = M.at ? Math.sin(Math.PI * sat(t / (M.at + 0.04))) : 0;
     // The rep answers every shove; he gives to it only once the rusher has the exchange.
-    const back = clamp(Math.max(pulse(since - backAt, 0.08, 0.1, 0.24) * backK, clamp(push, 0, 1) * (D.ex.lead < 0 ? 1 : 0.15)), 0, 1);
+    const back = clamp(Math.max(pulse(since - backAt, 0.08, 0.16, 0.24) * backK, clamp(push, 0, 1) * (D.ex.lead < 0 ? 1 : 0.15)), 0, 1);
     const k = amp * calm, net = b * k, ld = load * k, bk = back * calm;
     const p = D.push * calm, l = D.lev * calm, st = D.strain * calm;
     const s = D.side * sideOf(job()) * calm;

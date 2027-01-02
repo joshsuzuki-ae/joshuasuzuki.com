@@ -15,10 +15,11 @@ import { createGait } from "./gait.js";
 import { createWay, tellMoved } from "./way.js";
 import { createHand, holdOf, refit, placeHand } from "./hands.js";
 import { RUSHES, deal } from "./plan.js";
-import { createGrapple, blankShape } from "./pass-grapple.js";
-import { mateNow } from "./mate.js";
+import { BEATS } from "./plan.js";
 import { driveGrapple } from "../../drive/pass-a.js";
 import { driveWay } from "../../drive/space.js";
+import { createGrapple, blankShape } from "./pass-grapple.js";
+import { mateNow } from "./mate.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, room between shoulders.
@@ -158,7 +159,7 @@ export function rep(spec) {
     if (hit) api.resets++;
   }
 
-  const fight = driveGrapple(spec, () => home, createGrapple, rng(hash(`grapple|${read.seed}`)), {
+  const fight = driveGrapple(spec, () => home, BEATS, createGrapple, rng(hash(`grapple|${read.seed}`)), {
     rush: rush.name, block: style.a.name, start: 0.2 + R() * 0.08, tempo: (stage.loose ? 0.85 : 1) * (0.92 + R() * 0.16), force: 1,
     onBeat(b, n) {
       api.move = b.name; api.moves.push(b.name);

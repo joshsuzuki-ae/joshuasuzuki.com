@@ -3,53 +3,79 @@
 // stands whether or not that scheduler is there.
 import { createPassDrive } from "./pass.js";
 
-const BODY = ["pitch", "rise", "turn", "roll", "nod"];
-const HAND = ["u", "v", "w", "e"];
-// The exchange whose hardest beat stands for each move.
-const FROM = { power: "power", speed: "speed", inside: "inside", swim: "swim", rip: "rip", club: "club", drive: "bull", anchor: "power", mirror: "speed", punch: "wrench", snatch: "snap" };
-const RUSH = new Set(["power", "speed", "inside", "swim", "rip", "club"]);
+const POOLS = {
+  1: {
+    drive: [["bull", "power", "club"], ["rip", "inside", "speed"]],
+    anchor: [["power", "rip", "bull"], ["club", "swim", "inside"]],
+    reset: [["club", "speed", "power"], ["swim", "rip", "inside"]],
+    lean: [["wrench", "inside", "swim"], ["speed", "rip", "club"]],
+  },
+  "-1": {
+    drive: [["power", "bull"], ["bull", "wrench", "rip", "snap"]],
+    club: [["club", "wrench"], ["snap", "rip", "bull"]],
+    swim: [["swim"], ["club", "rip"]],
+    rip: [["rip", "snap", "speed"], ["speed", "club", "inside"]],
+    pull: [["bull", "power"], ["inside", "speed"]],
+    lean: [["speed", "inside"], ["inside", "wrench", "club"]],
+  },
+};
+// The strike that goes with a kind of beat where the move has none.
+const STRIKE = { club: ["bo", "chop"], swim: ["bo", "swim"], rip: ["bi", "rip"], pull: ["bi", "swipe"], reset: ["ai", "jab"] };
 
-const tables = new WeakMap();
-function movesOf(CH, EX) {
-  let T = tables.get(EX);
-  if (T) return T;
-  T = {};
-  const row = (v, pre, L) => L.map((c) => v[CH[pre + c]] || 0);
-  for (const [name, from] of Object.entries(FROM)) {
-    const by = RUSH.has(name) ? 1 : 0, list = (EX[from] || []).filter((b) => b.by === by);
-    if (!list.length) continue;
-    const size = (b) => Math.abs(b.v[CH.surge]) + Math.abs(b.v[CH.ang]) + Math.abs(b.v[CH.apitch]);
-    const B = list.reduce((a, b) => (size(b) > size(a) ? b : a)), v = B.v;
-    T[name] = { name, from, src: B, by, off: v[CH.ang] * 0.7, sway: v[CH.sway], surge: v[CH.surge], open: v[CH.gap], stall: 0,
-      a: row(v, "a", BODY), b: row(v, "b", BODY), ga: row(v, "ao", HAND), gb: row(v, "bo", HAND) };
+const layouts = new WeakMap();
+function layoutOf(CH, EX) {
+  let L = layouts.get(EX);
+  if (L) return L;
+  const N = CH.n, A = CH.apitch, B = CH.bpitch;
+  const moves = [];
+  for (const name of Object.keys(EX)) {
+    const list = EX[name];
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i], v = b.v, lead = b.by ? -1 : 1;
+      // Wind-ups and settling beats carry too little to stand alone.
+      const size = Math.abs(v[CH.surge]) + Math.abs(v[CH.ang]) * 0.7 + Math.abs(v[A] - v[B]) * 0.6;
+      if (size < 0.25 || v[CH.surge] * lead < -0.02) continue;
+      const before = i > 0 && list[i - 1].by === b.by && list[i - 1].hold < 0.2 ? list[i - 1].hit : null;
+      moves.push({ name, group: name, lead, v, hit: b.hit || before, src: b });
+    }
   }
-  tables.set(EX, T);
-  return T;
+  const stiff = new Float64Array(N).fill(24);
+  stiff[CH.ang] = 17; stiff[CH.sway] = 16; stiff[CH.surge] = 14; stiff[CH.gap] = 20;
+  for (let i = 0; i < 6; i++) { stiff[A + i] = 17; stiff[B + i] = 19; }
+  stiff[A + 4] = stiff[B + 4] = 14;
+  const hands = ["ao", "ai", "bo", "bi"].map((h) => [CH[h + "u"], CH[h + "v"], CH[h + "e"], CH[h + "w"]]);
+  L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, stall: -1, way: CH.ang, a: A, b: B, hands,
+    sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, lag: false, pools: POOLS, moves,
+    gain: 1.15, every: 0.25, least: 0.15, swayK: 1.2, offMost: 0.24, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.2, tremble: 0.8 };
+  layouts.set(EX, L);
+  return L;
 }
 
-// `make` is createBeats; `CH` and `EX` its tables.
-export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, others, tempo = 1) {
-  const P = createPassDrive(spec, movesOf(CH, EX), { start: Math.min(start, 0.3), force: 1.1, rush, home, stiff: [16, 18], damp: [0.8, 0.8] });
-  if (!P) return make(R, rush, start, onBeat, others, tempo);
-  const x = new Float64Array(CH.n), rest = new Float64Array(CH.n);
-  const api = { x, name: rush, count: 0, by: 1, drive: P.D, step, open(n) { if (!P.n) { api.name = n; P.rush = n; } } };
-  const at = (pre, L) => L.map((c) => CH[pre + c]);
-  const A = at("a", BODY), B = at("b", BODY), GA = at("ao", HAND), GB = at("bo", HAND);
-  const REST = [CH.ahip, CH.bhip, ...at("ai", HAND), ...at("bi", HAND)].filter((c) => c !== undefined);
-  let k = 1;
+// `make` is createBeats; `CH` and `EX` its tables. `home()`: the side
+// the rusher shows on.
+export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, others, ...more) {
+  const L = layoutOf(CH, EX);
+  const P = createPassDrive(spec, L, { start: Math.min(start, 0.26), rush, home, taken: others });
+  if (!P) return make(R, rush, start, onBeat, others, ...more);
+  const x = new Float64Array(CH.n);
+  const api = { x, name: rush, count: 0, by: 1, jolt: 1, n: 0, drive: P.D, step, open(n) { if (!P.n) { api.name = n; P.rush = n; } } };
+  let struck = -9;
   function step(amp) {
     P.step(true);
-    const m = P.move;
+    api.jolt = P.D.jolt;
     if (P.began) {
-      if (!m.fill || !api.count) { api.count++; api.name = m.from; }
-      api.by = m.by; k = P.k;
-      if (onBeat) onBeat({ ...m.src, by: m.by }, api.name, !m.fill || P.n === 1);
+      const m = P.move, ex = P.D.ex, opens = !P.fill || !api.count;
+      if (opens) { api.count++; api.name = m.name; }
+      api.by = P.by; api.n++;
+      let hit = m.hit;
+      if (!hit && opens) hit = STRIKE[ex.kind] || null;
+      else if (!hit && P.fill && P.n % 3 === 0) hit = P.by ? ["bi", "chop"] : ["ai", "jab"];
+      if (hit && hit[0][0] !== (P.by ? "b" : "a")) hit = null;
+      if (hit && P.t0 - struck < 0.4) hit = null;
+      if (hit) struck = P.t0;
+      if (onBeat) onBeat({ hold: P.len, v: P.g, by: P.by, hit }, api.name, opens);
     }
-    const y = P.x, u = P.u, c = (i) => (y[i] + u[i]) * amp;
-    x[CH.ang] = c(0) / 0.7; x[CH.sway] = c(1); x[CH.surge] = c(2); x[CH.gap] = c(3);
-    for (let i = 0; i < 5; i++) { x[A[i]] = c(5 + i); x[B[i]] = c(10 + i); }
-    for (let i = 0; i < 4; i++) { x[GA[i]] = c(15 + i); x[GB[i]] = c(19 + i); }
-    if (m) for (const i of REST) { rest[i] += (m.src.v[i] * k - rest[i]) * 0.25; x[i] = rest[i] * amp; }
+    for (let i = 0; i < L.n; i++) x[i] = (P.x[i] + P.u[i]) * amp;
     return x;
   }
   return api;

@@ -8,23 +8,23 @@ import { DRIVE, DT, driveOf, kindOf, pickMove } from "./read.js";
 const SURGE = 0, SWAY = 1, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
 const KEYS = ["surge", "sway", "slip", "twist", "open"];
 const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
-const SETTLE = 0.75, ROCK = 0.2, ROCK_T = 0.5;
+const SETTLE = 0.75, ROCK = 0.22, ROCK_T = 0.5;
 
 // Moves for each kind of beat, by who makes it. The second list fills
 // the beat out.
 const BLOCKER = {
-  drive: [["shove"], ["twist", "tug", "shove"]],
-  anchor: [["shove", "tug"], ["fight", "twist"]],
+  drive: [["shove"], ["twist", "rock", "shove"]],
+  anchor: [["shove", "twist"], ["rock", "twist"]],
   reset: [["fight", "rock"], ["twist", "shove"]],
-  lean: [["twist", "rock"], ["tug", "twist"]],
+  lean: [["twist", "rock"], ["rock", "twist", "shove"]],
 };
 const DEFENDER = {
   drive: [["press"], ["club", "shed", "press"]],
-  club: [["club"], ["shed", "press"]],
+  club: [["club", "shed"], ["shed", "press"]],
   swim: [["swim"], ["shed", "club"]],
   rip: [["shed", "press"], ["club", "press"]],
-  pull: [["lock", "fight"], ["fight", "rock"]],
-  lean: [["mirror", "rock", "shed"], ["shed", "club"]],
+  pull: [["tug", "lock"], ["rock", "twist"]],
+  lean: [["shed", "mirror", "rock"], ["rock", "shed", "press"]],
 };
 const SPARE = { 1: ["shove", "twist"], "-1": ["press", "club"] };
 
@@ -71,7 +71,10 @@ export function driveExchange(spec, make, name, R, o = {}) {
       goal[SURGE] = lead * Math.max(0.14 * k, goal[SURGE] * lead) * along;
       if (goal[W] < 0.06 * k) goal[W] = 0.1 * k;
       if (goal[W + 1] < 3 * k) goal[W + 1] = 5 * k;
-      if (goal[L + 1] > 4 * k && M !== MOVES.club && M !== MOVES.swim && M !== MOVES.tug) goal[L + 1] = 0;
+      const bent = M === MOVES.club || M === MOVES.swim || M === MOVES.tug;
+      if (goal[L + 1] > 4 * k && !bent) goal[L + 1] = 0;
+      const d = goal[W] - goal[L], least = (bent ? 0 : 0.12) * k;
+      if (d < least && M !== MOVES.tug) { goal[W] += (least - d) / 2; goal[L] -= (least - d) / 2; }
     }
     goal[SURGE] *= DRIVE.surge;
     goal[SWAY] *= sway;
@@ -93,11 +96,11 @@ export function driveExchange(spec, make, name, R, o = {}) {
     return pickMove(MOVES, names, i0 + ex.n, last) || pickMove(MOVES, SPARE[ex.lead], 0) || Object.keys(MOVES)[0];
   }
   function play() {
-    const ex = D.ex, k = gain * ex.k, K = kindOf(ex.kind);
+    const ex = D.ex, k = gain * ex.k * DRIVE.run, K = kindOf(ex.kind);
     const n = choose(ex), along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
-    begin(n, ex.dir, k, ex.lead, D.swayOf(), along);
+    begin(n, ex.dir, k, ex.lead, D.swayOf() * 1.15, along);
     // The gap gives as the simulation's does.
-    goal[OPEN] += 0.04 * K.open * k;
+    goal[OPEN] += 0.06 * K.open * k;
     if (ex.kind === "pull") {
       // Pulled on past him, the blocker stumbles forward.
       goal[A] = 0.24 * k; goal[A + 1] = 6 * k; goal[B] = -0.1 * k; goal[B + 1] = -4 * k; goal[OPEN] = 0.1 * k;
@@ -106,19 +109,19 @@ export function driveExchange(spec, make, name, R, o = {}) {
     else if (ex.kind === "rip" && !ex.part) { goal[B + 1] += 4 * k; goal[A] -= 0.08 * k; }
     if (ex.part && !ex.turned) {
       // Hands fight on while the same man keeps the ground.
-      goal[SURGE] *= 0.6; goal[A] *= 0.6; goal[B] *= 0.6;
-      goal[OPEN] += (ex.n % 2 ? 0.09 : -0.04) * k;
+      goal[SURGE] *= 0.7; goal[A] *= 0.8; goal[B] *= 0.8;
+      goal[OPEN] += (ex.n % 2 ? 0.1 : -0.06) * k;
       if (ex.by > 0) { X.hands[0].kind = ex.n % 2 ? "punch" : "wrench"; X.hands[1].kind = "ride"; }
       else { X.hands[0].kind = "hold"; X.hands[1].kind = ex.kind === "swim" ? "swim" : ex.n % 2 ? "punch" : "slide"; }
     }
   }
   function strike() {
     struck = true;
-    const ex = D.ex, k = hit * D.jolt;
-    if (ex.lead > 0 || !MOVES.press) begin(MOVES.strike ? "strike" : choose(ex), ex.dir, k, 1, DRIVE.straight);
+    const ex = D.ex, k = hit * D.jolt * 1.1;
+    if (ex.lead > 0 || !MOVES.press) begin(MOVES.strike ? "strike" : choose(ex), ex.dir, k, 1, 1, 1.4);
     else {
       // The defender won the meeting.
-      begin("press", ex.dir, k * 1.15, -1, DRIVE.straight);
+      begin("press", ex.dir, k * 1.2, -1, 1, 1.4);
       goal[A] -= 0.1 * k; goal[A + 3] += 0.1 * ex.dir * k; goal[B + 3] += 0.1 * ex.dir * k;
       span = 0.12 / 0.62;
     }
@@ -145,12 +148,12 @@ export function driveExchange(spec, make, name, R, o = {}) {
     const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain, st = D.strain * w;
     for (let i = 0; i < N; i++) now[i] = cur[i];
     now[SURGE] += 0.06 * p;
-    now[SWAY] += 0.04 * s;
+    now[SWAY] += 0.1 * s;
     now[TWIST] += 0.12 * s;
     now[OPEN] -= 0.01 * st;
-    now[A] += 0.1 * p + 0.03 * l; now[B] -= 0.1 * p + 0.03 * l;
-    now[A + 1] += 5 * l + 2 * st; now[B + 1] += -5 * l + 2 * st;
-    now[A + 2] += 0.08 * s; now[B + 2] -= 0.1 * s;
+    now[A] += 0.12 * p + 0.03 * l; now[B] -= 0.12 * p + 0.03 * l;
+    now[A + 1] += 6 * l + 2 * st; now[B + 1] += -6 * l + 2 * st;
+    now[A + 2] += 0.08 * s; now[B + 2] += 0.1 * s;
     now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);
     t += DT;
     return now;

@@ -1,117 +1,109 @@
 // The exchanges of a held rep of pass protection, chosen by the
-// simulation's fight. This part knows no one scheduler: an adapter
-// (pass-a.js, pass-b.js) hands it that scheduler's moves in one common
-// form and lays the shape it gives back on the scheduler's channels.
+// simulation's fight. This part knows no one scheduler. An adapter
+// (pass-a.js, pass-b.js) describes that scheduler's channels and moves,
+// and lays the channels given back on the scheduler's own.
 //
-// A move: { name, by (0 blocker, 1 rusher), off, sway, surge, open,
-// stall, a, b: [pitch, rise, turn, roll, nod], ga, gb: [round, up, twist,
-// flare], src }. Sideways channels count toward the side the rusher
-// shows on. `surge` + goes toward the rusher.
+// A layout `L`:
+//   n                 number of channels
+//   off, sway, surge, open, stall    channel of each, -1 where absent
+//   way               the channel that says which way a move goes
+//   a, b              first of each man's [pitch, rise, turn, roll, nod]
+//   hands             [round, up, flare, twist] channels of each hand
+//   sided             channels that count toward the side the rusher
+//                     shows on
+//   stiff, damp       how each channel follows
+//   pools             { 1: blocker, -1: rusher }: kind -> [groups for the
+//                     beat, groups that fill it out]
+//   moves             [{ name, group, lead, v }]
 import { clamp, sat, smooth } from "../math.js";
 import { DRIVE, DT, driveOf, kindOf } from "./read.js";
 
-// Moves for each kind of beat, by who makes it. The second list fills
-// the beat out.
-const BLOCKER = {
-  drive: [["drive", "anchor"], ["punch", "mirror"]],
-  anchor: [["anchor", "drive"], ["punch", "mirror"]],
-  reset: [["punch", "mirror"], ["mirror", "drive", "punch"]],
-  lean: [["mirror", "punch"], ["punch", "drive", "mirror"]],
-};
-const RUSHER = {
-  drive: [["power"], ["club", "rip", "inside"]],
-  club: [["club"], ["rip", "inside", "power"]],
-  swim: [["swim"], ["rip", "club"]],
-  rip: [["rip", "speed"], ["club", "inside", "speed"]],
-  pull: [["snatch"], ["mirror", "punch"]],
-  lean: [["speed", "inside"], ["inside", "club", "rip"]],
-};
-const PAIR = ["off", "sway", "surge", "open", "stall"];
-const NC = 23; // pair 5, a 5, b 5, ga 4, gb 4
-
-function flatten(m, out) {
-  for (let i = 0; i < 5; i++) { out[i] = m[PAIR[i]] || 0; out[5 + i] = m.a[i] || 0; out[10 + i] = m.b[i] || 0; }
-  for (let i = 0; i < 4; i++) { out[15 + i] = (m.ga && m.ga[i]) || 0; out[19 + i] = (m.gb && m.gb[i]) || 0; }
-  return out;
-}
-const SIDED = [0, 1, 7, 8, 12, 13];
-// The way a move carries the pair across.
-const wayOf = (m) => Math.sign(Math.abs(m.sway) > 0.03 ? m.sway : m.off || m.b[3] || 1);
-
-// `moves`: name -> move. `home()`: the blocker's side the rusher shows on.
-// `start`: seconds after contact before the first exchange.
-// Returns null where the scheduler is to choose for itself.
-export function createPassDrive(spec, moves, { start = 0.2, force = 1, rush = "power", home = () => 1, stiff = [14, 28], damp = [0.75, 0.55], rock = 1, heave = 1 } = {}) {
-  const D = driveOf(spec, { every: 0.3, lead0: -1 });
+// `home()`: the blocker's side the rusher shows on. `start`: seconds
+// after contact before the first exchange. `taken()`: moves neighbours
+// are playing. Returns null where the scheduler is to choose for itself.
+export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power", home = () => 1, taken = null, fit = null } = {}) {
+  const D = driveOf(spec, { every: L.every, lead0: -1 });
   if (!D) return null;
-  const x = new Float64Array(NC), v = new Float64Array(NC), g = new Float64Array(NC), was = new Float64Array(NC);
-  const P = { D, x, move: null, n: 0, t0: -9, len: 0, k: 1, began: false, strain: 0, rush, step };
-  const names = Object.keys(moves);
-  const mine = [names.filter((n) => !moves[n].by), names.filter((n) => moves[n].by)];
-  let owed = false, t = 0, w = 0, last = "", lastWay = 1, i0 = Math.floor(D.R() * 12);
-  const ph = D.R() * 6.28;
+  const N = L.n, x = new Float64Array(N), v = new Float64Array(N), g = new Float64Array(N), was = new Float64Array(N), U = new Float64Array(N);
+  const P = { D, x, u: U, g, move: null, n: 0, t0: -9, len: 0, k: 1, began: false, fill: false, by: 1, strain: 0, rush, step };
+  const { off: OFF, sway: SWAY, surge: SURGE, open: OPEN, stall: STALL, a: A, b: B } = L;
+  let owed = false, t = 0, w = 0, last = null, prev = null, lastWay = 1;
+  const i0 = Math.floor(D.R() * 12), ph = D.R() * 6.28;
+  const wayOf = (m) => (Math.abs(m.v[L.way]) > 0.03 ? Math.sign(m.v[L.way]) : Math.sign(m.v[SWAY] || m.v[OFF] || m.v[B + 3] || 1));
 
   // The move that best fits the exchange: of its kind, going its way,
   // and unlike the one before.
-  function choose(ex, way) {
-    const T = ex.by > 0 ? BLOCKER : RUSHER, L = T[ex.kind] || T.drive, fill = ex.part > 0 && !ex.turned;
-    let pool = L[fill ? 1 : 0];
-    if (ex.first && ex.by < 0) pool = [P.rush, ...pool];
-    pool = pool.filter((n) => moves[n]);
-    if (!pool.length) pool = mine[ex.lead > 0 ? 0 : 1].length ? mine[ex.lead > 0 ? 0 : 1] : names;
-    let best = pool[0], top = -Infinity;
-    for (let j = 0; j < pool.length; j++) {
-      const n = pool[(i0 + ex.n + j) % pool.length], m = moves[n];
-      let sc = -j * 0.3;
-      if (n === last) sc -= 3;
-      if (ex.first && n === P.rush) sc += 4;
-      if (wayOf(m) === way) sc += ex.told ? 2 : 0.8;
-      // Contrast with the shape held now.
-      sc += Math.abs(m.a[0] - g[5]) * 2 + Math.abs(m.b[0] - g[10]) * 2 + Math.abs(m.a[3] - g[8]) + Math.abs(m.off - g[0]) * 2;
-      if (sc > top) { top = sc; best = n; }
+  function choose(ex, want, fill) {
+    const T = L.pools[ex.by], G = (T[ex.kind] || T.drive)[fill ? 1 : 0];
+    const busy = taken && !fill ? taken() || [] : [];
+    const first = !P.n && ex.by < 0, M = L.moves;
+    let best = null, top = -Infinity;
+    for (let j = 0; j < M.length; j++) {
+      const m = M[(i0 + ex.n + j) % M.length];
+      if (m.lead !== ex.lead) continue;
+      const at = G.indexOf(m.group);
+      let sc = (at < 0 ? -4 : -at * 0.5) - j * 0.01;
+      if (m === last) sc -= 8; else if (m === prev) sc -= 1.5;
+      if (first && m.group === P.rush) sc += 6;
+      if (busy.includes(m.name)) sc -= 1;
+      if (wayOf(m) === want) sc += ex.told ? 1.6 : 1;
+      const q = m.v;
+      sc += (Math.abs(q[A] - g[A]) + Math.abs(q[B] - g[B])) * 2.5 + Math.abs(q[A + 3] - g[A + 3]) * 1.5 + Math.abs(q[OFF] - g[OFF]) * 2;
+      if (sc > top) { top = sc; best = m; }
     }
-    return moves[best];
+    return best || M[0];
   }
 
   function begin(hm) {
     const ex = D.ex, K = kindOf(ex.kind), fill = ex.part > 0 && !ex.turned;
     const want = ex.told ? ex.dir * hm : -lastWay;
-    const m = choose(ex, want);
-    for (let i = 0; i < NC; i++) was[i] = x[i];
-    flatten(m, g);
-    const k = (P.k = force * ex.k * DRIVE.pass);
+    const m = choose(ex, want, fill);
+    for (let i = 0; i < N; i++) was[i] = x[i];
+    const k = (P.k = force * ex.k * L.gain * DRIVE.pass);
+    for (let i = 0; i < N; i++) g[i] = m.v[i] * (i === STALL ? 1 : k);
+    if (fit) fit(g);
     // Turned about where the beat names the other way.
     const flip = ex.told && wayOf(m) !== want ? -1 : 1;
     lastWay = wayOf(m) * flip;
-    for (let i = 0; i < NC; i++) if (i !== 4) g[i] *= k;
     if (flip < 0) {
-      for (const i of SIDED) g[i] = -g[i];
-      // He keeps nearer the side he is shown on.
-      g[0] = clamp(g[0], -0.18, 0.18);
+      for (const i of L.sided) g[i] = -g[i];
+      // He keeps near the side he is shown on.
+      g[OFF] = clamp(g[OFF], -L.offMost, L.offMost);
     }
-    g[5] *= heave; g[6] *= heave; g[10] *= heave; g[11] *= heave; g[8] *= rock; g[13] *= rock;
+    if (ex.told) g[SWAY] = want * Math.max(Math.abs(g[SWAY]), 0.1 * k);
+
     // Whoever has the exchange carries the pair his way.
-    const W = ex.lead > 0 ? 5 : 10, L = ex.lead > 0 ? 10 : 5;
+    const W = ex.lead > 0 ? A : B, O = ex.lead > 0 ? B : A;
     const along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
-    g[2] = ex.lead * Math.max(0.12 * k * along, g[2] * ex.lead);
-    if (ex.kind === "pull") {
+    g[SURGE] = ex.lead * Math.max(0.14 * k * along, g[SURGE] * ex.lead);
+    if (ex.kind === "pull" && !fill) {
       // Pulled on past him, the blocker stumbles forward.
-      g[5] = 0.22 * k; g[6] = -0.08 * k; g[9] = -0.2 * k; g[10] = -0.14 * k; g[11] = 0.06 * k; g[14] = 0.1 * k; g[3] = 0.02 * k; g[4] = 0;
-    } else if (ex.kind !== "swim") {
-      if (g[W] - g[L] < 0.12 * k) { g[W] += 0.08 * k; g[L] -= 0.08 * k; }
+      g[A] = 0.22 * k; g[A + 1] = -0.08 * k; g[A + 4] = -0.2 * k;
+      g[B] = -0.14 * k; g[B + 1] = 0.06 * k; g[B + 4] = 0.1 * k;
+      g[OPEN] = 0.02 * k; if (STALL >= 0) g[STALL] = 0;
+    } else if (ex.kind !== "swim" || fill) {
+      const d = g[W] - g[O], least = (fill ? 0.08 : 0.16) * k;
+      if (d < least) { g[W] += (least - d) / 2; g[O] -= (least - d) / 2; }
     }
-    if (ex.kind === "reset" && !fill) g[3] += 0.03 * k;
+    if (ex.kind === "reset" && !fill) g[OPEN] += 0.03 * k;
     if (fill) {
       // Hands fight on while the same man keeps the ground.
-      g[2] *= 0.75; g[W] *= 0.8; g[L] *= 0.8;
-      g[3] += (ex.n % 2 ? 0.02 : 0) * k;
-      const f = ex.n % 2 ? 1 : -1;
-      g[15] = clamp(g[15] + 0.06 * f, -0.35, 0.35); g[16] += 0.03 * f; g[18] = 0.8;
-      g[19] = clamp(g[19] - 0.06 * f, -0.35, 0.35); g[20] -= 0.03 * f; g[22] = 0.8;
+      g[SURGE] *= 0.7; g[W] *= 0.85; g[O] *= 0.85;
+      g[OPEN] += (ex.n % 2 ? L.breathe : -0.3 * L.breathe) * k;
+      const G = L.grip;
+      for (let h = 0; h < L.hands.length; h++) {
+        const H = L.hands[h], f = (ex.n + h) % 2 ? 1 : -1;
+        g[H[0]] = clamp(g[H[0]] + G[0] * f, -G[2], G[2]);
+        g[H[1]] = clamp(g[H[1]] - G[1] * f, -G[3], G[3]);
+        g[H[2]] = Math.max(g[H[2]], 0.6);
+        g[H[3]] += 0.3 * f;
+      }
     }
-    g[2] *= DRIVE.surge; g[1] *= D.swayOf() * 1.3; g[4] *= DRIVE.stall;
-    last = m.name;
-    P.move = { ...m, by: ex.by > 0 ? 0 : 1, off: g[0], sway: g[1], surge: g[2], fill };
+    g[SURGE] *= DRIVE.surge;
+    g[SWAY] *= D.swayOf() * L.swayK;
+    if (STALL >= 0) g[STALL] *= DRIVE.stall;
+    prev = last; last = m;
+    P.move = m; P.fill = fill; P.by = ex.by > 0 ? 0 : 1;
     P.t0 = t; P.len = ex.len; P.began = true; P.n++;
   }
 
@@ -122,14 +114,13 @@ export function createPassDrive(spec, moves, { start = 0.2, force = 1, rush = "p
     const hm = home() < 0 ? -1 : 1;
     if (D.began) owed = true;
     if (!go) owed = false;
-    else if (owed && t >= start && t - P.t0 > 0.18) { owed = false; begin(hm); }
-    else if (!P.n && D.ex.n && t >= start) begin(hm);
-    const u = t - P.t0, lag = smooth((u - 0.02) / 0.06), by = P.move ? P.move.by : 1;
-    for (let i = 0; i < NC; i++) {
+    else if (t >= start && (!P.n ? D.ex.n > 0 : owed && t - P.t0 > L.least)) { owed = false; begin(hm); }
+    const u = t - P.t0, lag = L.lag ? smooth((u - 0.02) / 0.06) : 1, late = P.by ? A : B;
+    for (let i = 0; i < N; i++) {
       let goal = g[i];
-      if (i >= 5 && i < 15 && (i < 10 ? by === 1 : by === 0)) goal = was[i] + (goal - was[i]) * lag;
-      const c = i < 5 ? 0 : 1, s = stiff[c], z = damp[c];
-      for (let j = 0; j < 2; j++) { v[i] += ((goal - x[i]) * s * s - 2 * z * s * v[i]) * (DT / 2); x[i] += v[i] * (DT / 2); }
+      if (lag < 1 && i >= late && i < late + 5) goal = was[i] + (goal - was[i]) * lag;
+      const s = L.stiff[i], z = 2 * L.damp * s;
+      for (let j = 0; j < 2; j++) { v[i] += ((goal - x[i]) * s * s - z * v[i]) * (DT / 2); x[i] += v[i] * (DT / 2); }
     }
     P.strain = P.n ? sat(u / 0.15) : 0;
     w = clamp(w + (go && P.n ? DT * 4 : -DT * 3), 0, 1);
@@ -138,15 +129,15 @@ export function createPassDrive(spec, moves, { start = 0.2, force = 1, rush = "p
     return P;
   }
 
-  // How the fight stands underneath the exchanges.
-  const U = (P.u = new Float64Array(NC));
+  // How the fight stands underneath the exchanges: lean from who gains
+  // ground, pad level from leverage, and the strain of both.
   function under(hm) {
-    const p = D.push * w, l = D.lev * w, s = D.side * hm * w, st = D.strain * w;
-    const tr = (0.02 + 0.025 * D.strain) * P.strain * Math.sin(t * 23 + ph);
-    U[0] = 0.03 * s; U[1] = 0.03 * s; U[2] = 0.04 * p; U[3] = -0.01 * st;
-    U[5] = 0.08 * p + 0.02 * l; U[6] = -0.035 * l - 0.01 * st; U[7] = 0.08 * s + tr * 0.8; U[8] = 0.08 * s + tr;
-    U[10] = -0.08 * p - 0.02 * l; U[11] = 0.035 * l - 0.01 * st; U[12] = 0.1 * s; U[13] = 0.08 * s - tr * 0.8;
-    U[18] = 0.1 * st; U[22] = 0.1 * st;
+    const e = w * L.under, p = D.push * e, l = D.lev * e, s = D.side * hm * e, st = D.strain * e;
+    const tr = (0.015 + 0.025 * D.strain) * P.strain * L.tremble * Math.sin(t * 21 + ph);
+    U[OFF] = 0.03 * s; U[SWAY] = 0.04 * s; U[SURGE] = 0.05 * p; U[OPEN] = -0.01 * st;
+    U[A] = 0.08 * p + 0.02 * l; U[A + 1] = -0.035 * l - 0.01 * st; U[A + 2] = 0.08 * s + tr * 0.8; U[A + 3] = 0.08 * s + tr;
+    U[B] = -0.08 * p - 0.02 * l; U[B + 1] = 0.035 * l - 0.01 * st; U[B + 2] = 0.1 * s; U[B + 3] = 0.08 * s - tr * 0.8;
+    for (let h = 0; h < L.hands.length; h++) U[L.hands[h][2]] = 0.15 * st;
   }
   return P;
 }

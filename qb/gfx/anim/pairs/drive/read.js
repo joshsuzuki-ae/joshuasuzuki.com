@@ -28,8 +28,8 @@ export const DRIVE = {
   turnAfter: 0.14, turn: 0.25, turnNow: 0.6,
   // Size of the hand fighting that fills out a beat.
   fill: 0.8,
-  // Size of every exchange in pass protection.
-  pass: 0.9,
+  // Size of every exchange in pass protection and on runs.
+  pass: 1, run: 1.05,
   // Seconds a pair waits for its fight to be recorded, and holds on to
   // one that has ended.
   wait: 0.12, after: 0.1,
@@ -84,7 +84,6 @@ export function joltOf(s, f) {
 export const forceOf = (force) => DRIVE.force[0] + (DRIVE.force[1] - DRIVE.force[0]) * clamp(((force ?? 0.75) - 0.55) / 0.4, -0.3, 1.1);
 
 // What the man winning ground does when he takes over another's beat.
-const TAKEN = { 1: "drive", "-1": "drive" };
 const OWN = ["drive", "lean", "club", "reset", "rip", "anchor"];
 
 // A reader for one drawn pair. `by` blocker, `on` defender.
@@ -155,11 +154,10 @@ export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 
   // takes it.
   function fill(part, turn) {
     const b = beat, who = b.by === on ? -1 : 1, kind = KINDS[b.kind] ? b.kind : "drive";
-    const lead = kindOf(kind).go < 0 ? -who : who;
     const len = Math.max(0.15, (b.t + (b.dur || 0.6) - D.t) / Math.max(1, parts - part));
     if (turn || ex.turned) {
       const w = turn || ex.by;
-      begin(w, w > 0 && kind === "drive" ? "anchor" : TAKEN[w], 0, forceOf(b.force), Math.min(len, span), part);
+      begin(w, w > 0 && kind === "drive" ? "anchor" : "drive", 0, forceOf(b.force), Math.min(len, span), part);
       ex.turned = true;
     } else begin(who, kind, 0, forceOf(b.force) * DRIVE.fill, Math.min(len, span), part);
     ex.first = false;
