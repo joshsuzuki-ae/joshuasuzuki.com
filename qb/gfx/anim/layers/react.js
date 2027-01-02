@@ -1,6 +1,6 @@
 // The huddle, standing about and reactions after the whistle.
 // See index.js for the hooks a layer may have.
-import { BALL } from "../grip.js";
+import { heldLength } from "../../football/ball-size.js";
 import { clearActor, drawBall } from "./react/actor.js";
 import { createAfter, stepAfter, intentAfter, poseAfter } from "./react/after.js";
 import { createHuddle, stepHuddle, intentHuddle, locoHuddle, poseHuddle } from "./react/huddle.js";
@@ -43,7 +43,7 @@ export default function create() {
       const A = m.react;
       if (mode !== "after" || !A || !A.mode) return;
       if (A.post) { poseAfter(W, m, F, dt, m.pose); return; }
-      if (A.ball) drawBall(A, m, dt, (BALL * F.ballK * 0.72) / m.frame.k, m.owned > 0 && m.mix > 0.3 ? 0 : 1);
+      if (A.ball) drawBall(A, m, dt, heldLength(F.ballK, F.scale) / m.frame.k, m.owned > 0 && m.mix > 0.3 ? 0 : 1);
     },
   };
 }

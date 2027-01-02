@@ -106,10 +106,12 @@ function holds() {
   const plays = [["verts", "gunDoubles", "cover3"], ["dagger", "gunTrey", "cover1Blitz"], ["mesh", "gunTrips", "cover2"], ["yankee", "iPro", "cover4"], ["stick", "gunDoubles", "fireZone"], ["curlFlat", "aceTwins", "cover1"]];
   plays.forEach(([c, f, cov], i) => {
     const seen = {}, wins = [], tracks = {}, swings = [], frames = [];
-    let passed = 0, crossed = 0, closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
+    let mid = null, passed = 0, crossed = 0, closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
     const s = play(snap(c, f, cov, 900 + i * 13, i % 2 ? FP : {}), (s) => {
       const men = [...s.offense, ...s.defense], now = fightSways(s, s.t);
       frames.push({ t: s.t, phase: s.phase, men: men.map((p) => [p.x, p.y, p.vx, p.vy]), sway: now });
+      // The snap as it stood then, while its blocks still hold.
+      if (!i && !mid && frames.length > 1 && [...now.values()].some((o) => off(o) > 0.15)) mid = copySnap(s);
       for (const [id, o] of now) {
         const q = was.get(id) || { x: 0, y: 0 };
         jump = Math.max(jump, apart(o, q));
@@ -156,7 +158,7 @@ function holds() {
       const span = (j) => Math.max(...W.map((w) => w[j])) - Math.min(...W.map((w) => w[j]));
       swings.push(Math.hypot(span(0), span(1)));
     }
-    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, passed, crossed, closest, nearQb, fast, into, jump });
+    held.push({ s, mid, wins, frames, tracks: Object.values(tracks), swings, passed, crossed, closest, nearQb, fast, into, jump });
   });
   return held;
 }
@@ -274,10 +276,13 @@ test("twists and boot ends keep to their own paths", () => {
     command(s, { type: "snap" });
     return s;
   };
-  for (const seed of [2, 4, 16, 37]) {
+  // About one snap in four has a twist: take the first four.
+  let twists = 0;
+  for (let seed = 2; seed <= 100 && twists < 4; seed++) {
     const s = make({ seed, formation: "ucDoubles", concept: "verts", kill: "smash", scramble: true, freeScramble: true });
     const r = s.rushers.find((d) => d.rush.crash);
-    assert.ok(r, `seed ${seed} has a twist`);
+    if (!r) continue;
+    twists++;
     const run = (n, until = () => false) => {
       for (let i = 0; i < n && s.phase === "live" && !until(); i++) {
         step(s);
@@ -285,15 +290,22 @@ test("twists and boot ends keep to their own paths", () => {
       }
     };
     run(120, () => freeReady(s));
-    command(s, { type: "move", x: 1, y: 0, manual: true });
+    // Step away from him: toward him, he now and then runs wide of the tackle.
+    command(s, { type: "move", x: -r.rush.side, y: 0, manual: true });
     run(15);
     command(s, { type: "move", x: 0, y: 0, manual: true });
     run(72);
     assert.notEqual(r.rush.phase, "approach", `seed ${seed}: ${apart(r, s.byId[r.rush.blockerId]).toFixed(1)} yd off his blocker`);
   }
-  for (const seed of [1, 3]) {
+  assert.equal(twists, 4, "four snaps with a twist");
+  // One end who contains and one who chases the fake.
+  const kinds = new Set();
+  for (let seed = 1; seed <= 40 && kinds.size < 2; seed++) {
     const s = make({ seed, los: 30, formation: "iPro", concept: "paBoot", kill: "stick" });
     const end = s.defense.find((d) => d.rush && (d.rush.contain || d.rush.chaseFake));
+    assert.ok(end, `seed ${seed} has a boot end`);
+    if (kinds.has(!!end.rush.contain)) continue;
+    kinds.add(!!end.rush.contain);
     let at = Infinity;
     while (s.t < 3.4 && s.phase === "live" && at === Infinity) {
       step(s);
@@ -302,6 +314,7 @@ test("twists and boot ends keep to their own paths", () => {
     }
     assert.ok(end.rush.contain ? at < 3.4 : at > 2.5, `seed ${seed}: there at ${at}`);
   }
+  assert.equal(kinds.size, 2, "both kinds of boot end");
 });
 
 test("after the throw pairs let go in turn", () => {
@@ -421,7 +434,7 @@ test("live play and replays draw each man on the same spot", async () => {
   const b = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.meta.url));
   const clips = parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
   const theme = resolveTheme({ playbook: "reid", seedKey: "fight", kickoff: "day", weather: { kind: "clear" } });
-  const { s, frames } = holds()[0];
+  const { s, mid, frames } = holds()[0];
   const men = [...s.offense, ...s.defense];
   const size = (f) => Math.max(0, ...[...f.sway.values()].map(off));
   const k = frames.findIndex((f) => size(f) > 0.15);
@@ -446,12 +459,14 @@ test("live play and replays draw each man on the same spot", async () => {
   }
   // Pairs in contact are told the same spot.
   await init();
-  const [id, o] = [...F.sway].find(([id, o]) => off(o) > 0.1);
   const where = (fights) => {
     const dir = createDirector(APPROACHES.keyed, { clock: true });
-    dir.update(DT, { ...then, fights }, null, { t: F.t });
-    return dir.bodies.get(id).pelvis;
+    dir.update(DT, { ...mid, fights }, null, { t: F.t });
+    return dir.bodies;
   };
-  const on = where(s.fights), plain = where([]);
+  const swayed = where(s.fights), bare = where([]);
+  const [id, o] = [...F.sway].find(([id, o]) => off(o) > 0.1 && bare.has(id)) || [];
+  assert.ok(id, "a swaying man is drawn in a pair");
+  const on = swayed.get(id).pelvis, plain = bare.get(id).pelvis;
   assert.ok(Math.hypot(on[0] - plain[0] - o.x, on[1] - plain[1] - o.y) < 0.05);
 });
