@@ -2,6 +2,7 @@
 // and judges records at the moment being drawn so that replays agree
 // with live play.
 import { recordAt, tackleAt, meshOf, measured } from "../../sim-read.js";
+import { firesOut } from "../cover/read.js";
 
 // Kinds of `s.blocks` records that are blocks for a ball carrier.
 export const KINDS = { run: 1, double: 1, pull: 1, climb: 1, stalk: 1, screen: 1 };
@@ -24,6 +25,7 @@ export function calledRun(s) {
   if (!s) return false;
   const d = s.drop;
   if (d && (d.run || d.option || d.shovel)) return true;
+  if (firesOut(s)) return true;
   const M = meshOf(s);
   return !!M && (M.kind === "handoff" || M.kind === "option");
 }
@@ -45,7 +47,9 @@ export const handedOff = (s) => !!s && !!s.run && s.phase === "yac" && !s.throwI
 // has yet to be played out. The play reads as over then, for an instant.
 export const exchanging = (s) => !!s && s.phase === "dead" && !!s.run && !s.throwInfo && (!!s.runAwaitingFilm || Math.abs((s.t || 0) - meshTime(s)) < 0.06);
 // Whether the line is run blocking now.
-export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : handedOff(s) || exchanging(s));
+export const runBlocking = (s) => !!s && (s.phase === "live" ? calledRun(s) : handedOff(s) || exchanging(s) || thrownOn(s));
+// The ball has been thrown on a snap whose line fired out.
+export const thrownOn = (s) => !!s && (s.phase === "air" || s.phase === "yac") && firesOut(s);
 
 // The run being blocked: { type, scheme, side }. `side` is +1 toward +x.
 // The call comes first, since a tape holds `s.run` before the handoff.
@@ -81,6 +85,8 @@ export function meshTime(s) {
 // Whether record `r` is a block for a ball carrier. A double team may be
 // pass protection too, so it counts only on a run.
 export function runRecord(s, r) {
+  // Whatever the line holds on a snap where it fires out is a run block.
+  if (r && (r.kind === "pass" || r.kind === "double") && firesOut(s)) return true;
   if (!r || KINDS[r.kind] !== 1) return false;
   if (r.kind !== "double") return true;
   if (!calledRun(s) && !((s.phase === "yac" || s.phase === "dead") && s.run)) return false;
@@ -152,6 +158,7 @@ export function mateOf(F, j) {
 export function tracked(s) {
   if (fitOf(s)) return true;
   if (optionOf(s) && s.phase === "live" && calledRun(s)) return true;
+  if (thrownOn(s)) return true;
   return (calledRun(s) || (!!s.run && s.phase !== "live")) && detailed(s);
 }
 // Whether `p` lined up behind the line, as a lead blocker does.

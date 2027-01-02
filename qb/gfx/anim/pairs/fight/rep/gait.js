@@ -25,7 +25,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
   // Where the ball of foot f belongs under hips at (x, y).
   function home(f, x, y, o) {
     const u = (0.08 - o.back + f.S.sg * st.lead * split) * k + f.bx;
-    const v = (width * o.wide * lerp(1, 0.88, go * (1 - cross)) * k + f.by) * f.S.sg;
+    const v = (width * o.wide * lerp(1, 0.95, go * (1 - cross)) * k + f.by) * f.S.sg;
     H[0] = x + fx * u - fy * v; H[1] = y + fy * u + fx * v;
     return H;
   }
@@ -35,14 +35,19 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     home(f, cx + vx * h, cy + vy * h, o);
     let rx = H[0] - cx, ry = H[1] - cy;
     let u = rx * fx + ry * fy, v = (-rx * fy + ry * fx) * f.S.sg;
-    u = clamp(u, -0.7 * k, 0.58 * k);
-    v = clamp(v, lerp(0.12, 0.08, go) * k, (width + 0.14 + 0.12 * cross) * k);
+    // Held close while they fight in place; a full stride when running.
+    const run = sat((sp - (o.free ? 1.5 : 2.6)) / 1.5);
+    u = clamp(u, -lerp(0.42, 0.6, run) * k, lerp(0.45, 0.55, run) * k);
+    v = clamp(v, lerp(lerp(0.8, 0.6, go) * width, 0.08, run) * k, (width + lerp(0.03 + 0.04 * cross, 0.1 + 0.1 * cross, run)) * k);
     let gx = cx + fx * u - fy * v * f.S.sg, gy = cy + fy * u + fx * v * f.S.sg;
     const O = o.others;
     if (O) for (let i = 0; i < O.length; i++) {
       const n = O[i], dx = gx - n[0], dy = gy - n[1], d = hypot2(dx, dy);
-      if (d < n[2] && d > 1e-4) { const p = Math.min(n[2] - d, 0.2); gx += (dx / d) * p; gy += (dy / d) * p; }
+      if (d < n[2] && d > 1e-4) { const p = Math.min(n[2] - d, 0.15); gx += (dx / d) * p; gy += (dy / d) * p; }
     }
+    // Never pushed across under the other hip.
+    const across = (-(gx - cx) * fy + (gy - cy) * fx) * f.S.sg, least = lerp(0.65, 0.3, run) * width * k;
+    if (across < least) { gx -= fy * (least - across) * f.S.sg; gy += fx * (least - across) * f.S.sg; }
     // No single step longer than the legs allow.
     const sx = gx - f.fx, sy = gy - f.fy, l = hypot2(sx, sy), most = (0.8 + 0.9 * go + 0.6 * sat((sp - 3) / 3)) * k;
     if (l > most) { gx = f.fx + (sx / l) * most; gy = f.fy + (sy / l) * most; }
@@ -83,7 +88,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     f.tx = H[0]; f.ty = H[1];
     const l = hypot2(f.tx - f.x, f.ty - f.y);
     // Long steps need time, or they jerk.
-    f.dur = Math.max(f.dur, Math.min(0.34, 0.1 + l * lerp(0.2, 0.08, go)));
+    f.dur = Math.max(f.dur, Math.min(0.3, 0.1 + l * lerp(0.16, 0.08, go)));
     f.lift = lift * (0.85 + R() * 0.3) * k * (0.8 + 0.5 * sat(l / 0.8) + 0.5 * go + 0.8 * sat((sp - 3.5) / 3));
     st.last = i; st.since = 0;
     if (chopping) st.chops--;
@@ -102,10 +107,10 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     split += ((o.split ?? stagger) * lerp(1, 0.55, go) - split) * 0.08;
     // A full cycle of one foot: shorter as he goes faster, and never so
     // long that the planted foot is left out of reach.
-    const cycle = clamp(lerp(0.6, 0.46, sat((sp - 0.6) / 2.4)) * tempo, 0.4, 0.75);
+    const cycle = clamp(lerp(0.56, 0.44, sat((sp - 0.6) / 2.4)) * tempo, 0.38, 0.75);
     const duty = lerp(0.56, 0.42, sat((sp - 0.8) / 2.4));
-    stance = Math.min(cycle * duty, ((lerp(0.72, 0.42, cross) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
-    swingT = clamp(cycle * (1 - duty), 0.19, 0.3);
+    stance = Math.min(cycle * duty, ((lerp(lerp(0.6, 0.38, cross), lerp(0.72, 0.42, cross), sat((sp - 2.6) / 1.5)) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
+    swingT = clamp(cycle * (1 - duty), 0.18, 0.28);
     const gapT = Math.max(0.1, (stance + swingT) / 2);
     st.landed = -1; st.since += DT;
 
@@ -126,8 +131,8 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       const f = feet[i], g = feet[i ^ 1];
       if (f.t >= 1) {
         const due = f.along > half * 0.7 || f.err > half + 0.14 * k || (st.since > gapT * 1.3 && f.along > -half * 0.2);
-        const clear = st.since >= gapT * 0.8 && (g.t >= 1 || g.t > lerp(0.85, 0.45, go) || sp > 3.2 && g.t > 0.35);
-        const urgent = f.err > 0.5 * k && g.t > 0.3;
+        const clear = st.since >= gapT * 0.8 && (g.t >= 1 || g.t > lerp(0.95, 0.6, go) || sp > 3.2 && g.t > 0.35);
+        const urgent = f.err > 0.36 * k && (g.t > 0.7 || (f.err > 0.6 * k && g.t > 0.3));
         if ((due && clear && f.down > 0.05) || urgent) lift1(i, x, y, vx, vy, o, false);
       }
       st.chops = 0; st.idle = 0.25;
@@ -136,7 +141,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
         if (B.err > A.err + 0.12) i ^= 1;
         const f = feet[i];
         if ((st.idle -= DT) <= 0) { st.chops = Math.max(st.chops, 1 + Math.floor(R() * 2.5 * chop)); st.idle = (0.25 + R() * 0.45) / chop; }
-        if (f.err > (o.free ? 0.1 : 0.17) * k) lift1(i, x, y, vx, vy, o, false);
+        if (f.err > (o.free ? 0.1 : 0.14) * k) lift1(i, x, y, vx, vy, o, false);
         else if (st.chops > 0 && !o.free && f.down > 0.06 && feet[i ^ 1].down > 0.05) lift1(i, x, y, vx, vy, o, true);
       }
     }
@@ -147,12 +152,12 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       if (f.t < 1) {
         f.t = Math.min(1, f.t + DT / f.dur);
         land(f, x, y, vx, vy, f.dur * (1 - f.t), o);
-        const adj = 0.18 * (1 - f.t);
+        const adj = 0.25 * (1 - f.t);
         f.tx += (H[0] - f.tx) * adj; f.ty += (H[1] - f.ty) * adj;
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;
-        const e = smooth((f.t - 0.04) / 0.9);
-        const up = smooth(f.t / 0.35) * (1 - smooth((f.t - 0.55) / 0.45));
+        const e = smooth((f.t - 0.08) / 0.82);
+        const up = smooth(f.t / 0.25) * (1 - smooth((f.t - 0.68) / 0.32));
         gx = lerp(f.fx, f.tx, e); gy = lerp(f.fy, f.ty, e); gz = f.lift * up + f.fz * (1 - e);
         f.yaw = lerpA(f.y0, yaw + f.S.sg * splay * (1 - 0.6 * go), e);
         st.load -= f.S.sg * s; st.bob = Math.max(st.bob, arc);
