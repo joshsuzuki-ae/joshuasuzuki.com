@@ -33,7 +33,7 @@ test.before(async () => {
 });
 
 // A flat throw down the field with one linebacker standing in its way.
-function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2 } = {}) {
+function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false } = {}) {
   const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY;
   const s = createSnap({ seed: 42, knobs: M.knobs.KNOBS, los: 30, ballX: M.field.FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
@@ -59,7 +59,7 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2 } = 
   const was = { pick: F.pick, sure: F.sure };
   Object.assign(F, { pick, sure });
   M.body.launchBody(s, b, { targetId: r.id });
-  return { s, lb, r, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
+  return { s, lb, r, stay: stay && { x: lb.x, y: lb.y, vx: 0, vy: 0 }, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
 }
 
 function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
@@ -69,7 +69,7 @@ function watch(opts, { fps = 60, after = 1, extra = {}, each } = {}) {
   try {
     for (let i = 0; i < 400 && since < after; i++) {
       now += dt; acc += dt;
-      while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else M.engine.step(s, DT); if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
+      while (acc > DT - 1e-9) { acc -= DT; if (film) film.step(); else { M.engine.step(s, DT); if (S.stay) Object.assign(lb, S.stay); } if (!film && s.phase === "dead") film = M.tail.createIncompleteTail(s, {}); }
       const frame = { state: s, theme: M.theme, now, lead: Math.max(0, acc), cut: i === 0, hide, ...extra };
       const d = core.update(frame), ball = motion.step(frame, d, VIEW);
       assert.equal(core.layerErrors.length, 0, core.layerErrors[0] && String(core.layerErrors[0].err.stack));
@@ -141,7 +141,7 @@ test("hands go up before the ball, meet it, and it flies on loose", () => {
 });
 
 test("a miss still shows the attempt", () => {
-  const o = watch({ sure: -1, off: 1.0 }, { after: 0.2 });
+  const o = watch({ sure: -1, off: 0.95, stay: true }, { after: 0.2 });
   const r = o.S.s.reaches.find((q) => q.id === o.S.lb.id);
   assert.ok(r && !r.hit);
   assert.ok(!o.S.s.ballTouch || !o.S.s.ballTouch.lane);
