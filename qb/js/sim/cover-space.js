@@ -56,6 +56,25 @@ export const SPACE = {
     last: 0.6, // and seconds before the ball arrives inside which nobody steps aside
     note: 1.2, // yd/s of a step aside worth recording
   },
+  // Contact inside the legal five yards.
+  jam: {
+    on: true,
+    hands: 0.25, // yards over body distance at which his hands are on
+    ride: 0.08, // and at which he rides a man he has hold of
+    // Cutting a crosser.
+    reach: 5.5, // yards from which he takes him
+    front: 1.5, // yards in front of him he has to be
+    quit: 1.6, // seconds he chases before letting it go
+    pace: 0.9,
+    gain: 3,
+    carry: 1.2, // yards off him he carries him afterwards
+    // Press.
+    press: 2.4, // yards at the snap within which a press man jams
+    step: 2.6, // yd/s he steps up to meet him at
+    side: 0.55, // yards to the side of him he meets him
+    hold: 0.3, // seconds his hands stay on
+    by: 1.5, // seconds after the snap by which he gives it up
+  },
   hips: {
     fast: 5.0, // yd/s from which he turns
     off: 1.5, // radians off his chest from which he does
@@ -127,8 +146,13 @@ export function roomOf(state, d) {
     with: null, side: 0, ux: 0, uy: 0, gives: 0, withT: -1,
     hipOn: null, hip: 0,
     sx: 0, sy: 0, held: false, by: null, way: 0, byT: -1, sw: -1, swOff: 0,
+    jam: -1, pressed: false, press: 0, pressT: -1, pressSide: 0,
   });
 }
+
+// Yards between middles at which d has his hands on r.
+export const handsOn = (d, r) => gapOf(d, r) + SPACE.jam.hands;
+export const jamming = (state, d) => SPACE.jam.on && !!roomOf(state, d);
 
 const fresh = (state, o) => {
   const R = o.legs && o.legs.room;
@@ -552,7 +576,7 @@ export function spaceAll(state, dt) {
         const r = rs[j];
         if (r.status !== "route" && r.status !== "settled") continue;
         if (r.contact && r.contact.by === d.id) continue;
-        if (R.job === JOB.square && r.id === R.on) continue;
+        if (r.id === R.on && (R.press === 1 || R.press === 2)) continue;
         if (air && r.id === b.targetId && R.job === JOB.ball && atCatch(state, r)) continue;
         around(state, d, r, R, bvx, bvy, Math.max(r.id === R.on ? K.own : K.gap, gapOf(d, r) + 0.15), 1);
       }

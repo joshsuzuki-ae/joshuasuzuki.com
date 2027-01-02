@@ -21,7 +21,8 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace, spotFor, spotHeld, unstep, roomOf, hipSide, JOB, SPACE } from "./cover-space.js";
+import { spaceFace, spotFor, spotHeld, unstep, roomOf, hipSide, handsOn, JOB, SPACE } from "./cover-space.js";
+import { gapOf } from "./solid-read.js";
 import { COVERAGES } from "./defense.js";
 
 export const COVER = {
@@ -423,11 +424,135 @@ function square(d, x, share) {
   d.faceTarget = { x: d.x + dx, y: d.y - 8 };
 }
 
+const FIRM = { speed: 0, cruise: 0, drive: 1, brake: 1, turn: 1, free: true };
+
+// Moves d at (wx, wy), no faster than `top`, with all his legs have.
+function firm(d, wx, wy, top, dt) {
+  const w = hypot(wx, wy);
+  if (w < 0.2) return brake(d, dt, 1);
+  FIRM.speed = Math.min(w, top);
+  FIRM.cruise = Math.max(FIRM.speed, top);
+  moveDir(d, wx, wy, 1, dt, FIRM);
+}
+
+// The jam in press: he steps up to meet his man on the shoulder, gets his
+// hands on him, and rides him a moment before he opens. True when it moved him.
+function pressStep(state, d, r, dt) {
+  const J = SPACE.jam;
+  const L = d.legs;
+  const t = state.t;
+  const R = J.on ? roomOf(state, d) : null;
+  if (!R) return false;
+  if (R.press === 0) {
+    const g = hypot(d.x - r.x, d.y - r.y);
+    R.press = g < J.press && !(r.startAt > 0.9) ? 1 : 3;
+    R.pressSide = Math.abs(d.x - r.x) > 0.1 ? Math.sign(d.x - r.x) : L.inside;
+  }
+  if (R.press === 3) return false;
+  unstep(d);
+  const g = hypot(d.x - r.x, d.y - r.y);
+  const body = gapOf(d, r) + J.ride;
+  if (R.press === 1 && g < handsOn(d, r)) {
+    R.press = 2;
+    R.pressT = t;
+  }
+  if (state.ball.state !== "held" || state.scramble || r.status !== "route" || (R.press === 1 && (t > J.by || d.y - r.y < -0.3)) || (R.press === 2 && (t - R.pressT > J.hold || g > handsOn(d, r) + 0.5))) {
+    R.press = 3;
+    L.sq = false;
+    L.t = -1;
+    if (r.vy > 2) openHips(d, t);
+    return false;
+  }
+  const sx = Math.min(J.side, body * 0.9);
+  const sy = Math.sqrt(Math.max(0, body * body - sx * sx));
+  const tx = r.x + R.pressSide * sx;
+  const ty = Math.max(state.los - 0.2, r.y + sy);
+  let wx = r.vx + (tx - d.x) * 4;
+  let wy = r.vy + (ty - d.y) * 4;
+  if (R.press === 1) {
+    // He gives no ground until his hands are on.
+    wy = clamp((ty - d.y) * 3, -J.step, 0);
+    wx = clamp(wx, -sideOf(d), sideOf(d));
+  }
+  spotHeld(state, d, JOB.square, r, d.x, d.y);
+  d.faceTarget = { x: lerp(d.x, r.x, 0.5), y: Math.min(r.y, d.y - 3) };
+  L.t = -1;
+  const w = hypot(wx, wy);
+  note(d, t, w < 0.4 ? "still" : wy > Math.abs(wx) ? "pedal" : "shuffle");
+  firm(d, wx, wy, d.attrs.speed * 0.8, dt);
+  return true;
+}
+
+// Cutting a crosser: into his path to meet him on the shoulder, with him
+// while he has hold of him, and on his hip after. True when it moved him.
+export function cutStep(state, d, r, cut, dt) {
+  const J = SPACE.jam;
+  const L = d.legs;
+  const t = state.t;
+  unstep(d);
+  const body = gapOf(d, r) + J.ride;
+  const sp = hypot(r.vx, r.vy);
+  if (cut.t0 === undefined) {
+    cut.t0 = t;
+    cut.dir = Math.sign(r.vx) || 1;
+    cut.up = d.y >= r.y - 0.3 ? 1 : -1;
+  }
+  const dir = sp > 1.5 ? Math.sign(r.vx) || cut.dir : cut.dir;
+  const holding = !!r.contact && r.contact.by === d.id;
+  const top = paceWith(d, J.pace, sp);
+  if (!cut.collided) {
+    if (t - cut.t0 > J.quit || r.status !== "route") return false;
+    // The first place along his path that d can get to.
+    let T = 0.1;
+    let q = r;
+    for (; T < 1.2; T += 0.1) {
+      q = r.route && r.route.run ? routeAhead(state, r, T) : { x: r.x + r.vx * T, y: r.y + r.vy * T };
+      const D = hypot(q.x - d.x, q.y + cut.up * body - d.y) || 1e-6;
+      const v = (d.vx * (q.x - d.x) + d.vy * (q.y - d.y)) / D;
+      if (closeTime(d, D, v, top) <= T) break;
+    }
+    const tx = q.x + dir * body * 0.5;
+    const ty = q.y + cut.up * body * 0.85;
+    spotHeld(state, d, JOB.cut, r, tx, ty);
+    const ex = tx - d.x;
+    const ey = ty - d.y;
+    const e = hypot(ex, ey) || 1e-6;
+    const near = clamp(1 - (e - 0.5) / 2, 0, 1);
+    const c = Math.min(top, Math.max(e / Math.max(T, 0.25), e * J.gain));
+    const wx = lerp((ex / e) * c, r.vx + ex * J.gain, near * 0.6);
+    const wy = lerp((ey / e) * c, r.vy + ey * J.gain, near * 0.6);
+    L.t = -1;
+    L.sq = false;
+    d.faceTarget = e < 2.5 ? { x: r.x, y: r.y } : null;
+    if (!L.open && e >= 2.5) openHips(d, t);
+    note(d, t, "run");
+    firm(d, wx, wy, top, dt);
+    return true;
+  }
+  if (state.ball.state !== "held" || r.status !== "route") return false;
+  // On the shoulder he met him on, easing off once he lets go.
+  const off = holding ? body : J.carry;
+  const along = holding ? clamp((d.x - r.x) * dir, -0.2, 0.45) : -0.1;
+  const tx = r.x + dir * along;
+  const ty = r.y + cut.up * Math.sqrt(Math.max(0.1, off * off - along * along));
+  if (holding) spotHeld(state, d, JOB.cut, r, tx, ty);
+  else spotHeld(state, d, JOB.help, r, tx, ty);
+  L.t = -1;
+  L.sq = false;
+  if (!L.open && sp > 3) openHips(d, t);
+  d.faceTarget = L.open ? null : { x: r.x, y: r.y };
+  note(d, t, sp < 0.5 ? "still" : "run");
+  firm(d, r.vx + (tx - d.x) * J.gain, r.vy + (ty - d.y) * J.gain, top, dt);
+  return true;
+}
+
 // A man defender's technique before he opens. True when it moved him.
 export function squareStep(state, d, r, dt) {
   const L = d.legs;
   const tech = d.cover.tech;
   const t = state.t;
+  if (!L.sq) return false;
+  if (state.solid && tech === "press" && pressStep(state, d, r, dt)) return true;
   if (!L.sq) return false;
   const T = COVER[tech];
   const seen = delayedState(r, t, d.ai.react);

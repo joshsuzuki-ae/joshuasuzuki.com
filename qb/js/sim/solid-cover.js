@@ -7,8 +7,7 @@
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
-import { gapOf } from "./solid-read.js";
-import { spaceAll, atCatch, mateShare, JOB, SPACE } from "./cover-space.js";
+import { spaceAll, atCatch, mateShare, handsOn, JOB, SPACE } from "./cover-space.js";
 
 export const COVER_RULES = {
   on: true,
@@ -16,10 +15,9 @@ export const COVER_RULES = {
   giveHip: 0.75, // and a man defender against his own
   giveJam: 0.6, // and in a jam
   hip: 0.05, // yards over body distance a man defender keeps on the hip
-  jam: 0.25, // yards over body distance at which hands are on
   legal: 5, // yards past the line where contact is legal
-  pressFor: 0.35, // seconds a press jam lasts at most
-  pressBy: 1.4, // and seconds after the snap by which it has to start
+  pressFor: 0.4, // seconds a press jam lasts at most
+  pressBy: 1.6, // and seconds after the snap by which it has to start
 };
 
 const covering = (state, d) => {
@@ -57,16 +55,12 @@ function endJam(state, R) {
 function jams(state, d, R) {
   const K = COVER_RULES;
   const held = state.ball.state === "held";
-  if (R.jam === undefined) {
-    R.jam = -1;
-    R.pressed = false;
-  }
   const cut = d.ai.cut;
   if (R.jam >= 0) {
     const j = state.bumps[R.jam];
     const r = state.byId[j.a === d.id ? j.b : j.a];
     const g = hypot(r.x - d.x, r.y - d.y);
-    const on = cut && cut.targetId === r.id ? !!r.contact && r.contact.by === d.id : state.t - j.t0 < K.pressFor && g < gapOf(d, r) + K.jam + 0.2;
+    const on = cut && cut.targetId === r.id ? !!r.contact && r.contact.by === d.id : state.t - j.t0 < K.pressFor && g < handsOn(d, r) + 0.25;
     if (!held || !on || r.y - state.los > K.legal + 1) endJam(state, R);
     return;
   }
@@ -82,7 +76,7 @@ function jams(state, d, R) {
   if (R.pressed || d.cover.tech !== "press" || state.t > K.pressBy) return;
   const r = state.byId[d.ai.assign.targetId];
   if (!r || !running(r) || r.y - state.los > K.legal) return;
-  if (hypot(r.x - d.x, r.y - d.y) < gapOf(d, r) + K.jam) {
+  if (hypot(r.x - d.x, r.y - d.y) < handsOn(d, r) + 0.03) {
     R.pressed = true;
     jam(state, d, r, R);
   }

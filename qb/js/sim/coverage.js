@@ -8,7 +8,8 @@ import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepSt
 import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 import { isDrag, dropback } from "./cover-move.js";
-import { spotIs, hipSide, spareZone, JOB } from "./cover-space.js";
+import { spotIs, hipSide, spareZone, handsOn, jamming, JOB, SPACE } from "./cover-space.js";
+import { cutStep } from "./cover-move.js";
 
 const EDGE_PAD = 0.6;
 const EDGE_FLOOR = 0.35;
@@ -236,17 +237,18 @@ function crossing(state, r) {
 
 function cutCrosser(state, d, dt) {
   let cut = d.ai.cut;
+  const solid = !!state.solid && jamming(state, d);
   if (!cut) {
     if (state.ball.state !== "held") return false;
     let best = null;
-    let bestD = CUT_REACH;
+    let bestD = solid ? SPACE.jam.reach : CUT_REACH;
     for (const r of state.receivers) {
       if (r.cutBy || !crossing(state, r)) continue;
       // He has to be in front of where the crosser is going, not chasing him.
       // On the measured legs he needs room in front to get there and turn.
       const ahead = (d.x - r.x) * Math.sign(r.vx);
       const dist = hypot(d.x - r.x, d.y - r.y);
-      if (ahead > (measured(state) ? 1.5 : -1) && dist < bestD) {
+      if (ahead > (solid ? SPACE.jam.front : measured(state) ? 1.5 : -1) && dist < bestD) {
         bestD = dist;
         best = r;
       }
@@ -256,6 +258,20 @@ function cutCrosser(state, d, dt) {
     cut = d.ai.cut = { targetId: best.id, trail: true, collided: false };
   }
   const r = state.byId[cut.targetId];
+  if (solid) {
+    // Hands on at body distance, and only while he can get there.
+    if (!cut.collided && !cut.quit && r.y - state.los <= CONTACT_DEPTH && state.ball.state === "held") {
+      if (hypot(d.x - r.x, d.y - r.y) < handsOn(d, r)) {
+        cut.collided = true;
+        r.contact = { by: d.id, until: state.t + CONTACT_TIME };
+        r.held = CONTACT_SPEED;
+      } else if (cutStep(state, d, r, cut, dt)) return true;
+      else cut.quit = true;
+    }
+    if (cut.collided && cutStep(state, d, r, cut, dt)) return true;
+    manCover(state, d, dt, cut);
+    return true;
+  }
   // Contact is legal only until the ball is thrown.
   if (!cut.collided && r.y - state.los <= CONTACT_DEPTH && state.ball.state === "held") {
     if (hypot(d.x - r.x, d.y - r.y) < CONTACT_REACH) {
@@ -265,7 +281,6 @@ function cutCrosser(state, d, dt) {
       r.held = CONTACT_SPEED;
     } else if ((d.x - r.x) * Math.sign(r.vx) > 0) {
       // Leverage: into the crosser's path, square to him.
-      if (state.solid) spotIs(state, d, JOB.cut, r);
       d.faceTarget = { x: r.x, y: r.y };
       steer(d, r.x + r.vx * 0.25, r.y + r.vy * 0.25, dt, { arrive: false });
       return true;
