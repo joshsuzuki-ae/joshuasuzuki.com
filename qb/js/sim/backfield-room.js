@@ -17,6 +17,27 @@ export const ROOM = {
     lat: 7, // sideways pull he bends out of a gap with
     tries: 7, // ways checked by running them
     shifts: [0.6, 1, 1.5, 2.1, 2.8],
+    // A wheel's corner moves so that its sweep clears the line.
+    wheel: {
+      on: true,
+      room: 1.05, // yards he would like from a lineman or rusher
+      deep: 10, // what a yard of depth lost costs
+      wide: 2, // and a yard off the width he was drawn to
+      turn: 3, // and turning hard out of the fake
+      drift: 0.22, // most yards wider for each yard up the field
+      tries: 6,
+      jolt: 0.8, // most yd/s his speed may change in a tick on the way out
+      lat: 1.05, // share of his sideways pull he turns up with past a gap
+      pace: 0.06, // most share of his top speed he adds to win depth back
+      snug: 0.9, // yards he needs from them in choosing the way out
+      ok: 15, // cost of bodies at which a way out will do
+      exit: 20, // what a yard of depth is worth in choosing the way out
+      feet: 3.5, // yd/s under which he plants and drives out of the mesh
+      // Ways out of the mesh from the gun: [degrees off straight ahead of
+      // the quarterback they meet at, heading there, yd/s, yards out and
+      // up he drives to, seconds he drives for].
+      ways: [[55, 40, 3.6, 6, 4, 0.2], [58, 45, 3.8, 6, 3.5, 0.15], [55, 40, 3.4, 6, 2, 0.25], [60, 50, 3.4, 6, 3, 0.25], [60, 50, 3.4, 6, 1, 0.3]],
+    },
   },
   // A back's way out of the backfield, chosen again as he goes.
   out: {
@@ -55,6 +76,7 @@ export const ROOM = {
     hold: 0.25, // and off one coming back down on him
     look: 0.5,
     soft: 0.3,
+    x1: 0, x2: 0, x3: 0, x4: 0, x5: 0, x6: 0, x7: 0, x8: 0, x9: 0, x10: 0,
   },
   // Room kept round the quarterback.
   keep: {
@@ -74,6 +96,7 @@ export const ROOM = {
     gap: 1.0, // yards the back selling the run keeps off a body
     under: 0.85, // yards behind the quarterback he passes on an early keep
     room: 1.0, // yards off the back the crashing end pulls up
+    leave: 3, // yards inside the read end a stalk blocker on a zone read climbs to
     give: 0.8, // share the shovel's end takes going round the man it is flipped to
   },
 };

@@ -40,7 +40,7 @@ import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
 import { planLine, lineFoe, lineMan } from "./line-engine.js";
-import { ROOM, solidNow } from "./backfield-room.js";
+import { ROOM, roomy, solidNow } from "./backfield-room.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -243,7 +243,24 @@ export function planRpo(state) {
       m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
+  if (fam === "option" && ROOM.rpo.on && roomy(state)) leaveEnd(state);
   planLine(state);
+}
+
+// On a zone read the man lined up inside the end being read leaves him
+// alone: he releases inside with the run, out of the end's way down the line.
+function leaveEnd(state) {
+  const e = state.byId[state.conflictId];
+  const side = state.readSide;
+  if (!e || !side) return;
+  const K = ROOM.rpo;
+  for (const r of state.receivers) {
+    const route = r.route;
+    if (!route || !route.stalk || route.run || !route.pts.length || r.status === "blocking") continue;
+    const inside = (e.x - r.x) * side;
+    if (inside < -0.3 || inside > K.leave || r.y < state.los - 3) continue;
+    route.pts = route.pts.map((p) => ({ ...p, x: p.x - side * Math.max(0, K.leave - inside) }));
+  }
 }
 
 // The quarterback's short step with the run before the mesh.
