@@ -19,6 +19,7 @@ import { createRng } from "./rng.js";
 import { integrate } from "./players.js";
 import { meshStep, meshDone } from "./mesh.js";
 import { keepBox } from "./run-game.js";
+import { PICK, pickFoe, stepClear } from "./line-engine.js";
 
 export const RUNBLOCK = {
   getOff: [0.05, 0.15], // seconds before a lineman moves
@@ -434,7 +435,7 @@ export function fitRun(state, runType, side, kept = null) {
     m.ox = (p.x - q.x) / l;
     m.oy = (p.y - q.y) / l;
     m.rec = h.rec;
-    m.until = (d.lvl === 0 ? B.hold : B.holdUp) * Math.max(0.8, m.hold);
+    m.until = (d.lvl === 0 ? B.hold : B.holdUp) * Math.max(0.8, m.hold) * PICK.sustain;
     m.off = 0;
     d.off = 0;
     state.blocks[h.rec].t1 = null;
@@ -501,7 +502,7 @@ function engage(state, fit, m, d) {
   } else record(state, m, d, kindOf(m, d));
   d.by.push(m.id);
   if (fit.tackler === d.id) m.until = Math.max(0.05, Math.min(0.4, fit.meetT - state.t - 0.7));
-  if (!m.until) m.until = (d.lvl === 0 ? RUNBLOCK.hold : m.job === "stalk" ? RUNBLOCK.holdOut : RUNBLOCK.holdUp) * m.hold;
+  if (!m.until) m.until = (d.lvl === 0 ? RUNBLOCK.hold : m.job === "stalk" ? RUNBLOCK.holdOut : RUNBLOCK.holdUp) * m.hold * (m.unit === "line" ? PICK.sustain : 1);
   if (p.block) {
     p.block.rusherId = d.id;
     p.block.engaged = true;
@@ -528,6 +529,7 @@ export function release(state, m, d, rest = 0.6) {
   m.leave = 0;
   m.rest = state.t + rest;
   m.was = d.id;
+  m.left = state.t;
   mirror(state, fit, d);
 }
 
@@ -795,7 +797,7 @@ function hold(state, fit, S, m, p, dt, run) {
   if (d.by.length > 1) return;
   let over = age > m.until;
   // Once the carrier is well past, the block is let go.
-  if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6) over = true;
+  if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6 + (m.unit === "line" ? PICK.past : 0)) over = true;
   if (over && (run || m.lost)) {
     release(state, m, d, 0.5);
     m.job = "done";
@@ -803,6 +805,7 @@ function hold(state, fit, S, m, p, dt, run) {
   }
 }
 
+const OFF = { x: 0, y: 0 };
 function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const B = RUNBLOCK;
   const t = state.t;
@@ -836,6 +839,20 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
       runTo(p, ax, ty, v * m.k, dt, v, 0, 0, 8);
       return;
     }
+  }
+
+  const other = pickFoe(state, fit, m, p, q, run);
+  if (other) {
+    m.on = other.id;
+    m.job = other.lvl ? "climb" : "base";
+    m.mate = null;
+    m.leave = 0;
+    m.next = null;
+    m.cake = 0;
+    m.lost = false;
+    m.lev = 0.2;
+    m.until = PICK.hold * (0.7 + 0.6 * m.luck);
+    return engage(state, fit, m, other);
   }
 
   if (q) {
@@ -926,6 +943,13 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     }
     m.rest = t + 0.3;
   }
+  if (m.unit === "line" && t > PICK.from) {
+    const c = stepClear(state, fit, p, OFF);
+    if (c.x || c.y) {
+      p.faceTarget = null;
+      return ease(p, c.x, c.y + 0.5, dt, 10);
+    }
+  }
   const past = run ? rb.y - p.y : -5;
   if (m.unit === "wide") {
     p.faceTarget = null;
@@ -941,7 +965,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
   }
   if (m.job === "done") {
     const o = m.was ? state.byId[m.was] : rb;
-    if (dist(o, p) < 3 && o.y > p.y - 0.5) {
+    if (m.unit !== "line" && dist(o, p) < 3 && o.y > p.y - 0.5) {
       face(p, o);
       // Each keeps to his own side of the man he had.
       runTo(p, o.x + (m.ox || 0) * 0.7, o.y - 1, 1.6, dt);

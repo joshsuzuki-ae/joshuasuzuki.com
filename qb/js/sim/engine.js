@@ -22,7 +22,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
-import { lineKeeps, lineCaught, lineAfter } from "./line-engine.js";
+import { lineKeeps, lineCaught, lineAfter, planQuick } from "./line-engine.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -5423,6 +5423,7 @@ function setupScreen(state) {
   // expect (screenRead).
   if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
   startScreenPlay(state, target);
+  planQuick(state);
   if (screenRulesOn(state) && calledScreenMan(target.route.key)) startScreenRules(state, target);
 }
 

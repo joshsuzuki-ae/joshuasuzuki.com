@@ -1,7 +1,9 @@
-// The line on RPOs and the shovel option. It fires out from the snap and
-// blocks the run, as on a zone read, but no further downfield than a pass
-// allows. Who is blocked stays the protection's; only which lineman takes
-// which of them is sorted out so that nobody crosses.
+// Line play on RPOs, the shovel option, quick screens and runs.
+//
+// On RPOs and shovels the line fires out from the snap and blocks the run,
+// as on a zone read, but no further downfield than a pass allows. Who is
+// blocked stays the protection's; only which lineman takes which of them
+// is sorted out so that nobody crosses.
 //
 // State a picture may read: s.rpoRun.line (true on these snaps) and
 // s.blocks records of kind "run", "double" and "climb". s.rpoRun.front is
@@ -13,7 +15,6 @@ import { createRng } from "./rng.js";
 import { steer } from "./players.js";
 
 export const LINE = {
-  on: true,
   off: [0.03, 0.1], // seconds before a lineman moves
   lag: 0.06, // and how much later his man does
   fire: 3.6, // yd/s a lineman comes off the ball
@@ -132,7 +133,7 @@ function match(men, foes) {
 
 export function planLine(state) {
   const P = state.rpoRun;
-  if (!LINE.on || !P || P.fam === "option" || !state.blocks) return;
+  if (!P || P.fam === "option" || !state.blocks) return;
   const g = createRng(`${state.setup.seed ?? 1}:line`);
   const line = state.blockers.filter((b) => b.block && b.id !== P.rb && (b.pos === "OL" || (b.pos === "TE" && b.status === "blocking" && b.y > state.los - 2.2))).sort((a, b) => a.x - b.x);
   if (!line.length) return;
@@ -566,6 +567,253 @@ export function heldPairs(state) {
       if (!r || (r.t1 !== null && Math.abs(r.t1 - state.t) > 1e-6)) continue;
       out.push({ by: m.id, on: f.id, rec: m.rec, since: m.since, two: id !== f.by });
     }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ quick screens
+
+// On a bubble or another quick screen the line sets short and meets the
+// rush early. From `until` seconds on, with the ball still held, pairs give
+// ground as in any pocket.
+export const QUICK = {
+  set: 0.25, // yards a lineman gives before contact
+  fire: 3.8,
+  fireFar: 4.8,
+  acc: 10,
+  come: 3.0,
+  meet: 1.3,
+  gap: 0.92,
+  give: 0.9, // yd/s a pair gives early
+  until: 1.3,
+  wearFrom: 2.3,
+  wear: 1.5, // extra rate blocks wear from then
+  help: 3.2, // yards within which a spare lineman steps to a neighbour's man
+  // Tackles on the other screens: how much faster they recover, and how
+  // much of his pace the rusher keeps while his man is behind him.
+  pull: 4.5,
+  rate: 13,
+  lag: 0.45,
+};
+
+const quickOn = (state) => {
+  const sc = state.screen;
+  return !!sc && (sc.kind === "bubble" || sc.kind === "other") && !state.scramble && !state.qbRunner;
+};
+const onLine = (b) => !!b && !!b.block && (b.pos === "OL" || b.pos === "TE");
+
+// Sorts out who takes whom on a quick screen, so that nobody crosses.
+export function planQuick(state) {
+  const sc = state.screen;
+  if (!sc || !(sc.kind === "bubble" || sc.kind === "other")) return;
+  const line = state.blockers.filter((b) => b.block && (b.pos === "OL" || (b.pos === "TE" && b.y > state.los - 2.2))).sort((a, b) => a.x - b.x);
+  const mine = new Set(line.map((b) => b.id));
+  const foes = state.rushers.filter((d) => d.rush && d.rush.phase === "approach" && mine.has(d.rush.blockerId)).sort((a, b) => a.x - b.x);
+  if (foes.length > line.length) return;
+  const pairs = new Map(match(line, foes).map(([b, d]) => [b.id, d]));
+  for (const b of line) {
+    const d = pairs.get(b.id);
+    if (d) {
+      b.block = { rusherId: d.id, engaged: false };
+      d.rush.blockerId = b.id;
+      d.rush.crash = null;
+      d.rush.loop = null;
+    } else if (b.block.rusherId) b.block = { rusherId: null, help: true, only: b.pos === "OL" ? state.counted || null : null };
+  }
+}
+
+// The way from rusher to blocker, kept on the backfield side.
+const W = { x: 0, y: 0 };
+function between(state, r) {
+  let x = state.qb.x - r.x;
+  let y = Math.min(state.qb.y - r.y, -1.5);
+  const l = hypot(x, y) || 1;
+  x /= l;
+  y /= l;
+  if (y > -0.6) {
+    x = Math.sign(x) * 0.8;
+    y = -0.6;
+  }
+  W.x = x;
+  W.y = y;
+  return W;
+}
+
+// One step of a rusher on a quick screen. False leaves him to rush.js.
+export function quickRush(state, r, b, dt) {
+  const rs = r.rush;
+  if (!quickOn(state) || !onLine(b) || rs.crash || rs.loop || state.free) return false;
+  if (rs.phase === "approach") {
+    if (state.t > 2) return false;
+    const g = dist(b, r);
+    if (g < QUICK.meet || (g < 1.9 && r.y < b.y + 0.4)) {
+      rs.phase = "engaged";
+      rs.engagedT = 0;
+      b.block.engaged = true;
+      return true;
+    }
+    GO.speed = g > 3.5 ? 5.5 : QUICK.come;
+    steer(r, b.x + (r.x - b.x) * 0.3, b.y + 0.5, dt, GO);
+    return true;
+  }
+  if (rs.phase !== "engaged") return false;
+  if (state.t > QUICK.until) {
+    if (state.t > QUICK.wearFrom) rs.engagedT += dt * QUICK.wear;
+    return false;
+  }
+  const w = between(state, r);
+  const ph = (r.home ? r.home.x : r.x) * 1.7;
+  const v = QUICK.give * clamp(state.t / QUICK.until, 0.3, 1) + 0.4 * sin(state.t * 4.5 + ph);
+  ease(r, w.x * v + 0.5 * sin(state.t * 5 + ph), w.y * v, 12, dt);
+  return true;
+}
+
+// One step of a lineman on a quick screen. False leaves him to rush.js.
+export function quickBlock(state, b, r, dt) {
+  if (!quickOn(state) || !onLine(b) || b.down > 0 || state.free) return false;
+  const home = b.home || b;
+  if (r && r.rush) {
+    const rs = r.rush;
+    if (rs.crash || rs.loop) return false;
+    const w = between(state, r);
+    if (rs.phase === "approach" && state.phase === "live" && state.t <= 2) {
+      b.squared = true;
+      face(b, r.x, Math.max(r.y, b.y + 0.5));
+      const g = dist(b, r);
+      let tx = r.x + w.x * QUICK.gap;
+      let ty = Math.min(r.y + w.y * QUICK.gap, Math.max(home.y + 0.5, state.los - 0.2));
+      if (g > 3) {
+        // From depth: meet him on his way in.
+        const u = clamp((r.y - ty) / Math.max(1, r.y - state.qb.y), 0, 1);
+        tx = r.x + (state.qb.x - r.x) * u;
+      }
+      ty = Math.max(ty, home.y - QUICK.set - 0.4);
+      go(b, tx, ty, g > 2.5 ? QUICK.fireFar : QUICK.fire, dt, g > 3 ? 0.3 : 1, QUICK.acc);
+      return true;
+    }
+    if (rs.phase === "engaged" && state.phase === "live") {
+      b.squared = true;
+      face(b, r.x, r.y);
+      hold(b, r, w, 4, 13, dt);
+      return true;
+    }
+    return false;
+  }
+  if (state.phase !== "live" || !b.block.help || state.t > 2) return false;
+  // A spare lineman steps across to the neighbour's man.
+  let near = null;
+  let nd = QUICK.help;
+  for (const d of state.rushers) {
+    if (!d.rush || (b.block.only && !b.block.only.has(d.id))) continue;
+    if (d.rush.phase === "free" && dist(d, b) < 4) return false;
+    const g = dist(d, b);
+    if (g < nd && d.rush.blockerId) {
+      nd = g;
+      near = d;
+    }
+  }
+  face(b, near ? near.x : b.x, near ? near.y : b.y + 4);
+  if (!near) {
+    go(b, home.x, home.y - QUICK.set, 2, dt, 0, 8);
+    return true;
+  }
+  const side = Math.sign(home.x - near.x) || 1;
+  go(b, near.x + side * 0.75, Math.min(near.y - 0.75, home.y + 0.4), 3, dt, 0, 8);
+  return true;
+}
+
+function hold(b, r, w, most, acc, dt) {
+  let ex = (r.x + w.x * QUICK.gap - b.x) * 6;
+  let ey = (r.y + w.y * QUICK.gap - b.y) * 6;
+  const e = hypot(ex, ey);
+  if (e > most) {
+    ex *= most / e;
+    ey *= most / e;
+  }
+  ease(b, r.vx + ex, r.vy + ey, acc, dt);
+}
+
+// On the other called screens: a tackle who stays in to block recovers
+// harder when his man gets level with him, and that man is slowed meanwhile.
+const trailing = (state, b, r) => !!state.screen && !!state.screen.kind && b.pos === "OL" && !b.screenBlock && (r.rush.edge || b.label === "LT" || b.label === "RT");
+
+export function fixHold(state, b, r, dt) {
+  if (!trailing(state, b, r) || state.phase !== "live") return false;
+  b.squared = true;
+  face(b, r.x, r.y);
+  hold(b, r, between(state, r), QUICK.pull, QUICK.rate, dt);
+  return true;
+}
+export function fixRush(state, r, b, dt, vx, vy) {
+  if (!trailing(state, b, r)) return;
+  const w = between(state, r);
+  const off = hypot(r.x + w.x * QUICK.gap - b.x, r.y + w.y * QUICK.gap - b.y);
+  const u = clamp((off - 0.3) / 0.8, 0, 1);
+  if (u <= 0) return;
+  const most = 3.6 - (3.6 - 3.6 * QUICK.lag) * u;
+  const v = hypot(r.vx, r.vy);
+  if (v <= most) return;
+  r.vx = vx;
+  r.vy = vy;
+  const v0 = hypot(vx, vy) || 1;
+  ease(r, (vx / v0) * Math.min(v0, most), (vy / v0) * Math.min(v0, most), 10, dt);
+}
+
+// ------------------------------------------------------------ runs
+
+// On runs a lineman with nobody in his hands takes a free defender in
+// reach, and one whose block is over gets out of that man's way.
+export const PICK = {
+  from: 0.7, // seconds after the snap
+  reach: 1.4,
+  far: 2.6, // yards off his own man must be before he takes another
+  again: 0.5, // seconds before he takes the man who beat him again
+  hold: 1.6, // seconds such a block lasts
+  sustain: 1.6, // scale on how long an even block is kept
+  past: 6, // yards further past the carrier gets before it is let go
+  clear: 2.4, // yards he gives a man he can't take
+};
+
+// The free defender in reach of lineman `m` at `p`, or null.
+export function pickFoe(state, fit, m, p, own, run) {
+  if (m.unit !== "line" || state.t < PICK.from || m.job === "pull" || m.kick) return null;
+  if (own && (dist(p, own) < PICK.far || m.job === "combo")) return null;
+  if (run && run.left < 0.3) return null;
+  let best = null;
+  let bd = PICK.reach;
+  for (const e of fit.foes) {
+    if (e.by.length || e.role === "read" || e.id === m.on) continue;
+    if (run && (e.id === run.tackler || e.id === run.misser)) continue;
+    if (e.id === m.was && state.t < (m.left || 0) + PICK.again) continue;
+    const o = state.byId[e.id];
+    if (o.down > 0 || o.y < p.y - 0.6) continue;
+    const g = dist(o, p);
+    if (g >= bd) continue;
+    if (run && dist(o, run.rb) < 2) continue;
+    // Not one a teammate is about to take.
+    if (fit.men.some((q) => q !== m && q.on === e.id && dist(state.byId[q.id], o) < 2)) continue;
+    bd = g;
+    best = e;
+  }
+  return best;
+}
+
+// The way off a free defender beside `p` whom he isn't taking, into `out`.
+export function stepClear(state, fit, p, out) {
+  out.x = out.y = 0;
+  for (const e of fit.foes) {
+    if (e.by.length) continue;
+    const o = state.byId[e.id];
+    const dx = p.x - o.x;
+    const dy = p.y - o.y;
+    if (dx > PICK.clear || dx < -PICK.clear || dy > PICK.clear || dy < -PICK.clear) continue;
+    const g = hypot(dx, dy) || 0.1;
+    if (g >= PICK.clear) continue;
+    const w = (PICK.clear - g) / PICK.clear;
+    // Mostly across, off his path.
+    const sx = Math.abs(dx) < 0.15 ? (p.x < state.ballX ? -1 : 1) : Math.sign(dx);
+    out.x += sx * (1 + w * 4);
+    out.y += (dy / g) * w * 2;
   }
   return out;
 }
