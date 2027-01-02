@@ -5564,8 +5564,11 @@ test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past th
     return s.throwInfo && s.throwInfo.targetId === answer.id ? s : null;
   };
   let [mc, other] = [0, 0];
-  for (const [book, width] of [["mccarthy", 0.15], ["reid", 0.25]]) {
-    const game = dailyOf(m, book, "2026-12-14");
+  // Dailies from 14 Dec on, until each book has given two such snaps.
+  const days = [14, 15, 16, 17, 18, 19, 20];
+  for (const [book, width, day] of [["mccarthy", 0.15], ["reid", 0.25]].flatMap(([bk, w]) => days.map((d) => [bk, w, d]))) {
+    if ((book === "reid" ? other : mc) >= 2) continue;
+    const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
       if (!sc.analysis || !sc.analysis.reads.length || sc.analysis.inMotion) continue;
       const [on, hair] = [at(game, sc, 0.05), at(game, sc, 0.2)];
