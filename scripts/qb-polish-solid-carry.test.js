@@ -10,6 +10,7 @@ import { CONTACT, startCarry } from "../qb/js/sim/contact.js";
 import { LANES, TRAFFIC } from "../qb/js/sim/carry-lanes.js";
 import { CARRY_RULES, carryRule } from "../qb/js/sim/solid-carry.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
+import { ANCHOR } from "../qb/js/sim/run-block.js";
 
 const speed = (p) => Math.hypot(p.vx, p.vy);
 const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -101,6 +102,49 @@ function roomBeside(s, p) {
   }
   return Math.max(l, r);
 }
+
+test("a hole shuts across the line without blocks backing into the carrier", () => {
+  assert.ok(!Object.isFrozen(ANCHOR));
+  let shut = 0;
+  let worst = 0;
+  let whip = 0;
+  let jolt = 0;
+  withSet(LANES, { crowd: [1, 1] }, () => {
+    for (let i = 0; i < 12; i++) {
+      const top = {};
+      const turns = [];
+      const vels = [];
+      let seen = false;
+      carry(i, 4, (st) => {
+        const W = st.runWay;
+        if (W.drive) seen = true;
+        for (const d of st.runFit.foes) {
+          if (d.lvl !== 0 || !d.by.length) {
+            delete top[d.id];
+            continue;
+          }
+          if (st.runFit.men.find((m) => m.id === d.by[0]).lost) continue;
+          const q = st.byId[d.id];
+          top[d.id] = Math.max(top[d.id] ?? q.y, q.y);
+          worst = Math.max(worst, top[d.id] - q.y);
+          if (W.hits && st.t - W.hitT < 0.8 && d.by.includes(W.hitId)) {
+            const p = st.byId[W.hitId];
+            turns.push(Math.atan2(p.x - q.x, q.y - p.y));
+            const k = turns.length - 1;
+            vels.push([p.vx, p.vy]);
+            if (k >= 6 && k < 36) jolt = Math.max(jolt, Math.hypot(p.vx - vels[k - 6][0], p.vy - vels[k - 6][1]));
+            if (k >= 24) whip = Math.max(whip, Math.abs(Math.atan2(Math.sin(turns[k] - turns[k - 24]), Math.cos(turns[k] - turns[k - 24]))));
+          }
+        }
+      }, i & 2 ? "duo" : "insideZone");
+      if (seen) shut++;
+    }
+  });
+  assert.ok(shut >= 4, `${shut} holes shut in 12 carries`);
+  assert.ok(worst < 1.1, `a held block was driven back ${worst.toFixed(2)} yd`);
+  assert.ok(jolt < 4.5, `the man he ran into changed pace by ${jolt.toFixed(2)} yd/s in 0.1 s`);
+  assert.ok(whip < 1.1, `a pair the back ran into turned ${whip.toFixed(2)} rad in 0.4 s`);
+});
 
 test("with an open way beside every block, the back takes one", () => {
   withSet(LANES, { crowd: [1, 1], stuck: 9, wide: 0, tight: 0 }, () => {

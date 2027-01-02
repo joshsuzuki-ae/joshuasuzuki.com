@@ -3,7 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
-import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, spared, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
+import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayEase, wayMove, endWay, lanesOn, inTheWay, spared, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
 import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
@@ -1123,10 +1123,11 @@ export function createCarry(state, run) {
     moveFit(state, dt, view);
     if (W) {
       if (beaten && state.t < beaten.until) beside(beaten.o, dt);
-      if (W.shoves.length) wayAfter(state, W, dt);
+      if (W.shoves.length || W.whole) wayAfter(state, W, dt);
     }
     quarterback(dt);
     if (state.solid) solidStep(state, dt, "carry");
+    if (W && W.whole) wayEase(state, W, rb, dt);
     for (const p of state.offense) integrate(p, dt);
     for (const p of state.defense) integrate(p, dt);
 

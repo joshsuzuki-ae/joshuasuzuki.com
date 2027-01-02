@@ -21,7 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE, chaseAim } from "./cover-space.js";
+import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE, chaseAim, outletEnd } from "./cover-space.js";
 import { gapOf } from "./solid-read.js";
 import { COVERAGES } from "./defense.js";
 
@@ -741,10 +741,18 @@ export function manStep(state, d, r, dt, trail) {
       L.low = d.y < r.y - 0.3;
     }
     const low = trail || (L.broke && L.low);
+    const end = L.room && !L.back ? outletEnd(r) : null;
     const lead = still ? 0 : L.back ? M.lead + 0.15 : M.lead - lerp(M.behind * across, X.trail, drag);
     tx = seen.x + seen.vx * lead + inside * M.hip * 0.8 * (1 - across);
     ty = Math.max(state.los + 1, seen.y + seen.vy * Math.max(0, lead) + (low ? -room * 0.7 : room));
     if (L.sink && seen.vy > 0) fy = seen.vy * Math.max(low ? 0 : M.carry, clamp(Math.abs(seen.vx) / 4, 0, 1));
+    if (end) {
+      // He pulls up over the spot his man will work back to. Matching his
+      // pace toward the sideline would carry a late man through it.
+      tx = end.bx + inside * M.hip * 0.8;
+      ty = Math.max(state.los + 1, end.by + (low ? -room * 0.7 : room));
+      fx = fy = 0;
+    }
     top = a.speed * (sp > 4.5 ? M.run : M.drive);
     if (drag > 0.5) {
       top = paceWith(d, M.run, hypot(r.vx, r.vy));

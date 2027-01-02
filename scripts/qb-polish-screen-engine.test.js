@@ -400,17 +400,47 @@ test("a late throw on the move leads him no farther than one from the pocket", (
 
 test("a risky screen that is picked keeps no excuse and names no blocker as open", () => {
   const picks = RISKY.filter((p) => p.s.result.kind === "int");
-  // Past 160, look further on the move, where nearly every pick comes.
-  for (let i = 0; (i < 160 && picks.length < 6) || (i < 480 && picks.length < 3); i++) {
-    const s = screenSnap(screenSetup(i).setup, { calm: true, extra: { throwSeed: 900 + i } });
-    playScreen(s, after(0.3 + (i % 5) * 0.2), { move: i % 2 || i >= 160 ? 0.8 : null });
+  // Late throws on the move, to defenders who hold on to what they get
+  // their hands on. A caught ball's run after it isn't needed here.
+  const found = [];
+  for (let i = 0; i < 400 && found.length < 6; i++) {
+    const { setup } = screenSetup(i);
+    const s = screenSnap(setup, { calm: true, extra: { throwSeed: 900 + i, knobs: { ...setup.knobs, ballHawk: 6 } } });
+    playScreen(s, after(0.5 + (i % 4) * 0.2), {
+      move: 0.8,
+      each: (x) => {
+        if (x.phase === "yac" && x.catchKind !== "int") x.phase = "dead";
+      },
+    });
     const call = callOf(s);
-    if (s.result.kind === "int" && call && call.zone !== "legal") picks.push({ s, call, g: gradeSnap(s) });
+    if (s.result && s.result.kind === "int" && call && call.zone !== "legal") found.push({ s, call, g: gradeSnap(s) });
   }
-  assert.ok(picks.length >= 3, `${picks.length} picks`);
-  for (const { g, call } of picks) {
-    assert.ok(g.play <= screenCap(call).cap);
-    assert.ok(!/was the open man then/.test(g.why), g.why);
-    for (const n of g.notes) assert.ok(!/^(Graded on the decision|Right time to leave|Right read|Rhythm)/.test(n), n);
+  picks.push(...found);
+  assert.ok(found.length >= 3, `${found.length} picks`);
+  const EXCUSE = /^(Graded on the decision|Right time to leave|Right read|Rhythm)/;
+  const OPEN = /was the open man then/;
+  const holds = (g, call) => {
+    assert.ok(g.play <= screenCap(call).cap, `${g.play}: ${g.why}`);
+    assert.ok(!OPEN.test(g.why), g.why);
+    for (const n of g.notes) assert.ok(!EXCUSE.test(n), n);
+  };
+  for (const { g, call } of picks) holds(g, call);
+
+  // The same picks graded where each guard is needed: with the blocker
+  // wide open at the release, and as the key's answer thrown on time.
+  // Without the call, both would say what the guard takes away.
+  const unjudged = (q) => gradeSnap({ ...q, throwInfo: { ...q.throwInfo, screen: undefined } });
+  let named = 0;
+  let excused = 0;
+  for (const { s, call } of found) {
+    const ti = s.throwInfo;
+    const open = { ...s, hotId: null, throwInfo: { ...ti, readSnapshot: ti.readSnapshot.map((r) => ({ ...r, open: r.id === call.by ? 1.2 : 0.1 })) } };
+    if (OPEN.test(unjudged(open).why)) named++;
+    holds(gradeSnap(open), call);
+    const onBeat = { ...s, analysis: screenKey(s, ti.commandT ?? ti.t), scramble: null, throwInfo: { ...ti, run: ti.run && { ...ti.run, off: false } } };
+    if (unjudged(onBeat).notes.some((n) => EXCUSE.test(n))) excused++;
+    holds(gradeSnap(onBeat), call);
   }
+  assert.ok(named >= 2, `${named} picks would name the blocker`);
+  assert.ok(excused >= 2, `${excused} picks would be excused`);
 });
