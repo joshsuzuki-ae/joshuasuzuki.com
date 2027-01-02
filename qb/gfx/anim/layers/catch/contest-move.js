@@ -262,8 +262,14 @@ function finish(C, J, m, F, f, dt) {
   let tx = J.at[0] - I.x, ty = J.at[1] - I.y;
   const tn = Math.hypot(tx, ty) || 1;
   tx /= tn; ty /= tn;
-  let tz = -0.9;
-  if (sp > 0.5) { tx = lerp(tx, o[0] / sp, 0.6); ty = lerp(ty, o[1] / sp, 0.6); tz = clamp(o[2] / sp, -1, 0.5) - 0.35; }
+  // Mostly down, leaning the way the ball went off.
+  let tz = -1;
+  if (sp > 0.5) {
+    tx = lerp(tx, o[0] / sp, 0.5); ty = lerp(ty, o[1] / sp, 0.5);
+    tz = -1 + 0.4 * clamp(o[2] / sp, -1, 0.5);
+    const h = Math.hypot(tx, ty);
+    if (h > 0.6) { tx *= 0.6 / h; ty *= 0.6 / h; }
+  } else { tx *= 0.6; ty *= 0.6; }
   J.thru[0] = tx; J.thru[1] = ty; J.thru[2] = tz;
   J.lunge = J.kind === "contest" && J.other ? clamp((J.gap - 0.95) * 0.5, 0, 0.2 * Math.max(1, m.frame.k)) : 0;
   J.px = C.ox; J.py = C.oy;
@@ -471,8 +477,8 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
     if (J.kind === "breakup") {
       // On through where the ball was, and down.
       const d = norm(qv(inv, dirLocal(m.frame, J.thru[0], J.thru[1], J.thru[2])), [0, -1, 0.3]);
-      const thru = reachTo(sk, mad(c0, d, 0.55 * A), J.one, C.size);
-      const end = [c0[0] * 0.5 + d[0] * 0.3 * A - sg * 0.1 * A, Math.min(c0[1] - 0.5 * A, -0.6 * A), Math.max(0.5 * A, c0[2] * 0.8)];
+      const thru = reachTo(sk, mad(c0, d, 0.6 * A), J.one, C.size);
+      const end = [c0[0] * 0.5 + d[0] * 0.3 * A - sg * 0.15 * A, Math.min(c0[1] - 0.6 * A, -0.7 * A), Math.max(0.5 * A, c0[2] * 0.75)];
       const x = clamp(t / 0.28, 0, 1);
       r = bez(c0, mad(c0, sub(thru, c0), 1.1), end, 0.5 * x + 0.5 * (1 - (1 - x) * (1 - x)));
       curl = 0.15; chop = 1;

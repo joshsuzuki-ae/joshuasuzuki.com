@@ -135,8 +135,8 @@ function read(C, m, F, f) {
   const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux;
   g.stray = ex * rx + ey * ry;
   g.speed = Math.max(sp, now * 0.8); g.src = wrap(src - line);
-  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T;
-  if (C.duel && C.duel.on && recStyle(C, C.duel)) g.foe = Math.min(g.foe, 0.6); g.flip = f.flip; g.true = f.own;
+  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T; g.flip = f.flip; g.true = f.own;
+  if (C.duel && C.duel.on && recStyle(C, C.duel)) g.foe = Math.min(g.foe, 0.6);
   g.lifts = BENDS && !C.def && f.rec === m.it && f.rival < 0.15 && C.far < 1.9 && !C.beaten;
   C.lat = -dx * ry + dy * rx;
   // Which catch it is hangs on where the simulation has him, one step on,
