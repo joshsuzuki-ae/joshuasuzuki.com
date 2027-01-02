@@ -1,7 +1,7 @@
 import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { feelPush, markStep } from "./route-run.js";
-import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
+import { catchBodyStep, arriveCatch, savedPick, closeContest } from "./catch-body.js";
 import { endSolid } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
@@ -6047,6 +6047,7 @@ export function screenCue(state) {
 
 function airStep(state, dt) {
   const contest = inFlightContest(state, state.rng);
+  if (contest && state.solid) closeContest(state);
   if (contest) {
     if (state.screen && state.screen.rules) judgeScreen(state, false, null);
     if (contest.kind === "int" && state.ballTouch && rightReadOnTime(state)) spillPick(state);
@@ -6060,7 +6061,7 @@ function airStep(state, dt) {
     endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : contest.kind === "mate" ? "uncatchable" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
     return;
   }
-  if (ballStep(state, dt) !== "arrived") return state.solid ? catchBodyStep(state, dt) : undefined;
+  if (ballStep(state, dt) !== "arrived") return state.solid ? catchBodyStep(state, dt, rightReadOnTime) : undefined;
   const res = state.solid ? arriveCatch(state, state.rng) : resolveCatch(state, state.rng);
   state.catchInfo = res;
   if (state.screen && state.screen.rules) {
@@ -6132,7 +6133,7 @@ function startYac(state, carrier, res) {
   for (const d of state.defense) d.faceTarget = null;
   if (state.physics === 2) {
     for (const r of state.receivers) if (r.brk) dropBreaks(r, state.t);
-    if (state.ball.aim) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
+    if (state.ball.aim && !(state.solid && state.catchWindow !== undefined)) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
     for (const p of state.offense) p.faceTarget = null;
     startCarry(state, carrier);
     trackBlocks(state);
