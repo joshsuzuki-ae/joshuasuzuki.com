@@ -10,14 +10,15 @@ import { startSnap } from "../qb/js/sim/game.js";
 import { practiceScenario, defaultSeed } from "../qb/fp/js/screen-practice.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
-import { OVER, overLimit } from "../qb/fp/js/camera/watch.js";
+import { OVER, overLimit, clearHeight } from "../qb/fp/js/camera/watch.js";
 import { TURN, leaveFor, swing } from "../qb/fp/js/camera/watch-turn.js";
 import { LEAN, hidden, leanFor } from "../qb/fp/js/camera/watch-sight.js";
 import { openedBy } from "../qb/fp/js/camera/watch-open.js";
 import { createInput } from "../qb/fp/js/controls/input.js";
 import { createControlSettings } from "../qb/fp/js/controls/settings.js";
 import { centeredTarget } from "../qb/fp/js/controls/aim.js";
-import { RUN } from "../qb/fp/js/camera/watch-run.js";
+import { RUN, OUTSIDE, createRun, startRun, breakOut, leadOut } from "../qb/fp/js/camera/watch-run.js";
+import { CLEARING, createClearing, startClearing, stepClearing } from "../qb/fp/js/camera/watch-clear.js";
 import { DT, DOWNFIELD, camera, see, onScreen, finite } from "./qb-camera-plays.js";
 
 function staged(concept, formation = "gunTrips", more = {}) {
@@ -100,6 +101,82 @@ test("a lean clears the look and keeps to one side", () => {
   assert.ok(l < 0 && -l <= LEAN.most && hidden(s, 20 + l, 10, 1.8, 20, 30, null) < before);
   a.x = 19.6;
   assert.ok(leanFor(s, 20, 10, 1.8, 20, 30, null, 0, -0.3) <= 0, "never swings across");
+});
+
+test("men drawn close to the lens count as in the way", () => {
+  const qb = { id: "qb", x: 20, y: 10, pos: "QB" };
+  const s = { qb, offense: [qb], defense: [{ id: "d", x: 20, y: 11.1, pos: "EDGE" }] };
+  assert.ok(hidden(s, 20, 10, 1.8, 20, 22, null) > 0.5);
+  assert.ok(clearHeight(s, 20, 10, 1.8, 20, 22, null) > 2.1);
+});
+
+// A short catch, then everyone held where `place` puts them.
+function afterCatch(place, each, seconds = 1.5) {
+  for (const at of [0.8, 1, 1.2, 1.5]) {
+    const s = staged("rpoSlants", "gunDoubles");
+    const c = camera();
+    let air = 0;
+    thrown(s, s.offense.find((m) => m.routeKey === "slant").id, at, [c], () => {
+      if (s.phase !== "air") return;
+      air = Math.max(air, c.view.z - 1.8);
+      // Stop short of the catch, to arrange the field before it is seen.
+      if (s.t - s.throwInfo.t < s.ball.T - 0.05) return;
+      for (let i = 0; i < 30 && s.phase === "air"; i++) step(s);
+      return false;
+    });
+    if (s.phase !== "yac") continue;
+    assert.ok(air < 1e-6, `no lift in flight (${air})`);
+    const man = s.byId[s.carrier], eye = { x: c.ctx.eye[0], y: c.ctx.eye[1] };
+    const rest = [...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== man);
+    for (const p of [...rest, man, s.qb]) Object.assign(p, { vx: 0, vy: 0 });
+    for (const p of rest) Object.assign(p, { x: eye.x, y: eye.y - 20 });
+    Object.assign(man, { x: eye.x, y: eye.y + 11, carry: null });
+    place(rest.filter((p) => p.pos === "OL"), eye, man);
+    for (let i = 0; i < seconds * 60; i++) {
+      s.t += DT;
+      frame(c, s);
+      each(c, s, eye, i * DT);
+    }
+    return c;
+  }
+  assert.fail("no catch");
+}
+
+test("after a short catch the view stays down when clear and rises gently when a wall of men hides him", () => {
+  afterCatch(() => {}, (c) => assert.ok(c.view.z - 1.8 < 1e-6, "clear: at eye level"));
+  let was = 1.8, climb = 0, early = 0;
+  const wall = (men, eye) => men.forEach((p, i) => Object.assign(p, { x: eye.x + (i - 2) * 0.9, y: eye.y + 2.2 }));
+  const c = afterCatch(wall, (c, s, eye, t) => {
+    climb = Math.max(climb, (c.view.z - was) / DT);
+    was = c.view.z;
+    if (t < 0.4) early = c.view.z - 1.8;
+  });
+  assert.ok(early > 0.1, `sets off promptly (${early})`);
+  assert.ok(c.view.z - 1.8 > 0.35 && c.view.z - 1.8 <= CLEARING.lift + 1e-6, `rises ${c.view.z - 1.8}`);
+  assert.ok(climb < 2.4, `climbs at ${climb} yd/s`);
+});
+
+test("after the catch a lean goes round one man, keeps off bodies and carries on in the tackle", () => {
+  const man = (id, x, y, pos = "OL") => ({ id, x, y, vx: 0, vy: 0, pos });
+  const run = (others, still = false) => {
+    const qb = man("qb", 20, 10, "QB"), c = man("c", 20, 22, "WR");
+    const s = { qb, t: 3, phase: "yac", offense: [qb, c, ...others], defense: [] };
+    const o = createClearing();
+    startClearing(o, 20, 10, 20, 10, c, 0);
+    for (let i = 0; i < 90; i++) stepClearing(o, s, c, still ? { x: 20, y: 22 } : null, still, 20, 10, 1.8, DT, false);
+    return { o, s };
+  };
+  for (const still of [false, true]) {
+    const { o, s } = run([man("a", 20.25, 12.5)], still);
+    assert.ok(o.x < 19.7 && o.x >= 20 - CLEARING.lean - 1e-6, `leans left (${o.x})`);
+    assert.ok(hidden(s, o.x, o.y, 1.8 + o.up, 20, 22, "c") < 0.3);
+  }
+  // With a man standing where that lean would go, it doesn't go there.
+  const beside = man("b", 18.8, 10);
+  const { o } = run([man("a", 20.25, 12.5), beside]);
+  assert.ok(Math.hypot(o.x - beside.x, o.y - beside.y) > CLEARING.room - 0.05, "keeps off the body beside him");
+  const clear = run([]).o;
+  assert.deepEqual([clear.x, clear.y, clear.up], [20, 10, 0]);
 });
 
 test("while the view is opened, Space and the lit man follow the drawn view", () => {
@@ -248,6 +325,22 @@ test("after a handoff the camera stays with the runner", () => {
     assert.ok(seen > n * 0.9, `${formation}: runner in view ${seen}/${n}`);
     assert.ok(c.view.z - 1.8 <= RUN.lift + 1e-6 && c.view.z - 1.8 > 0.4);
   }
+});
+
+test("only an RPO run breaking outside starts the turn early", () => {
+  const wide = (runType, yaw = DOWNFIELD) => {
+    const s = { qb: { vx: 0, vy: 0 }, los: 40, ballX: 26, rpoRun: { fam: "rpo", side: 1, runType } };
+    const r = createRun();
+    startRun(r, s, 26, 35, false);
+    breakOut(r, s, yaw, 0.85);
+    return r;
+  };
+  const r = wide("wideZone");
+  assert.ok(r.wide > 0.9 && leadOut(r) > 0);
+  r.t = OUTSIDE.time;
+  assert.equal(leadOut(r), 0);
+  assert.equal(wide("insideZone").wide, 0);
+  assert.equal(wide("wideZone", 0.7).wide, 0, "already looking that way");
 });
 
 test("the same turn at 30 and 120 frames a second", () => {

@@ -2,7 +2,8 @@
 // watch.js). It lets go of his carry-out, comes to rest near where the
 // exchange was, rises a little and drifts after the runner, stepping to
 // the side that keeps him in sight.
-import { clamp, smooth, ease } from "./track.js";
+import { RUN_TYPES } from "../../../js/sim/run-game.js";
+import { clamp, smooth, ease, wrap } from "./track.js";
 import { hidden } from "./watch-sight.js";
 
 // `coast` seconds of the pace he had are carried on. `lift` yards up over
@@ -10,9 +11,14 @@ import { hidden } from "./watch-sight.js";
 // past `behind` yards and `across` of his way sideways, no faster than
 // `pace` yards a second, and steps up to `step` yards aside for a clear look.
 export const RUN = Object.freeze({ coast: 0.12, lift: 1.0, rise: 1.3, wait: 0.15, behind: 7, follow: 0.45, most: 8, across: 0.4, pace: 4, step: 1.5, weight: 2.2 });
+// A back breaking outside from an RPO exchange: the head sets off after
+// him at once, aiming `lead` seconds up his way for the first `time`.
+// `gap` is how far outside the hole is and `off` how near the edge of the
+// picture it lies, as a share of the half width.
+export const OUTSIDE = Object.freeze({ gap: 4, off: 0.5, lead: 0.25, time: 1.1, turn: 0.75, push: 6 });
 
 export function createRun() {
-  return { on: false, x: 0, y: 0, ax: 0, ay: 0, vx: 0, vy: 0, cx: 0, cy: 0, t: 0, side: 0, wait: 0, gx: 0, gy: 0 };
+  return { on: false, x: 0, y: 0, ax: 0, ay: 0, vx: 0, vy: 0, cx: 0, cy: 0, t: 0, side: 0, wait: 0, gx: 0, gy: 0, wide: 0 };
 }
 
 // Whether this is a handoff being run.
@@ -27,8 +33,21 @@ export function startRun(r, s, x, y, cut) {
   r.cx = cut ? 0 : clamp(s.qb.vx || 0, -6, 6) * 0.5;
   r.cy = cut ? 0 : clamp(s.qb.vy || 0, -3, 6) * 0.5;
   r.t = cut ? RUN.rise + RUN.wait : 0;
-  r.side = r.wait = 0;
+  r.side = r.wait = r.wide = 0;
 }
+
+// How much of an outside break this is, 0..1, judged at the exchange from
+// a view looking along `yaw`.
+export function breakOut(r, s, yaw, room) {
+  const P = s.rpoRun;
+  const gap = P && P.fam === "rpo" && RUN_TYPES[P.runType] ? RUN_TYPES[P.runType].gap : 0;
+  if (!(gap >= OUTSIDE.gap)) return (r.wide = 0);
+  const off = Math.abs(wrap(Math.atan2(s.los - r.y, s.ballX + P.side * gap - r.x) - yaw)) / room;
+  return (r.wide = smooth((off - OUTSIDE.off) / 0.4));
+}
+
+// How far up his way to aim just after such an exchange, in seconds.
+export const leadOut = (r) => (r.wide > 0 ? OUTSIDE.lead * r.wide * (1 - smooth((r.t - OUTSIDE.time * 0.4) / (OUTSIDE.time * 0.6))) : 0);
 
 // Moves the camera on one frame. `c` is the runner; `still` holds it.
 export function stepRun(r, s, c, ez, dt, still, calm) {
