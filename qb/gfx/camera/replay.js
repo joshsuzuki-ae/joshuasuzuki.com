@@ -521,7 +521,7 @@ function rate(j, beat, kind, prev, opt) {
     // The line: keep play running the same way across the screen.
     // A shot down the axis carries the side before it.
     const a = prev.sideOf, c = sideOf(j.view);
-    if (a * c < 0) s -= 1.0;
+    if (a * c < 0) s -= 1.0 + (beat.keepSide || 0);
   }
   if (opt.recent && opt.recent.includes(kind) && beat.type !== "wide") s -= 0.3;
   return s;
@@ -712,7 +712,8 @@ function withFall(tape, A, E, style) {
 //            { Y, P, W, D, from } (the shot keeps `from` as `held`, the
 //            second this candidate holds its subject from); and
 //            `lens(W, du, beat)`, which reshapes its zoom. A catch beat
-//            with `reopen` has the opening chosen with it in mind.
+//            with `reopen` has the opening chosen with it in mind, and
+//            `keepSide` adds to what crossing the line costs.
 //   cands    (beat, kinds, home) => [[kind, side, variant], ...] to try.
 //   lean     (shot, beat, tape) => added to a candidate's score.
 //   split    yield between placing a candidate and judging it.

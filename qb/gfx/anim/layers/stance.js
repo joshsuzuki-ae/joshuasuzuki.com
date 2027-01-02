@@ -12,6 +12,7 @@ import { BALL } from "../grip.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { bodyOf, mixOver, YAW } from "./stance/body.js";
 import { classify, inlineTight, build, playSeed, jit } from "./stance/roles.js";
+import { settleOf } from "./react/huddle-led.js";
 import { createBody, settle, wait, launch, plan, switchTo, drive, draw, sepOf, phaseOf, follow, OPEN } from "./stance/getoff.js";
 import { matchStart, keepStep, phaseUnder, beatUnder, breaksUnder, createCarry, carryFrom, carryOn } from "./stance/handover.js";
 import { timed, startOf, patience, pushOf, runsOff, meshAt, downhillAt, meshGo, opensAt, jabOf, blockKind, showsPass, stepOf, runSide, stretches, markOf, opened, bails, brakeAt, slotIn, taped, releaseOf, routes, screenPart, screenLetGo, optionOf, optionPart, fakes, leftFake } from "./stance/read.js";
@@ -586,7 +587,7 @@ export default function create() {
           settle(G, stanceFor(P, m, F, C, x, y, I.face), x, y, I.face); P.fresh = true;
         }
         P.leaving = false;
-        P.inn = Math.min(1, P.inn + dt / IN);
+        P.inn = Math.min(1, P.inn + dt / (settleOf(m.react) || IN));
         // Where a step the game is drawing him through ends.
         let gx = x, gy = y;
         if (p.side === "D" && !F.tape) {

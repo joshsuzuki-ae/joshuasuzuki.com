@@ -10,6 +10,7 @@ import { justCrossed, throwBeforeLine, PAST_LINE } from "./footing/line.js";
 import { noteFeet } from "../pocket.js";
 import { freeOn } from "../../../js/sim/free-scramble.js";
 import { LOOK_LIMIT, clamp, anchorMouseLook, eligible, halfAcross } from "../view.js";
+import { openedBy } from "../camera/watch-open.js";
 
 // Panels over the field: the pointer on its way to one leaves the head alone.
 export const OVER_UI = ".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay, [data-fp-ui], [data-controls-block], [data-play], [data-bottom], [data-panel], [data-all22]";
@@ -238,7 +239,7 @@ export function createInput({ app, view, values, now, manual = () => false }) {
           // Only the arrow keys get the wider pick. With a mouse a click on
           // open grass throws to the lit man, so he is lit in the engine's
           // own narrow cone alone; a thumb's tap on grass never throws.
-          const p = centeredTarget(s, Math.PI / 2 + app.look.yaw, { was: st.lit, seen: new Set(marks.map((t) => t.id)) });
+          const p = centeredTarget(s, Math.PI / 2 + app.look.yaw + openedBy(view), { was: st.lit, seen: new Set(marks.map((t) => t.id)) });
           if (p) {
             id = p.id;
             by = "center";
