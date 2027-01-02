@@ -29,7 +29,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
-import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
+import { lineKeeps, lineCaught, lineAfter, lineDown, planQuick, keepApart } from "./line-engine.js";
 import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from "./line-late.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { drillSpot } from "./route-free.js";
@@ -6209,6 +6209,7 @@ function yacStep(state, dt) {
   for (const d of chasers) {
     if (d.id === c.id) continue;
     if (d.down > 0) {
+      if (offenseBall && state.rpoRun && state.rpoRun.front) lineDown(state, d);
       if (body) downStep(state, d, dt);
       else d.down -= dt;
       continue;

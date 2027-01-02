@@ -69,6 +69,9 @@ export const LINE = {
   room: 1.0, // yards a pair keeps off the faking back
 };
 
+// With solid bodies: a hold ends when its man goes down after the catch.
+export const LINE_SOLID = { on: true };
+
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
 const GO = { speed: 0, arrive: false, drive: 1, turn: 1, free: true };
 
@@ -430,6 +433,18 @@ export function lineCaught(state, caught) {
     state.blocks[o.rec].t1 = null;
     rs.held = o.rec;
   }
+}
+
+// A rusher who goes down while still held after the catch is out of the block.
+export function lineDown(state, d) {
+  const rs = d.rush;
+  if (!LINE_SOLID.on || state.solid !== 1 || !rs || rs.keepTo === undefined || rs.phase !== "engaged") return;
+  const F = state.rpoRun.front;
+  const f = foeOf(F, d.id);
+  const o = f && manOf(F, f.by);
+  if (!o || o.on !== f.id || o.rec < 0) return;
+  drop(state, F, f, false);
+  for (const m of F.men) if (m.rec < 0) state.byId[m.id].faceTarget = null;
 }
 
 // One step of a rusher still held after the catch. False once he is off.
