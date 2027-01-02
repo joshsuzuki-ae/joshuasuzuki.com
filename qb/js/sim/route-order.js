@@ -33,6 +33,7 @@ export const ORDER = {
   hit: 25,
   live: 2.4, // seconds looked at when a sitter runs on
   apart: 1.6, // seconds apart two men may pass one place and still be looked at
+  crowd: 20, // what a yard too near another finish costs a man giving way
 };
 
 const H = 0.1;
@@ -79,6 +80,7 @@ function rank(r, kit, moved) {
 function spread(state, rs, kit, moved, changed) {
   const order = rs.slice().sort((a, b) => rank(a, kit, moved) - rank(b, kit, moved) || b.y - a.y);
   meshLevels(rs, kit, changed);
+  turnAway(order, kit, changed);
   for (let j = 1; j < order.length; j++) {
     const r = order[j];
     if (fixed(r)) continue;
@@ -87,6 +89,53 @@ function spread(state, rs, kit, moved, changed) {
       if (MESH[r.route.key] && MESH[o.route.key] && r.route.side !== o.route.side) continue;
       const twin = r === moved && kindOf(r.route.key) === kindOf(o.route.key);
       if (partSpots(state, r, o, rs, kit, twin ? ORDER.twin : ORDER.spot) || partLanes(state, r, o, rs, kit, twin ? ORDER.twin : ORDER.lane)) changed.add(r);
+    }
+  }
+  // Finishes still together, because a lane moved later or the man giving
+  // way had no room: he tries again, then the other man makes room.
+  for (let j = 1; j < order.length; j++) {
+    for (let i = 0; i < j; i++) {
+      const r = order[j];
+      const o = order[i];
+      if ((MESH[r.route.key] && MESH[o.route.key]) || !tight(r, o)) continue;
+      if (!fixed(r) && partSpots(state, r, o, rs, kit, ORDER.spot)) changed.add(r);
+      if (tight(r, o) && !fixed(o) && !MESH[o.route.key] && partSpots(state, o, r, rs, kit, ORDER.spot)) changed.add(o);
+    }
+  }
+}
+
+function tight(a, b) {
+  const p = spotOf(a);
+  const q = spotOf(b);
+  return !!p && !!q && gap(p.x, p.y, q.x, q.y) < ORDER.spot - 0.05;
+}
+
+// A man settling out of a stop drifts to either side. Beside a teammate
+// who stops too, he drifts away from him.
+function turnAway(order, kit, changed) {
+  for (const r of order) {
+    const run = r.route.run;
+    const L = lastLeg(r);
+    if (!run.idle || !L.back || L.wall || fixed(r) || r.route.key === "comeback") continue;
+    const dx = L.bx - L.ax;
+    if (Math.abs(dx) < 0.3) continue;
+    const x = L.ax - dx;
+    if (x < run.edge || x > FIELD_WIDTH - run.edge) continue;
+    // Measured from where the others stop, whichever way they drift.
+    let here = 0;
+    let there = 0;
+    for (const o of order) {
+      const p = o === r ? null : spotOf(o);
+      if (!p) continue;
+      const O = lastLeg(o);
+      const ox = O.back && !O.wall ? O.ax : p.x;
+      const oy = O.back && !O.wall ? O.ay : p.y;
+      here += Math.max(0, ORDER.spot + 1 - gap(L.bx, L.by, ox, oy));
+      there += Math.max(0, ORDER.spot + 1 - gap(x, L.by, ox, oy));
+    }
+    if (there < here - 0.2) {
+      kit.drift(r, x);
+      changed.add(r);
     }
   }
 }
@@ -145,16 +194,28 @@ function partSpots(state, r, o, rs, kit, want) {
   }
   const most = want > ORDER.spot ? want : ORDER.most;
   let best = null;
-  let cost = crowd(rs, r, a.x, a.y, want) * 4;
+  const was = crowd(rs, r, a.x, a.y, want) * 4;
+  let cost = was;
+  // A finish only just too near takes the short step that clears it.
+  const slack = Math.min(0.2, was * 0.5);
   for (const [ux, uy] of ways) {
+    // How far along this way clears the other finish.
+    const al = (a.x - b.x) * ux + (a.y - b.y) * uy;
+    const off = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) - al * al;
+    const need = Math.sqrt(Math.max(0, want * want - off)) - al + 0.05;
+    const steps = need < 0.8 ? [need] : [];
     for (let m = 0.8; m <= most + 0.01; m += 0.5) {
+      if (need > m - 0.5 && need < m && m > 0.8) steps.push(need);
+      steps.push(m);
+    }
+    for (const m of steps) {
       const x = a.x + ux * m;
       const y = a.y + uy * m;
       if (!L.wall && (x < run.edge || x > FIELD_WIDTH - run.edge)) break;
       if (y > kit.top() + 0.01 || y < Math.min(a.y, state.los + 1.5)) break;
       if (!L.wall && m > L.l * 0.6 && ux * L.ux + uy * L.uy < -0.5) break;
       const c = crowd(rs, r, x, y, want) * 4 + m * (uy < -0.5 ? 1.15 : 1);
-      if (c < cost - 0.2) {
+      if (c < cost - (best ? 0.2 : slack)) {
         cost = c;
         best = [ux * m, uy * m];
       }
@@ -456,7 +517,7 @@ export function orderRoutes(state, kit) {
     }
   }
   for (const p of pairs) for (const k of [p.i, p.j]) if (!M[k].T) M[k].T = kit.track(rs[k], 0, n);
-  const W = { M, pairs, n, kit, moved };
+  const W = { M, rs, pairs, n, kit, moved };
   for (let round = 0; round < ORDER.rounds; round++) {
     let any = false;
     for (const p of pairs) {
@@ -546,6 +607,10 @@ function giveWay(W, k, o, c, crosses, lead) {
   const i = c.i;
   const t = i * H;
   const now = costOf(W, k, T);
+  // Giving way should not put his finish nearer another man's.
+  const end = spotOf(r);
+  const was = end ? crowd(W.rs, r, end.x, end.y, ORDER.spot) : 0;
+  const near = (dx, dy) => (end ? Math.max(0, crowd(W.rs, r, end.x + dx, end.y + dy, ORDER.spot) - was) * ORDER.crowd : 0);
   const h = head(T.at, i, n);
   const g = head(U.at, i, n);
   const s = Math.max(0, T.at[i * 3 + 2]);
@@ -604,11 +669,11 @@ function giveWay(W, k, o, c, crosses, lead) {
       let pick = null;
       for (const m of ORDER.shifts) {
         const own = m * (sgn === s0 ? 1 : 1.5) + (lead ? 0.8 : 0) + (dy * sgn < -0.5 && !only ? 0.3 : 0) + (crosses && t < 1.6 && !ending ? 1.2 : 0);
-        const hit = costOf(W, k, guess(T, i, n, dx, dy, m * sgn, !ending));
+        const hit = costOf(W, k, guess(T, i, n, dx, dy, m * sgn, !ending)) + (ending ? near(dx * m * sgn, dy * m * sgn) : 0);
         const cand = { dx: dx * m * sgn, dy: dy * m * sgn, m, own, guess: own + hit };
         if (!pick || cand.guess < pick.guess) pick = cand;
         if (hit === 0) {
-          cands.push({ dx: dx * (m + 0.5) * sgn, dy: dy * (m + 0.5) * sgn, m: m + 0.5, own: own + 0.5, guess: own + 0.5 });
+          cands.push({ dx: dx * (m + 0.5) * sgn, dy: dy * (m + 0.5) * sgn, m: m + 0.5, own: own + 0.5, guess: own + 0.5 + (ending ? near(dx * (m + 0.5) * sgn, dy * (m + 0.5) * sgn) : 0) });
           break;
         }
       }
@@ -627,7 +692,9 @@ function giveWay(W, k, o, c, crosses, lead) {
       // The whole leg over.
       const P = li > 0 ? run.legs[li - 1] : null;
       const i0 = P ? P.f ?? P.i : 0;
-      const i1 = L.end || (run.legs[li + 1] && run.legs[li + 1].back) ? last : L.j;
+      const N = run.legs[li + 1];
+      // (Left where it was, the next leg would tilt down to the sideline.)
+      const i1 = L.end || (N && (N.back || (N.wall === "side" && cd.dy > 0))) ? last : L.j;
       kit.bend(r, i0, i1, cd.dx, cd.dy, 0.4);
     } else {
       kit.around(r, detour(L, s, cd.dx, cd.dy, cd.m, dot > 0.7 ? 6 : 1.5));
@@ -647,10 +714,12 @@ function giveWay(W, k, o, c, crosses, lead) {
       apply(cd, alt);
       const V = kit.track(r, 0, n);
       const hit = costOf(W, k, V);
+      const E = end && spotOf(r);
+      const c1 = hit + cd.own + (E ? near(E.x - end.x, E.y - end.y) : 0);
       tried++;
-      if (hit + cd.own < bestCost - 0.5) {
+      if (c1 < bestCost - 0.5) {
         best = { K: kit.keep(r), V };
-        bestCost = hit + cd.own;
+        bestCost = c1;
         bestHit = hit;
       }
       if (hit < 1) break;
