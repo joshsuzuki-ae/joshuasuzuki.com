@@ -28,7 +28,8 @@ import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
 import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
-import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
+import { buildRoutePath, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
+import { drillSpot } from "./route-free.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
@@ -4064,7 +4065,7 @@ function predictPath(r, T, state, thrown) {
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
     const drill = state.free ? freeDrillTarget(state, r, T) : null;
     if (drill && drill.at) return drill.at;
-    const tgt = drill || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const tgt = drill || drillSpot(state, r);
     const legs = oldLegs(r);
     const vmax = legs.speed * 0.9;
     let x = r.x;
@@ -5238,7 +5239,7 @@ function receiverMove(state, r, dt) {
   if (!(run && !run.left) && keepInside(state, r, dt)) return;
   const route = r.route;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
-    const tgt = (state.free && freeDrillTarget(state, r)) || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const tgt = (state.free && freeDrillTarget(state, r)) || drillSpot(state, r, true);
     r.faceTarget = null;
     steer(r, tgt.x, tgt.y, dt, { arrive: true, speedFrac: 0.9 });
     r.status = "route";
