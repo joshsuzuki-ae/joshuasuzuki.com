@@ -15,6 +15,7 @@ import { CONTACT, startContact, meetBall, takeCatch, carryStep, chaseStep, misse
 import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from "./contact.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
+import { shareMen, missedMan } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -5596,15 +5597,16 @@ function screenStep(state, carrier, dt) {
     .filter((t) => t.toBall < 16)
     .sort((a, b) => a.toBall + (a.d.y < focus.y - 2 ? 3 : 0) - (b.toBall + (b.d.y < focus.y - 2 ? 3 : 0)));
   const plan = new Map();
+  const shared = body && shareMen(state, free, threats, taken, plan, focus, carrier);
   // A blocker whose block ran out stays on his man while he's still close.
-  for (const b of free) {
+  for (const b of shared ? [] : free) {
     const d = b.screenBlock.last && state.byId[b.screenBlock.last];
     if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && hypot(d.x - b.x, d.y - b.y) < 2.5 && (!body || (mayTake(state, b, d) && (carrier || screenThreat(state, d))))) {
       taken.add(d.id);
       plan.set(b.id, d);
     }
   }
-  if (!thrown || (sc.option && !carrier)) {
+  if (!shared && (!thrown || (sc.option && !carrier))) {
     // Before the throw a stalk blocker takes the man over him. (On an
     // option, where nobody blocks before the throw, while the ball is in the air.)
     for (const b of free) {
@@ -5627,7 +5629,7 @@ function screenStep(state, carrier, dt) {
   }
   // Then the most dangerous men, each to the free blocker who can get
   // between him and the ball soonest.
-  for (const t of threats) {
+  for (const t of shared ? [] : threats) {
     if (taken.has(t.d.id)) continue;
     const fit = { x: t.d.x + (focus.x - t.d.x) * 0.3, y: t.d.y + (focus.y - t.d.y) * 0.3 };
     let best = null;
@@ -5653,7 +5655,10 @@ function screenStep(state, carrier, dt) {
         if (b.screenBlock.engaged || b.screenBlock.missedAt > state.t - 0.6) continue;
         if (hypot(t.d.x - b.x, t.d.y - b.y) > 2.2) continue;
         if (screenEngage(state, b, t.d)) taken.add(t.d.id);
-        else b.screenBlock.missedAt = state.t;
+        else {
+          b.screenBlock.missedAt = state.t;
+          if (shared) missedMan(state, b, t.d);
+        }
         break;
       }
     }
@@ -5679,7 +5684,10 @@ function screenStep(state, carrier, dt) {
     else steer(b, d.x + (focus.x - d.x) * 0.3, d.y + (focus.y - d.y) * 0.3, dt, { arrive: false, speedFrac: 0.95 });
     // A blocker in his path gets a body and arms on him.
     if (hypot(d.x - b.x, d.y - b.y) < (body ? screenReach(b) : b.pos === "OL" ? 1.6 : 1.3) && !(b.screenBlock.missedAt > state.t - 0.6)) {
-      if (!screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
+      if (!screenEngage(state, b, d)) {
+        b.screenBlock.missedAt = state.t;
+        if (shared) missedMan(state, b, d);
+      }
     }
   }
   if (body && !carrier) letBy(state, free, dt);
