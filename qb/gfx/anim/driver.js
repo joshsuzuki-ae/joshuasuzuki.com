@@ -29,7 +29,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   // After the whistle a man going round the camera starts from there.
   const spaced = { get(id) { const a = apart.get(id), o = lanes.get(id); return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a; }, gliding: (id) => apart.gliding(id) };
   const captured = createCaptured(clips);
-  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart()), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
+  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart(true)), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let fallers = null, pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
@@ -165,5 +165,5 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       if (clear) aside.bodies.push(b);
     }
   }
-  return { update, captured, eyeGuard, lie, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
+  return { update, captured, eyeGuard, lie, watch: apart.watch, look(l) { lens = l; }, setPace(p) { pace = p; }, setFallers(fn) { fallers = fn; } };
 }

@@ -16,6 +16,7 @@ import { SCREEN, screenRulesFor } from "../../js/sim/screen-rules.js";
 import { LINE_SPLIT, FIELD_WIDTH, END_LINE_OPP } from "../../js/sim/field.js";
 import { laidSide, leftFake } from "../camera/turn-room.js";
 import { clamp, lerp, damp } from "./locomotion/math.js";
+import { solidDrawn } from "./solid-drawn.js";
 
 export const ROOM = 0.95; // yards between the two middles going by
 export const FAKE_ROOM = 0.78; // and for the back the handoff is faked to
@@ -798,6 +799,12 @@ export function createAvoid() {
       if (ctx.eyes != null && !ctx.huddle && inside !== s.offense && s.phase !== "presnap" && s.phase !== "dead") { inside = s.offense; insideAt = now; }
     }
     if (!s.qb || !s.offense || ctx.eyes != null || ctx.huddle) { reset(); of = null; laying = null; cued = false; return; }
+    // Solid bodies go round him in the simulation. The fake is still settled.
+    if (solidDrawn(s)) {
+      if (men.size || seen.size) reset();
+      if (s.phase !== "dead" && fakeMate(s) && !(s.free && scrambling(s))) fakePlan(s, ctx);
+      return;
+    }
     if (s.phase === "presnap") { reset(); of = s.offense; mode = how; laying = null; cued = false; return; }
     const dead = s.phase === "dead";
     let fresh = !!cut || of !== s.offense || how !== mode;
