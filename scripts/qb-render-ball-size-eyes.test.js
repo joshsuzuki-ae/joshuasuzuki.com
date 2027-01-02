@@ -22,7 +22,7 @@ let M, V, sk, f, size, rig, R, src, srcFk;
 test.before(async () => {
   const dir = "gfx/anim/layers/eyes/";
   const files = { pack: "gfx/players/pack.js", H: "gfx/players/hands.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", size: "gfx/football/ball-size.js",
-    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", fit: dir + "ball-size.js",
+    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", fit: dir + "ball-size.js", room: dir + "ball-size-room.js",
     keys: "gfx/anim/under/keys.js", under: "gfx/anim/under/rig.js",
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     E: "js/sim/engine.js", knobs: "js/sim/knobs.js", drawn: "gfx/anim/ball.js", handling: "gfx/football/handling.js" };
@@ -217,6 +217,26 @@ test("every hold stays in view and in reach, on a wide screen and an upright pho
     assert.ok(solve(K, l) < 0.04, `${what}: ${R.short.toFixed(3)} out of reach`);
     if (!/cock|cancel/.test(name)) assert.ok(o.top < -0.1, `${what}: reaches up to ${o.top.toFixed(2)}`);
   }
+});
+
+test("a back in front of the ball moves the hold aside at the same distance", () => {
+  const K = frame(), hold = { ...GIVE, mesh: 2 }, c = lay(hold, K).c.slice();
+  const by = (k, off = 0, side = 1) => M.room.clearBy(c, [[c[0] * k + off, c[1] * k, c[2] * k, 0.2]], size, side);
+  assert.equal(by(2.5), 0, "a back well behind the ball leaves it");
+  assert.equal(by(1, 1.5), 0, "a back off to one side leaves it");
+  assert.ok(by(1.05) > 0 && by(1.05) <= M.room.MOST, "slides clear of a back on the line of sight");
+  assert.ok(by(1.05, 0, -1) < 0);
+  for (const aside of [-0.4, 0.4]) {
+    const l = lay({ ...hold, aside }, K), a = see(K, c), b = see(K, l.c);
+    assert.ok(Math.abs(V.len(l.c) / V.len(c) - 1) < 0.08, "keeps its distance");
+    assert.ok(Math.abs(a[0] - b[0]) > 0.3 && Math.abs(a[1] - b[1]) < 0.03, "slides across");
+    assert.ok(solve(K, l) < 0.04, "in reach");
+    assert.ok(V.dist(lay({ cock: 1, aside }, K).c, lay({ cock: 1 }, K).c) < 1e-6, "the cock stays put");
+  }
+  // Without a meeting left on the back nothing moves.
+  const room = M.room.createRoom();
+  M.room.roomFor(room, c, { fk: srcFk, sk, frame: {} }, { dt: DT });
+  assert.equal(room.x, 0); assert.equal(room.out.x, 0);
 });
 
 test("one size through a whole snap, at QB1's scales too", async () => {

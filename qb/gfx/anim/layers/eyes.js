@@ -21,6 +21,7 @@ import { strokeOf } from "./eyes/stroke.js";
 import { createDrop, readDrop, droppingAt, dropGain, slowGain, createHitch, hitchAt, beatsAt, swingOf, hurryOf, PART, QUICKEST, HELD, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, heldUntil, createMesh, readMesh, meshRide, meshFeed, meshDrive, foldFor, fakeSide } from "./eyes/timing.js";
 import { createGive, aimGive, startGive, stepGive, passBall } from "./eyes/give.js";
 import { createTrack } from "../turn/track.js";
+import { createRoom, clearRoom, meets, roomFor } from "./eyes/ball-size-room.js";
 
 const HOLDS = new Set(["pocket", "load", "carry", "ride"]);
 const AFTER = new Set(["throw", "flip", "ride", "stand", "run", "backpedal", "shuffle", "wait"]);
@@ -142,7 +143,8 @@ export default function create() {
   const passing = { on: [1, 1], fit: null, grow: 1, share: 0, show: 0, locked: false };
   const G = createSteps(), H = createTurnedEyes();
   const D = createDrop(), Hc = createHitch(), X = createMesh(), turn = createTrack();
-  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0, drive: 0, gives: false, to: 0, toX: 0, toY: 0, early: 0 });
+  Object.assign(S, { drop: D, hitch: Hc, stroke: true, deep: 0.5, run: 0, hit: false, way: 0, hide: 0, mesh: 0, cross: 0, one: 1, hurry: 0, drive: 0, gives: false, to: 0, toX: 0, toY: 0, early: 0, aside: 0, out: 0 });
+  const room = createRoom();
   const Gv = createGive(), let0 = [0, 0, 0], chase = [0, 0, 0];
   let chased = false;
   let pulled = Infinity, due = false;
@@ -154,7 +156,7 @@ export default function create() {
   function reset(m) {
     if (!R || R.sk !== m.sk) R = createRig(m.sk);
     who = m; fresh = true; held = grace = 0; swung = false; S.seed = (m.seed % 100) / 10;
-    pulled = Infinity; due = false; S.cross = S.hurry = 0; S.to = S.drive = 0; Gv.going = false; Gv.ball = false; own.pass = null;
+    pulled = Infinity; due = false; S.cross = S.hurry = 0; S.to = S.drive = 0; S.aside = S.out = 0; clearRoom(room); Gv.going = false; Gv.ball = false; own.pass = null;
   }
 
   // His steps, counted every frame from the snap whether or not he is drawn.
@@ -371,6 +373,15 @@ export default function create() {
     if (w > 0 && Math.abs(S.cross) < 0.3 && S.drive > 0.3 && Math.sign(Gv.x) === Math.sign(S.toX) && Math.abs(Gv.x) < Math.abs(S.toX)) Gv.x = S.toX;
     if (w > 0) { S.toX = clamp(Gv.x, S.toX - most, S.toX + most); S.toY = clamp(Gv.y, S.toY - most, S.toY + most); }
   }
+  // Slides the hold clear of a back who meets it in front of the eye.
+  function makeRoom(m, F, dt, now) {
+    const it = X.on && S.mesh === 2 && !F.play.tape ? backOf(F.play, F) : null, man = posed(F, it);
+    if (!meets(man) && !S.aside && !S.out) return;
+    S.aside = S.out = 0;
+    if (meets(man)) carry(K, S, lay);
+    roomFor(room, lay.c, man, { toView: (p) => toView(m, p), k: 1 / m.frame.k, scale: F.scale || 1, size: K.size, L: K.L, far: K.far, dt, now });
+    S.aside = room.x; S.out = room.out.x;
+  }
   // World to view space and back.
   const toView = (m, p) => { const x = (p[0] - V.at[0]) / m.frame.k, y = (p[1] - V.at[1]) / m.frame.k, c = Math.cos(V.face), n = Math.sin(V.face); return [-x * n + y * c, (p[2] - V.at[2]) / m.frame.k, x * c + y * n]; };
 
@@ -468,7 +479,7 @@ export default function create() {
     // the hands up in the picture before the snap.
     if (mode === "ready") {
       S.cock = S.down = S.lob = S.gather = S.push = S.aim = S.tuck = S.guard = S.ride = S.feed = S.roam = S.drift = 0;
-      held = grace = wait = 0; pulled = Infinity; due = false; S.to = S.drive = 0; Gv.going = false; Gv.ball = null; S.cross = S.run = S.hide = S.hurry = 0; S.hit = false;
+      held = grace = wait = 0; pulled = Infinity; due = false; S.to = S.drive = 0; S.aside = S.out = 0; clearRoom(room); Gv.going = false; Gv.ball = null; S.cross = S.run = S.hide = S.hurry = 0; S.hit = false;
     }
     // Through the snap and the throw the hands keep close to the picture.
     const want = mode === "throw" ? 1 - smooth(lag + throwLength(T), lag + throwLength(T) + 0.4, since)
@@ -486,6 +497,7 @@ export default function create() {
     if (!gone) {
       swung = false; own.pass = null; Gv.going = false;
       S.rise = Math.min(1, S.rise + dt / RISE);
+      makeRoom(m, F, dt, cut);
       carry(K, S, lay);
       heldT = S.t;
       on = mode === "hold";
@@ -493,6 +505,7 @@ export default function create() {
       const at = mode === "give" ? left : ti.t;
       if (!swung) {
         const known = cut || s.tape;
+        if (known) { S.aside = S.out = 0; clearRoom(room); }
         cock0 = known ? 0 : S.cock;
         fromT = known ? at : heldT;
         if (known) {
@@ -553,6 +566,7 @@ export default function create() {
         // A lob hurried into a bullet leaves from the lob's cock.
         if (cut || s.tape || S.cock <= 0) { S.lob = lobOf(ti.type); known(s, ti); }
         if (cut) H.clear(S);
+        if (s.tape || cut) { S.aside = S.out = 0; clearRoom(room); }
         if (s.tape || cut) { S.hurry = 0; S.tuck = 0; S.guard = 0; S.ride = 0; S.gather = 0; S.roam = 0; }
         swung = true;
       }

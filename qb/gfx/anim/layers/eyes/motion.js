@@ -10,6 +10,7 @@ import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
 import { farther, follow, followFree, cockOff, BACK_OFF, cockRoll, LET_OFF, letShift, withinReach, TALL_NEAR } from "./ball-size.js";
+import { slide } from "./ball-size-room.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -258,6 +259,10 @@ export function carry(K, S, o) {
     A.twist = -0.3 * to;
     mixLayout(o, o, A, smooth(0, 1, S.gather));
   }
+
+  // Kept in sight beside the back (ball-size-room.js).
+  if (S.out) { const k = 1 + S.out; o.c[0] *= k; o.c[1] *= k; o.c[2] *= k; o.body[2] += (S.out * o.c[2]) / K.L; }
+  if (S.aside) { const x = o.c[0]; slide(o.c, S.aside); o.body[0] += ((o.c[0] - x) / K.L) * 0.6; }
 
   if (S.cock > 0.001 && S.stroke) takeBack(K, S, o, Math.max(0, drift) * roam);
   else if (S.cock > 0.001) {
