@@ -636,7 +636,8 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   if (!two && m.until && age > m.until - 0.5 && run) vx += (q.rush ? q.rush.winSide : Math.sign(run.rb.x - q.x) || 1) * 0.8;
   // The hole opens for the carrier.
   if (run) {
-    const c = clearOf(q, run, 1.5);
+    let c = clearOf(q, run, 1.5);
+    if (run.part) c = run.part(d, q, c);
     vx += c.x * 3;
     vy += c.y * 3;
   }
@@ -1201,7 +1202,8 @@ function apart(state, fit, dt, run) {
     if (I.w === 0) continue;
     for (let c = 0; c < 2; c++) {
       const o = c ? qb : rb;
-      const room = c ? A.qb : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : A.rb;
+      let room = c ? A.qb : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : A.rb;
+      if (!c && run && run.room && !(room = run.room(a, I.held, isFoe, room))) continue;
       const far = room + 10 * A.lookRb;
       if (Math.abs(a.x - o.x) > far || Math.abs(a.y - o.y) > far) continue;
       const tie = (a.x - o.x) * o.vy - (a.y - o.y) * o.vx >= 0 ? -1 : 1;
