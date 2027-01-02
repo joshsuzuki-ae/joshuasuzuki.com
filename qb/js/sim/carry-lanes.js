@@ -29,7 +29,7 @@ export const LANES = {
   home: 1.6, // yd/s back to his track
   early: 0.5, // seconds out of the mesh before he can be hit
   // Into the pile.
-  crowd: [0.5, 0.03], // chance the front is crowded on a short gain, and on a long one
+  crowd: [0.42, 0.03], // chance the front is crowded on a short gain, and on a long one
   crowdTo: [3, 9], // the gains between which that falls
   tight: 0.7, // yards he looks either way when it is crowded
   stuck: 0.15, // share of other carries on which, shut in, he runs into it
@@ -50,6 +50,7 @@ export const LANES = {
   // How much a pair still works its man off his track.
   part: 0.7,
   partCrowded: 0,
+  gap: 1.1, // yards two defenders keep between them unless both are blocked
   // Moves at a man who misses.
   moveAt: 0.32, // seconds before the miss that the move begins
   moveBy: 0.55, // yards he steps away

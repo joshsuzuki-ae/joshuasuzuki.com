@@ -678,6 +678,7 @@ export function createCarry(state, run) {
   const seenAt = { x: 0, y: 0, hx: 0, hy: 1 };
   if (W) {
     view.at = (t, out = seenAt) => wayAt(W, at(t, out), out);
+    view.gap = LANES.gap;
     view.part = (d, q, c) => wayPart(state, W, rb, d, q, c, td ? 9 : view.left);
     view.room = (p, held, foe, room) => wayRoom(state, W, p, held, foe, room, td ? 9 : view.left);
   }

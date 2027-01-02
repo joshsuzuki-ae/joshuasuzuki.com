@@ -1,0 +1,203 @@
+// Ball carriers among solid bodies (qb/js/sim/carry-lanes.js, solid-carry.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DT, createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
+import { freshSnap } from "../qb/js/sim/oracle.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { CONTACT, startCarry } from "../qb/js/sim/contact.js";
+import { LANES, TRAFFIC } from "../qb/js/sim/carry-lanes.js";
+import { CARRY_RULES, carryRule } from "../qb/js/sim/solid-carry.js";
+import { createPair } from "../qb/js/sim/solid-rules.js";
+
+const speed = (p) => Math.hypot(p.vx, p.vy);
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const base = { knobs: KNOBS, los: 40, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "aceTwins", coverage: "cover3", auto: true, motionRate: 0 };
+
+function withSet(o, set, fn) {
+  const was = { ...o };
+  Object.assign(o, set);
+  try {
+    return fn();
+  } finally {
+    Object.assign(o, was);
+  }
+}
+
+// A called run of `yards`, with the back's track up to the tackle.
+function carry(i, yards, each) {
+  const s = createSnap({ ...base, seed: 700 + i * 31, dir: i % 2 ? -1 : 1, concept: "zoneRun", kill: "stick", runType: ["insideZone", "duo", "power"][i % 3] });
+  command(s, { type: "snap" });
+  for (let n = 0; n < 900 && s.phase !== "dead"; n++) step(s);
+  const rb = s.byRole.rb;
+  const film = createRunFilm(s, { ...s.run, yards });
+  const track = [];
+  let gap = null;
+  for (let n = 0; n < 900 && !film.step(DT); n++) {
+    if (s.tackle) {
+      if (gap === null) gap = apart(rb, s.byId[s.tackle.by]);
+      continue;
+    }
+    track.push({ t: s.t, x: rb.x, y: rb.y, v: speed(rb) });
+    if (each) each(s, film, track.length);
+  }
+  assert.ok(film.done);
+  return { s, rb, track, gap };
+}
+
+test("a back reads a gap, runs into a shut one, loses speed and still ends on his yards", () => {
+  assert.ok(![LANES, TRAFFIC, CARRY_RULES].some(Object.isFrozen));
+  let piles = 0;
+  withSet(LANES, { crowd: [1, 1] }, () => {
+    for (let i = 0; i < 9; i++) {
+      const { s, rb, track, gap } = carry(i, 4);
+      assert.ok(s.carryLanes.length > 0);
+      for (const l of s.carryLanes) {
+        assert.equal(l.id, rb.id);
+        assert.ok(["press", "cut", "bounce", "bend"].includes(l.kind));
+        assert.ok(Number.isFinite(l.x) && Number.isFinite(l.y));
+      }
+      assert.ok(Math.abs(rb.y - (s.los + 4)) < 0.06, `ended at ${rb.y - s.los}`);
+      assert.ok(gap !== null && gap < 1.6, `tackled from ${gap}`);
+      for (let k = 90; k < track.length; k++) assert.ok(apart(track[k], track[k - 60]) > 0.8, "never parked");
+      const b = s.bumps.find((r) => r.kind === "pile");
+      if (!b) continue;
+      piles++;
+      assert.equal(b.a, rb.id);
+      assert.ok(b.t1 > b.t0 && b.force > 0 && Math.abs(b.side) === 1);
+      assert.ok(s.carryLanes.some((l) => l.closed));
+      const k = track.findIndex((p) => p.t >= b.t0 - 1e-6);
+      const low = Math.min(...track.slice(k, k + 25).map((p) => p.v));
+      assert.ok(low < track[Math.max(0, k - 1)].v * 0.9, "the hit slows him");
+      assert.ok(low > 1, "without stopping him");
+    }
+  });
+  assert.ok(piles >= 3, `${piles} piles`);
+});
+
+test("when his tackler is held up, another man brings the back down promptly", () => {
+  for (let i = 0; i < 3; i++) {
+    let first = null;
+    const { s, rb, track, gap } = carry(i, 5, (st, film, n) => {
+      if (n === 50) {
+        first = film.tackler;
+        st.byId[first].down = 3;
+      }
+    });
+    assert.ok(first && s.tackle.by !== first);
+    assert.ok(gap < 1.6, `tackled from ${gap}`);
+    assert.ok(Math.abs(rb.y - (s.los + 5)) < 0.06);
+    for (let k = 90; k < track.length; k++) assert.ok(apart(track[k], track[k - 60]) > 0.8, "never parked");
+  }
+});
+
+// A caught ball, the carrier at (26, 50) and everyone else cleared away.
+function staged(i = 0) {
+  for (let j = i; j < i + 40; j++) {
+    const s = freshSnap({ ...base, los: 35, seed: 400 + j * 13, formation: "gunDoubles", concept: "stick", kill: "stick", motion: null });
+    const r = s.byId[s.reads[j % 2].id];
+    let thrown = false;
+    for (let n = 0; n < 900 && s.phase !== "dead" && s.phase !== "yac"; n++) {
+      if (!thrown && s.phase === "live" && s.t >= Math.max(earliestRelease(s), s.drop.setTime)) thrown = command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+      step(s);
+    }
+    if (s.phase !== "yac" || s.catchKind !== "complete") continue;
+    const c = s.byId[s.carrier];
+    Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6, carry: null });
+    for (const b of s.blocks) if (b.t1 === null) b.t1 = s.t;
+    startCarry(s, c);
+    s.defense.forEach((d, n) => Object.assign(d, { x: 6 + n * 4, y: 15, vx: 0, vy: 0, blockedUntil: 0, down: 0 }));
+    s.offense.forEach((p, n) => p !== c && Object.assign(p, { x: 6 + n * 4, y: 25, vx: 0, vy: 0 }));
+    return { s, c };
+  }
+  throw new Error("no catch");
+}
+
+test("after the catch the carrier goes round a blocked pair in his way", () => {
+  const { s, c } = staged();
+  const m = s.offense.find((p) => p !== c && p.pos === "WR");
+  const d = s.defense[5];
+  Object.assign(m, { x: 26.1, y: 54.5 });
+  Object.assign(d, { x: 26.1, y: 55.3, blockedUntil: s.t + 3 });
+  let near = 9;
+  for (let n = 0; n < 100 && !s.tackle; n++) {
+    step(s);
+    near = Math.min(near, apart(c, m), apart(c, d));
+  }
+  assert.ok(c.y > 57, "he gets past");
+  assert.ok(near > 0.7, `came within ${near}`);
+  assert.ok(s.carryLanes.some((l) => l.id === c.id));
+});
+
+test("pursuers running together spread apart and still reach the carrier", () => {
+  withSet(CONTACT, { escape: 0 }, () => {
+    const { s, c } = staged(1);
+    const [a, b] = [s.defense[8], s.defense[9]];
+    Object.assign(a, { x: 34, y: 52, vx: -4, vy: 4 });
+    Object.assign(b, { x: 34.8, y: 52, vx: -4, vy: 4 });
+    let gap = 0;
+    for (let n = 0; n < 400 && !s.tackle && s.phase !== "dead"; n++) {
+      step(s);
+      if (n === 50) gap = apart(a, b);
+    }
+    assert.ok(gap > 1.1, `pursuers ${gap} apart`);
+    assert.ok(s.tackle && [a.id, b.id].includes(s.tackle.by));
+  });
+});
+
+test("a move begins before the miss and the beaten man goes by beside the carrier", () => {
+  withSet(CONTACT, { escape: 3 }, () => {
+    let misses = 0;
+    for (let i = 0; i < 3; i++) {
+      const { s, c } = staged(i);
+      const d = s.defense[8];
+      Object.assign(d, { x: 26 + (i - 1) * 0.8, y: 57, vx: 0, vy: -3 });
+      let near = 9;
+      for (let n = 0; n < 150 && !s.tackle; n++) {
+        step(s);
+        near = Math.min(near, apart(c, d));
+      }
+      const m = s.misses[0];
+      if (!m) continue;
+      misses++;
+      const v = s.moves.find((q) => q.id === c.id && q.kind === m.kind && q.t0 <= m.t0);
+      assert.ok(v && m.t0 - v.t0 > 0.2, "the move leads");
+      assert.ok(near > 0.7, `passed ${near} away`);
+    }
+    assert.ok(misses >= 2);
+  });
+});
+
+test("on a return each escort takes a man of his own", () => {
+  const { s, c } = staged(2);
+  c.carry = null;
+  const r = s.defense[9];
+  for (const p of s.defense) p.chase = null;
+  Object.assign(r, { x: 26, y: 60, vx: 0, vy: -5, carry: null });
+  Object.assign(s.defense[7], { x: 21, y: 59 });
+  Object.assign(s.defense[8], { x: 31, y: 59 });
+  s.carrier = r.id;
+  s.catchKind = "int";
+  startCarry(s, r);
+  Object.assign(s.offense[7], { x: 21, y: 50 });
+  Object.assign(s.offense[8], { x: 31, y: 50 });
+  step(s);
+  const on = s.defense.map((p) => p.escortOn).filter(Boolean);
+  assert.equal(on.length, 2);
+  assert.equal(new Set(on).size, 2);
+  for (let n = 0; n < 1200 && s.phase !== "dead"; n++) step(s);
+  assert.equal(s.result.kind, "int");
+  assert.ok(s.tackle);
+});
+
+test("a pursuer may come well inside tackle range, and screens are left alone", () => {
+  const { s, c } = staged();
+  step(s);
+  const d = s.defense[8];
+  const out = Object.assign(createPair(), { gap: 0.64 });
+  assert.ok(carryRule(s, c, d, "play", out));
+  assert.ok(out.gap < CONTACT.reach * 0.6 && !out.avoid);
+  c.carry.screen = true;
+  assert.ok(!carryRule(s, c, d, "play", out));
+});

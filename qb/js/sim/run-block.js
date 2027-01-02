@@ -1256,6 +1256,7 @@ function apart(state, fit, dt, run) {
         if (m.on && m.on === o.on) room = 0.6;
         else if (m.unit === "line" && o.unit === "line" && m.job !== "pull" && o.job !== "pull") room = PICK.spread;
       } else if (i >= nb && I.held && J.held) room = PICK.spread;
+      else if (i >= nb && run && run.gap) room = run.gap;
       // The man going for the tackle is seen sooner.
       const one = I.w === 0 || J.w === 0;
       if (!parting(a, b, one ? room + 0.15 : room, one ? A.lookRb : I.held && J.held ? A.look * 0.5 : A.look, one ? A.mostRb : A.most, (i + j) % 2 ? 1 : -1)) continue;
