@@ -9,6 +9,7 @@ import { fightAt, fightHelpAt } from "../../solid-read.js";
 import { clamp, lerp, sat, smooth, ramp } from "../math.js";
 import { anyRecord, runRecord, calledRun, screening } from "../runblock/read.js";
 import { DRIVE, DT, driven, drivenSpec } from "./read.js";
+import { spinOf } from "./steady.js";
 
 const SPAN = 1.1; // seconds the whole reaction lasts
 const LAG = 0.06; // seconds the blow takes to cross the pair
@@ -96,11 +97,11 @@ export function pileShape(T, Z) {
   if (!P) return Z;
   // His own turn gives way where it goes against the blow.
   const calm = 1 - 0.7 * sat(Math.abs(P.hit) * 1.5), lay = (v, add) => (v * add < 0 ? v * calm : v) + add;
-  Z.lean = lay(Z.lean, 0.32 * P.hit) + 0.08 * P.brace;
+  Z.lean = lay(Z.lean, 0.24 * P.hit) + 0.06 * P.brace;
   Z.low = lay(Z.low, 0.06 * P.hit) + 0.04 * P.brace;
-  Z.fwd = lay(Z.fwd, 0.14 * P.hit);
-  Z.side = lay(Z.side, 0.1 * P.across);
-  Z.bank += 0.3 * P.across; Z.aim -= 0.35 * P.across;
+  Z.fwd = lay(Z.fwd, 0.08 * P.hit);
+  Z.side = lay(Z.side, 0.04 * P.across);
+  Z.bank += 0.2 * P.across; Z.aim -= 0.2 * P.across;
   return Z;
 }
 
@@ -120,6 +121,8 @@ export function drivePile(spec) {
   const { a, b } = spec.sim, way = [0, 1];
   const J = { on: false, began: false, w: 0, u: 0, k: 0, first: 0, surge: 0, sway: 0, twist: 0, open: 0, men: [man(), man()], step };
   let rec = null, clock = null, raw = null, along = 1, across = 0, side = 1, share = 1, inn = 1, keep = 1, done = -1;
+  // What the simulation already does to the pair is not done twice.
+  let vx = 0, vy = 0, known = false, v0x = 0, v0y = 0, moved = 0, spun = 0, mv = 0, sp = 0;
 
   function clear() {
     J.on = false; J.w = J.surge = J.sway = J.twist = J.open = 0;
@@ -131,13 +134,15 @@ export function drivePile(spec) {
   function step(axis, two, free) {
     const s = spec.sim.state();
     J.began = false;
+    const mx = ((a.vx || 0) + (b.vx || 0)) / 2, my = ((a.vy || 0) + (b.vy || 0)) / 2;
+    if (!rec) { if (!known) { known = true; vx = mx; vy = my; } vx += (mx - vx) * 0.06; vy += (my - vy) * 0.06; }
     if (!s || !s.bumps || !s.bumps.length) { if (J.on) clear(); rec = null; return J; }
     const st = s.t || 0;
     if (clock === null || st !== raw) { clock = clock === null || Math.abs(st - clock) > 0.1 ? st : Math.max(st, clock + DT * 0.5); raw = st; }
     else if (clock - st < 0.06 || (s.phase === "dead" && rec)) clock += DT;
     const r = free || rec ? null : pileAt(s, a.id, b.id, st);
     if (r && r.t0 !== done) {
-      rec = r; J.began = true; keep = 1;
+      rec = r; J.began = true; keep = 1; v0x = vx; v0y = vy; moved = spun = mv = sp = 0;
       wayOf(r, way);
       const fx = Math.cos(axis), fy = Math.sin(axis);
       along = way[0] * fx + way[1] * fy; across = -way[0] * fy + way[1] * fx;
@@ -155,36 +160,44 @@ export function drivePile(spec) {
     inn = Math.min(1, inn + DT * 8);
     if (free) keep = Math.max(0, keep - DT * 2.5);
     const P = DRIVE.pile, k = J.k * inn * keep, g = k * share, h = g * P.struck;
-    const e = swell(u, 0, 0.1, 0.15, 0.65), e2 = blow(u - LAG, 0.08, 0.55), brace = swell(u, 0.32, 0.52, 0.62, SPAN);
-    const long = swell(u, 0, 0.12, 0.35, 0.95), carried = swell(u - LAG * 0.5, 0, 0.1, 0.14, 0.7);
+    const e = swell(u, 0, 0.12, 0.16, 0.65), e2 = blow(u - LAG, 0.1, 0.55), brace = swell(u, 0.32, 0.52, 0.62, SPAN);
+    const long = swell(u, 0, 0.12, 0.35, 0.95), carried = swell(u - LAG * 0.5, 0, 0.16, 0.2, 0.8);
     const snap = blow(u - LAG - 0.03, 0.08, 0.3), whip = swell(u - LAG, 0.2, 0.32, 0.34, 0.6);
     // How much goes through the pair from the struck man to the other.
     const thru = J.first ? -along : along, go = J.first ? -1 : 1, push = clamp(thru, 0.5, 1);
     const lat = side * clamp(Math.abs(across) * 1.4, 0.6, 1);
-    const room = 1 - 0.3 * sat(two);
+    // Three men give less ground than two, and the second blocker has
+    // to stay on the defender.
+    const dbl = sat(two), room = 1 - 0.6 * dbl;
+    if (u < 0.4) {
+      mv = Math.max(mv, ramp(Math.hypot(mx - v0x, my - v0y), 0.8, 3));
+      sp = Math.max(sp, ramp(Math.abs(spinOf(a, b)), 0.8, 2.5));
+    }
+    moved += (mv - moved) * 0.35; spun += (sp - spun) * 0.35;
+    const left = 1 - 0.6 * moved, still = 1 - 0.85 * spun;
     J.on = true;
-    J.w = sat(k * 1.2) * swell(u, 0, 0.06, 0.4, 0.8);
-    J.surge = (P.go * go * push * carried - 0.05 * go * brace) * g;
-    J.sway = P.across * lat * carried * g * room;
+    J.w = sat(k * 1.2) * swell(u, 0, 0.08, 0.4, 0.8);
+    J.surge = (P.go * go * push * carried - 0.05 * go * brace) * g * left * (1 - 0.65 * dbl);
+    J.sway = P.across * lat * carried * g * room * left;
     // The struck man is carried further across than the other.
-    J.twist = -go * 0.4 * lat * blow(u, 0.1, 0.65) * g * room;
-    J.open = (-0.06 * e + 0.07 * swell(u, 0.18, 0.32, 0.36, 0.7)) * g * push;
+    J.twist = -go * P.twist * lat * blow(u, 0.18, 0.7) * g * room * still;
+    J.open = (-0.04 * e + 0.04 * swell(u, 0.18, 0.32, 0.36, 0.7)) * g * push * (1 - dbl);
 
     const H = J.men[J.first], O = J.men[1 - J.first], hs = J.first ? -1 : 1, os = -hs;
     // The struck man is driven in over his feet, spun and dropped.
-    H.pitch = (0.3 * push * e - 0.06 * brace) * h;
+    H.pitch = (0.3 * push * e * (1 - 0.4 * dbl) - 0.06 * brace) * h;
     H.knee = (16 * e + 6 * long) * h;
     H.turn = -go * (0.42 * e + 0.12 * long) * lat * h;
     H.roll = hs * 0.4 * lat * e * h;
     H.nod = (-0.5 * e + 0.2 * whip) * h;
     H.tilt = 0.8 * lat * e * h;
     H.look = -go * 0.3 * lat * long * h;
-    H.slip = 0.12 * lat * e * h;
+    H.slip = 0.05 * lat * e * h * still * room;
     H.fore = 0.1 * push * e * h;
     // The other takes it through him: pads and head knocked back, then
     // he digs in again.
-    O.pitch = (-P.rock * push * e2 + 0.12 * brace) * k;
-    O.knee = (-8 * push * e2 + 8 * brace) * k;
+    O.pitch = (-P.rock * push * e2 * (1 - 0.6 * dbl) + 0.12 * brace) * k;
+    O.knee = (-8 * push * e2 * (1 - 0.5 * dbl) + 8 * brace) * k;
     O.turn = -go * 0.45 * lat * e2 * k * room;
     O.roll = os * 0.36 * lat * e2 * k;
     O.nod = (0.7 * snap - 0.3 * whip) * k;

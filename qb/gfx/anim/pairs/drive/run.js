@@ -5,6 +5,7 @@ import { clamp, lerp, smooth } from "../math.js";
 import { MOVES } from "../runblock/fight/moves.js";
 import { DRIVE, DT, driveOf, kindOf, pickMove } from "./read.js";
 import { drivePile } from "./pile.js";
+import { createSteady } from "./steady.js";
 
 const SURGE = 0, SWAY = 1, SLIP = 2, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
 const KEYS = ["surge", "sway", "slip", "twist", "open"];
@@ -49,14 +50,15 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
   const { hit = 1, gain = 1, wait = 0.05, log = null } = o;
   const now = new Float64Array(N), cur = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
   const X = {
-    now, rock: 0, trade: 0, name: "", side: 1, count: 0, age: 0, breaking: false, drive: D, pile: drivePile(spec),
+    now, rock: 0, trade: 0, name: "", side: 1, count: 0, age: 0, breaking: false, drive: D, pile: drivePile(spec), steady: createSteady(),
     hands: [{ kind: "hold", t: -9, n: 0 }, { kind: "hold", t: -9, n: 0 }],
     step, stop,
   };
   const space = name === "stalk" || name === "screen";
   let t = 0, t0 = 0, span = 0.2, start = 0, last = "", struck = !(hit > 0), held = false, spent = false, broke = 0;
   let then = null, rockAt = -9, rockBy = 0, rockFrom = 0, w = 0, i0 = Math.floor(D.R() * 6);
-  let tradeFrom = 0, tradeBy = 0, tradeAt = 0, tradeT = 0.36;
+  let tradeFrom = 0, tradeBy = 0, tradeAt = 0, tradeT = 0.36, tr = 0, rk = 0;
+  const kept = new Float64Array(N);
 
   // Each exchange works the defender out across the blocker and the next
   // hauls him back. The trade reaches further the way a beat names and
@@ -65,7 +67,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     const L = lev() || 1, way = -L * dir, was = Math.sign(tradeBy);
     const sg = was ? -was : way;
     const lean = 1 + 0.2 * -L * sg * D.side + (told ? 0.2 * sg * way : 0);
-    tradeFrom = X.trade; tradeAt = t; tradeT = clamp(len, 0.36, 0.45);
+    tradeFrom = tr; tradeAt = t; tradeT = clamp(len, 0.36, 0.45);
     tradeBy = sg * clamp(k, 0.85, 1.15) * (0.9 + 0.2 * D.R()) * lean * DRIVE.trade;
   }
 
@@ -97,7 +99,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     goal[SURGE] *= DRIVE.surge;
     goal[SWAY] *= sway;
     t0 = t; span = hitT / 0.62;
-    rockFrom = X.rock; rockAt = t; rockBy = dir * Math.min(ROCK_MOST, Math.max(ROCK * Math.min(1.1, k), Math.abs(M.sway * k)) * sway);
+    rockFrom = rk; rockAt = t; rockBy = dir * Math.min(ROCK_MOST, Math.max(ROCK * Math.min(1.1, k), Math.abs(M.sway * k)) * sway);
     X.side = side;
   }
   function begin(n, dir, k, lead, sway, along) {
@@ -191,11 +193,11 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     else if (X.count && t - tradeAt > tradeT + 0.04) trade(D.ex.dir, false, gain * D.ex.k * DRIVE.run, 0.36);
     X.age = t - start;
     const tw = clamp((t - tradeAt) / tradeT, 0, 1);
-    X.trade = tradeFrom + (tradeBy - tradeFrom) * smooth(tw * (1.4 - 0.4 * tw));
+    tr = tradeFrom + (tradeBy - tradeFrom) * smooth(tw * (1.4 - 0.4 * tw));
     const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
     for (let i = 0; i < N; i++) cur[i] = from[i] + (goal[i] * ease - from[i]) * u;
     const r = (t - rockAt) / ROCK_T;
-    X.rock = rockFrom * (1 - smooth(r / RISE)) + rockBy * (r < RISE ? smooth(r / RISE) : 1 - smooth((r - RISE) / (1 - RISE)));
+    rk = rockFrom * (1 - smooth(r / RISE)) + rockBy * (r < RISE ? smooth(r / RISE) : 1 - smooth((r - RISE) / (1 - RISE)));
 
     // How the fight stands underneath the exchanges.
     if (X.count) w = Math.min(1, w + DT * 4);
@@ -209,12 +211,18 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     now[A + 1] += 6 * l + 2 * st; now[B + 1] += -6 * l + 2 * st;
     now[A + 2] += 0.08 * s; now[B + 2] += 0.1 * s;
     now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);
+    // Thrown about by the simulation, they hold what they had.
+    const keep = X.steady.keep, body = keep + (1 - keep) * 0.08;
+    if (keep < 1) for (let i = 0; i < N; i++) now[i] = kept[i] + (now[i] - kept[i]) * (i < A ? keep : body);
+    kept.set(now);
+    if (keep < 1) { X.trade += (tr - X.trade) * keep; X.rock += (rk - X.rock) * keep; } else { X.trade = tr; X.rock = rk; }
     t += DT;
     return now;
   }
   function stop(k) {
     for (let i = 0; i < N; i++) { now[i] *= 1 - k; cur[i] *= 1 - k; }
-    X.rock *= 1 - k; X.trade *= 1 - k;
+    X.rock *= 1 - k; X.trade *= 1 - k; rk *= 1 - k; tr *= 1 - k;
+    kept.set(now);
   }
   return X;
 }

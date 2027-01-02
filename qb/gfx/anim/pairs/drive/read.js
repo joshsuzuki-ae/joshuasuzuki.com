@@ -40,11 +40,20 @@ export const DRIVE = {
   helper: { given: 1.15, found: 1.05, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   // The jolt through a block the ball carrier piles into (pile.js): its
   // size, the least a back's hit shows, yards the pair is knocked along
-  // and across, radians the far man's pads come up, and the size of what
-  // the struck man himself shows. `back`: yd/s a
+  // and across, radians it is wrung round and the far man's pads come up,
+  // and the size of what the struck man himself shows. `back`: yd/s a
   // block ahead of him loses ground at before the defender is shown
   // driving it there.
-  pile: { on: true, gain: 1, least: 0.8, go: 0.3, across: 0.26, rock: 0.38, struck: 1, back: [0.5, 1.4] },
+  pile: { on: true, gain: 1, least: 0.8, go: 0.24, across: 0.2, twist: 0.16, rock: 0.38, struck: 1, back: [0.5, 1.4] },
+  // Steadiness of a held run block the simulation throws about
+  // (steady.js). `spin` rad/s and `jerk` yd/s of sudden change at which
+  // it begins and is full; seconds it lasts after; share of the
+  // picture's own motion let through each step; rad/s the pair follows
+  // and turns in all; yd/s the defender crosses his blocker.
+  // `wide`, `far`: furthest the second blocker of a double team stands
+  // across and off the defender's chest. `lag`: how far behind his spot
+  // he is carried along, at up to `carry` yd/s.
+  steady: { on: true, spin: [1.3, 2.8], jerk: [1.5, 2.8], hold: 0.6, keep: 0.012, rate: 1.8, most: 2.2, across: 0.35, wide: 0.68, far: 1.02, lag: [0.05, 0.2], carry: 3.5 },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.
@@ -246,7 +255,7 @@ export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 
       let push = now.push;
       if (back) {
         const g = drivenBack(s, f, st);
-        D.back += clamp(g - D.back, -DT * 4, DT * 6);
+        D.back += clamp(g - D.back, -DT * 2.5, DT * 6);
         if (D.back > 0) push += (Math.min(push, -0.9) - push) * D.back;
       }
       const b = beatAt(f, t);

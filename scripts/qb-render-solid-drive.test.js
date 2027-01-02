@@ -12,7 +12,7 @@ const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 const DT = 1 / 60, UP = Math.PI / 2;
 let M, dice;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", pile: "drive/pile.js", reader: "fight/rep/read.js", rec: "replay.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", pile: "drive/pile.js", steady: "drive/steady.js", reader: "fight/rep/read.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", math: "math.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   ({ rng: dice } = M.math);
@@ -377,4 +377,90 @@ test("a run block driven back toward the ball carrier shows the defender winning
   assert.ok(T.back >= 0.5 && T.both === 0, "and on a double team");
   s.bumps.push({ a: "q", b: "a", t0: s.t - 0.25, kind: "pile" });
   assert.equal(M.read.drivenBack(s, f, s.t), 0);
+});
+
+test("a run block the simulation spins round is not whipped further by the picture", () => {
+  const pile = { a: "q", b: "a", t0: 1.5, t1: 1.7, kind: "pile", x: 20, y: 39.6, nx: 0, ny: 1, close: 6, force: 1, da: { vx: 0, vy: -3 }, db: { vx: -1.2, vy: 0.8 }, side: -1 };
+  const run = (bumps, seed, at) => {
+    const g = stage(fightOf(TRADE, { kind: "run", force: 0.95 }), "run"), { a, b } = g.spec.sim;
+    g.spec.seed = seed; g.s.setup.seed = seed;
+    g.s.bumps = bumps.map((r) => ({ ...r, t0: at, t1: at + 0.2 }));
+    g.s.blocks.push({ by: "x", on: "y", t0: 0, t1: null, kind: "climb" });
+    const H = [];
+    let most = 0, c = null;
+    for (let i = 0; i < 200; i++) {
+      g.s.t += DT;
+      // 50 degrees in a fifth of a second, about the middle of the pair.
+      const u = Math.min(1, Math.max(0, (g.s.t - at) / 0.2)), w = u > 0 && u < 1 ? -4.4 : 0, ang = UP - 0.35 - 0.88 * u, r = 0.4 - 0.15 * u;
+      for (const [I, p, sg] of [[g.A, a, -1], [g.B, b, 1]]) {
+        I.x = p.x = 20 + sg * r * Math.cos(ang); I.y = p.y = 40.5 + sg * r * Math.sin(ang);
+        I.vx = p.vx = -sg * r * w * Math.sin(ang); I.vy = p.vy = sg * r * w * Math.cos(ang);
+      }
+      c ||= M.pair.runBlock(g.spec);
+      c.step(g.A, g.B, null);
+      const [P, Q] = c.poses;
+      H.push(Math.atan2(Q.p[1][1] - P.p[1][1], Q.p[1][0] - P.p[1][0]));
+      if (g.s.t > at && g.s.t < at + 0.8) most = Math.max(most, Math.abs(M.math.wrap(H[i] - H[i - 18])));
+    }
+    return (most * 180) / Math.PI;
+  };
+  const all = (on) => {
+    M.read.DRIVE.steady.on = on;
+    try { return [[pile], []].flatMap((bumps) => [[1, 1.5], [2, 1.7], [3, 1.9], [4, 2.1]].map(([seed, at]) => run(bumps, seed, at))); }
+    finally { M.read.DRIVE.steady.on = true; }
+  };
+  const held = all(true), loose = all(false), avg = (L) => L.reduce((x, y) => x + y, 0) / L.length;
+  assert.ok(Math.max(...held) < 45, `${Math.max(...held).toFixed(0)} degrees in 0.3 s`);
+  assert.ok(avg(held) < avg(loose) - 3, `${avg(held).toFixed(0)} degrees against ${avg(loose).toFixed(0)}`);
+  // Left to stand, the blow still turns the pair a little.
+  const g = stage(fightOf(same(1), { kind: "run" }), "run"), J = M.pile.drivePile(g.spec);
+  g.s.bumps = [pile];
+  let tw = 0;
+  for (let i = 0; i < 150; i++) { g.s.t += DT; tw = Math.max(tw, Math.abs(J.step(UP, 0, false).twist)); }
+  assert.ok(tw > 0.05 && tw < 0.25, `${tw} rad of twist`);
+});
+
+test("the second blocker of a double team stays on his man when the pair is shoved", () => {
+  const pile = { a: "q", b: "a", t0: 1.5, t1: 1.7, kind: "pile", nx: 0.3, ny: 1, force: 1, db: { vx: 1, vy: 1 }, side: 1 };
+  const shove = (two) => {
+    const g = stage(fightOf(same(1), { kind: "run" }), "run"), J = M.pile.drivePile(g.spec);
+    g.s.bumps = [pile];
+    let most = 0, hit = 0;
+    for (let i = 0; i < 150; i++) { g.s.t += DT; J.step(UP, two, false); most = Math.max(most, Math.hypot(J.surge, J.sway)); hit = Math.max(hit, J.men[0].pitch); }
+    return { most, hit };
+  };
+  const one = shove(0), two = shove(1);
+  assert.ok(two.most < 0.5 * one.most && two.most < 0.15, `${two.most} yd against ${one.most}`);
+  assert.ok(two.hit > 0.1, "the blow still shows in his pads");
+
+  const f = fightOf(TRADE, { kind: "run" }), s = { t: 1, fights: [f] }, mate = M.mate.createMate();
+  f.help = "c";
+  const T = M.mate.mateTurn(mate, "b", 1, s);
+  // His partner thrown across in front of the defender, or left behind.
+  for (const [by, along] of [[0.3, -1], [0.6, -1.4], [-0.4, -1.6]]) {
+    const [x, y] = M.mate.mateHold(mate, M.mate.mateSpot(T, by, along, 1, 1, [0, 0]), 1, 1);
+    assert.ok(Math.hypot(x, y) <= M.read.DRIVE.steady.far && y <= M.read.DRIVE.steady.wide && y > 0.4);
+  }
+  // A spot that runs off is kept up with.
+  const lag = (on) => {
+    const ox = { x: 0, v: 0 }, oy = { x: 0, v: 0 };
+    let gx = 0, most = 0;
+    M.mate.mateKeep(mate, ox, oy, 0, 0, DT, 1, false);
+    for (let i = 0; i < 40; i++) {
+      if (i > 5 && i < 25) gx += 3 * DT;
+      M.mate.mateKeep(mate, ox, oy, gx, 0, DT, 1, on);
+      ox.x += (gx - ox.x) * 0.1;
+      most = Math.max(most, gx - ox.x);
+    }
+    return most;
+  };
+  assert.ok(lag(true) < 0.6 * lag(false));
+  // And the pair is followed where it was drawn.
+  const gp = new Float64Array(90), q = { fk: { gp }, frame: { x: 10.3, y: 20, face: 0, k: 1 }, owned: 1, over: false, took: { body: { pelvis: [10, 20, 1] } } };
+  for (let i = 0; i < 30; i++) M.mate.mateMoved(mate, q, s, DT, true);
+  assert.ok(Math.abs(mate.hold.sx - 0.3) < 0.01 && Math.abs(mate.hold.sy) < 1e-6);
+  // Without fights he stands where he always did.
+  const plain = M.mate.createMate();
+  M.mate.mateTurn(plain, "b", 1, { t: 1 });
+  assert.deepEqual(M.mate.mateHold(plain, [-1.3, 1.2], 1, 1), [-1.3, 1.2]);
 });

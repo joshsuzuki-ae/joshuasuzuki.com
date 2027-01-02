@@ -245,7 +245,7 @@ export function runBlock(spec) {
   const moves = [];
   const X = driveExchange(spec, () => lev, createExchange, name, R, { hit: taken ? 0 : T.hit * (1 + 0.25 * dealt), gain: T.fight, wait: 0.08, log: moves });
   const room = createRoom(poses[0], poses[1]);
-  const D2 = createTandem(), dseed = tandemSeed(sim ? sim.b.id : String(spec.seed));
+  const turns = [0, 0, 0, 0], D2 = createTandem(), dseed = tandemSeed(sim ? sim.b.id : String(spec.seed));
   // Pairs the quarterback watches from behind work harder across his view.
   const watched = firesOut(s0) || picked || (s0 && screenOf(s0)) ? 1.25 : 1;
   const trades = watched * (name === "stalk" ? 0.4 : line ? 1 : 0.8);
@@ -281,7 +281,7 @@ export function runBlock(spec) {
     step(A, Bm, outcome) {
       if (outcome && !out) leave(A, Bm, outcome);
       const inp = [A, Bm];
-      if (X.pile) X.pile.step(C.axis.x, Q.dbl.x, !!out);
+      if (X.pile) { X.pile.step(C.axis.x, Q.dbl.x, !!out); X.steady.step(A, Bm, X.pile.on && X.pile.u < 0.5 ? 1 : 0, !!out || X.breaking); }
       if (!out) follow(A, Bm); else { ot += DT; X.stop(0.08); for (const o of [C.x, C.y]) { o.v *= 0.93; o.x += o.v * DT; } }
       // Two men on one defender keep the same beat.
       const s = sim && stateOf(spec);
@@ -412,7 +412,8 @@ export function runBlock(spec) {
     C.axis.x = raw + wrap(C.axis.x - raw);
     // Left far behind, it hurries after them.
     const lag = ramp(Math.abs(C.axis.x - raw), 0.5, 1.4);
-    const most = line || held ? 3.5 + 2.5 * lag : 3;
+    let most = line || held ? 3.5 + 2.5 * lag : 3;
+    if (X.steady) most = X.steady.rate(most);
     to(C.axis, raw, line || held ? 8 + 6 * lag : 8); C.axis.v = clamp(C.axis.v, -most, most);
     const F = dir(C.axis.x), gg = clamp(C.vx * F[0] + C.vy * F[1], -3, 3), ga = clamp(-C.vx * F[1] + C.vy * F[0], -4, 4);
     if (first) { C.go.x = gg * 0.5; C.across.x = ga * 0.5; }
@@ -568,8 +569,16 @@ export function runBlock(spec) {
     const real = !!pal && pal !== mate && line && !out;
     const tan = sat(to(Q.tan, real ? 1 : 0, 8)) * ramp(t, 0.25, 0.5);
     // The jolt of a ball carrier piling in, which their own fighting gives way to.
-    const J = X.pile && X.pile.on ? X.pile : null, hush = J ? 1 - 0.5 * J.w : 1, own = (1 - 0.85 * tan) * hush, tj = tan * hush;
-    const dl = D2.lead * tj, dm = D2.mate * tj, db = D2.both * tj, dk = D2.back * tj, alt = dl - dm;
+    const J = X.pile && X.pile.on ? X.pile : null, own = (1 - 0.85 * tan) * (J ? 1 - 0.5 * J.w : 1), tj = tan;
+    // Thrown about, the ground they cover and the turns they take hold.
+    const S = X.steady, ownS = 1 - 0.85 * tan;
+    let dl = D2.lead * tj, dm = D2.mate * tj, db = D2.both * tj, dk = D2.back * tj;
+    if (S) {
+      const tj1 = tan * (J ? 1 - 0.3 * J.w : 1), kp = S.keep;
+      dl = turns[0] += (D2.lead * tj1 - turns[0]) * kp; dm = turns[1] += (D2.mate * tj1 - turns[1]) * kp;
+      db = turns[2] += (D2.both * tj1 - turns[2]) * kp; dk = turns[3] += (D2.back * tj1 - turns[3]) * kp;
+    }
+    const alt = dl - dm;
     const lv = to(Q.lev, lev, 6);
     const flow = to(Q.flow, clamp(C.across.x * play / 2.5, -1, 1.2), 5);
     // Travelling fast, the pair has less to spare for shoving about.
@@ -577,16 +586,16 @@ export function runBlock(spec) {
     // Working across at pace, they surge and stall along the way.
     const work = to(Q.work, out ? 0 : ramp(Math.abs(C.across.x), 1.3, 3), 5), flowWay = C.across.x >= 0 ? 1 : -1;
     const blow = 1 - ramp(t, 0.35, 0.6), G = lerp(K * calm, 1, blow) * unit, KB = lerp(K, 1, blow);
-    const surge = to(Q.surge, V[SURGE] * G * own + (0.1 * dl + 0.06 * dm + 0.14 * db - 0.14 * dk) * unit + to(Q.push, out ? Q.push.x : T.push * unit * ramp(t, 0.2, 1.4) * (1 - sat(Q.room.x)), 6) + (J ? J.surge * unit : 0), 30);
-    const across1 = (V[SWAY] * 0.5 + X.rock * 0.8) * own;
+    const surge = to(Q.surge, V[SURGE] * G * ownS + (0.1 * dl + 0.06 * dm + 0.14 * db - 0.14 * dk) * unit + to(Q.push, out ? Q.push.x : T.push * unit * ramp(t, 0.2, 1.4) * (1 - sat(Q.room.x)), 6) + (J ? J.surge * unit : 0), 30);
+    const across1 = (V[SWAY] * 0.5 + X.rock * 0.8) * ownS;
     const lag = to(Q.lag, X.trade * flowWay * 0.2 * work * unit, 18);
     const sway = to(Q.sway, across1 * G * (1 - 0.3 * two) * lerp(0.55, 1.2, across1 > 0 ? Q.left.x : Q.right.x) - lv * alt * 0.12 * unit + (J ? J.sway * unit : 0), 30) + lag;
-    const twist = to(Q.twist, V[TWIST] * K * calm * solo * own + lv * alt * 0.12 + (J ? J.twist : 0), 30);
-    const open = to(Q.open, V[OPEN] * (0.6 + 0.4 * K) * unit * own + (0.03 * Math.max(0, -alt) - 0.06 * Math.max(0, alt) + 0.02 * dk - 0.03 * tan - 0.03 * Math.abs(X.trade)) * unit + 0.03 * ease + (J ? J.open * unit : 0), 30);
+    let twist = to(Q.twist, V[TWIST] * K * calm * solo * ownS + lv * alt * 0.12 + (J ? J.twist : 0), 30);
+    const open = to(Q.open, V[OPEN] * (0.6 + 0.4 * K) * unit * ownS + (0.03 * Math.max(0, -alt) - 0.06 * Math.max(0, alt) + 0.02 * dk - 0.03 * tan - 0.03 * Math.abs(X.trade)) * unit + 0.03 * ease + (J ? J.open * unit : 0), 30);
     const slipX = to(Q.slip, V[SLIP] * G * solo, 30);
     // Less of it where the exchange itself is already carrying him that way.
     const carried = (slipX - lv * Q.sway.x * 0.3) / (0.15 * unit);
-    const trade = to(Q.trade, X.trade * hush * STAGE.trade * trades * unit * (0.85 + 0.15 * K) * (1 - two) * (1 - 0.5 * sat(carried * Math.sign(X.trade))), 24) * live;
+    const trade = to(Q.trade, X.trade * STAGE.trade * trades * unit * (0.85 + 0.15 * K) * (1 - two) * (1 - 0.5 * sat(carried * Math.sign(X.trade))), 24) * live;
     // Opened to the quarterback's eyes.
     let stage = 0, seen = 0;
     const eye = eye0 && !out ? eyeOf(stateOf(spec), scale, eyeAt) : null;
@@ -596,6 +605,7 @@ export function runBlock(spec) {
     }
     else if (out) stage = Q.stage.x;
     if (first) Q.stage.x = stage;
+    if (S) twist = S.turn(C.axis.x + Q.stage.x, twist);
     const F0 = dir(C.axis.x), L0 = dir(C.axis.x + Math.PI / 2), ax = C.axis.x + to(Q.stage, stage, 7) + twist, F = dir(ax), L = dir(ax + Math.PI / 2);
     // On a double team the defender stands between the two blockers.
     let sh0 = 0, fo0 = 0;
@@ -626,7 +636,8 @@ export function runBlock(spec) {
     }
     if (first) Q.side.x = side;
     // Each exchange works him out past that and back in.
-    const shift = (to(Q.side, side, 20) - lv * trade * (trade > 0 ? 0.8 : 1)) * live;
+    let shift = (to(Q.side, side, 20) - lv * trade * (trade > 0 ? 0.8 : 1)) * live;
+    if (S && !out) shift += S.shift(off1 - lv * half + shift) - (off1 - lv * half + shift);
     if (eye) {
       const ex = c[0] - eye[0], ey = c[1] - eye[1], el = hypot2(ex, ey) || 1, lat = off1 - lv * half + shift;
       const by = ((-ey * (F[0] * gap + L[0] * lat) + ex * (F[1] * gap + L[1] * lat)) / el);
@@ -783,6 +794,13 @@ export function runBlock(spec) {
       const next = clamp(Q.fit.x + move, 0.3, 1.2 * unit);
       move = next - Q.fit.x; Q.fit.x = next;
       men[0].fig.pos = madd(men[0].fig.pos, F, -move / 2); men[1].fig.pos = madd(men[1].fig.pos, F, move / 2);
+      if (S) {
+        const p = men[0].fig.pos, q = men[1].fig.pos, by = S.hips(q[0] - p[0], q[1] - p[1]);
+        if (by) {
+          const hx = (q[0] - p[0]) / 2, hy = (q[1] - p[1]) / 2, cs = Math.cos(by) - 1, sn = Math.sin(by), ex = hx * cs - hy * sn, ey = hx * sn + hy * cs;
+          p[0] -= ex; p[1] -= ey; q[0] += ex; q[1] += ey;
+        }
+      }
       if (first) {
         for (let i = 0; i < 4; i++) {
           for (const m of men) moveTrunk(m.P, m.fig);
