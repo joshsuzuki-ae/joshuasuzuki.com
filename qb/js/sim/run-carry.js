@@ -3,7 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
-import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
+import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, spared, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
 import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
@@ -581,7 +581,7 @@ export function createCarry(state, run) {
     // A man well short of the spot has to run him down: the quickest do.
     if (depth > 8 && ahead < -3) w += 2 + Math.max(0, 10.2 - q.attrs.speed) * 4;
     w += read(d);
-    if (lanesOn(state) && depth < 12) w += inTheWay(state, q, c.x, c.y) * LANES.traffic;
+    if (lanesOn(state) && depth < 12) w += inTheWay(state, q, c.x, c.y) * LANES.traffic + spared(R.lane.read, d);
     if (d.meets) w += 2;
     else if (d.role === "spill") w += 1.5;
     return w + g.range(0, 0.5);
@@ -672,11 +672,12 @@ export function createCarry(state, run) {
   const film = { t: 0, idx: 0, done: false, tackler: hunter ? hunter.id : null, arrivedT: null };
   const view = { rb, t: 0, end: tEnd, left: tEnd, at, tackler: film.tackler, misser: misser ? misser.id : null, spot };
   // He may leave that track for a gap, or be knocked off it (carry-lanes.js).
-  const W = state.solid ? startWay(state, rb, { sEnd: K.ss[N], yards, side, td, read: R.lane.read }) : null;
+  const W = state.solid ? startWay(state, rb, { side, td, read: R.lane.read }) : null;
   const goal = { x: 0, y: 0 };
   const seenAt = { x: 0, y: 0, hx: 0, hy: 1 };
   if (W) {
     view.at = (t, out = seenAt) => wayAt(W, at(t, out), out);
+    view.gap = LANES.gap;
     view.part = (d, q, c) => wayPart(state, W, rb, d, q, c, td ? 9 : view.left);
     view.room = (p, held, foe, room) => wayRoom(state, W, p, held, foe, room, td ? 9 : view.left);
   }
