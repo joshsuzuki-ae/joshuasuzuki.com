@@ -626,11 +626,12 @@ export default function create() {
       }
       lean = lerp(lean, 0.3, gone * 0.8) * lerp(0.4, 1, clear); sink *= 1 - 0.6 * gone; guard *= (1 - 0.8 * gone) * clear; chop *= 1 - gone;
       go(o.lean, lean, 0.1 * quick, dt, fresh);
+      if (duo) go(o.bank, bank * clear, 0.12 * quick, dt, fresh);
       go(o.sink, sink, 0.1, dt, fresh);
       go(o.swing, swing * (1 - 0.6 * gone) * clear, 0.12, dt, fresh);
       go(o.guard, guard, guard > o.guard.x ? 0.06 : mode === CLIMB ? 0.08 : 0.12, dt, fresh);
       go(o.hit, hit * clear, hit > o.hit.x ? 0.05 : 0.12, dt, fresh);
-      go(o.bank, bank * clear * (dbl ? 1 : smooth(0.8, 1.8, room)), 0.12 * quick, dt, fresh);
+      go(o.bank, bank * clear * (dbl ? 1 : smooth(0.8, 1.8, room)), 0.12, dt, fresh);
       go(o.aim, clamp(aim, -0.4, 0.4), t < 0.5 ? 0.06 : 0.12, dt, fresh);
       go(o.look, clamp(look, -0.85, 0.85), 0.1, dt, fresh);
       go(o.chop, chop * clear, 0.12, dt, fresh);
@@ -719,12 +720,17 @@ export default function create() {
       // Kept in front of his chest, in the frame it faces.
       let ahead = ((rx - mx) * Math.sin(yaw) + (rz - mz) * Math.cos(yaw)) / rl, left = ((rx - mx) * Math.cos(yaw) - (rz - mz) * Math.sin(yaw)) / rl;
       ahead = Math.max(ahead, 0.5); left = clamp(left, -0.9, 0.9);
-      if (dbl) left = duo ? clamp(left, -0.9, 0.9) : clamp(left, -0.6, 0.6);
+      if (dbl) left = clamp(left, -0.6, 0.6);
       const nl = hyp(ahead, left); ahead /= nl; left /= nl;
       const cz = (o.fz > 0 ? o.fz / k : (g0[25] + g0[55]) / 2) - 0.06 * o.u, jump = !o.placed;
       o.placed = true;
       go(o.hx, left * far, 0.04, dt, jump); go(o.hz, ahead * far, 0.04, dt, jump); go(o.hy, cz, 0.06, dt, jump);
       go(o.lat, (duo ? 0.16 : dbl ? 0.1 : 0.16) * o.u, 0.08, dt, jump);
+      if (duo) {
+        // Stood round the defender's side, he reaches further across.
+        const l1 = clamp(((rx - mx) * Math.cos(yaw) - (rz - mz) * Math.sin(yaw)) / rl, -0.9, 0.9), a1 = Math.max(0.5, ((rx - mx) * Math.sin(yaw) + (rz - mz) * Math.cos(yaw)) / rl), n1 = hyp(a1, l1);
+        go(o.hx, (l1 / n1) * far, 0.04, dt, jump); go(o.hz, (a1 / n1) * far, 0.04, dt, jump);
+      }
     }
     const cy = Math.cos(yaw), sy = Math.sin(yaw), hl = hyp(o.hx.x, o.hz.x) || 1;
     const rx = mx + o.hx.x * cy + o.hz.x * sy, rz = mz - o.hx.x * sy + o.hz.x * cy;
@@ -764,13 +770,13 @@ export default function create() {
       if (o.on || fresh) hand(o, i, dt, fresh, hk, hx, hy, hz, on, out, bk, grip, most, curl);
       const Hd = C.hands[i], lat = o.lat.x * sg;
       Hd.wx = rx + nz * lat; Hd.wz = rz - nx * lat; Hd.wy = o.hy.x;
+      Hd.k = clamp(o.hands[i].k.x, 0, 1) * ease(o.arms);
+      Hd.py = py; Hd.pz = pz;
       if (duo) {
         // The outside hand works over the defender's shoulder, in view.
         const inner = sg === o.inner, on1 = o.u * fit, fw = inner ? 0 : 0.1 * on1;
         Hd.wx += nx * fw; Hd.wz += nz * fw; Hd.wy += ((inner ? 0 : 0.12) + mateHand(o.M.T, i, inner)) * on1;
       }
-      Hd.k = clamp(o.hands[i].k.x, 0, 1) * ease(o.arms);
-      Hd.py = py; Hd.pz = pz;
     }
     shape(sk, m.run, fk, C);
   }

@@ -6,9 +6,9 @@ import { clamp, ramp, wrap } from "../../math.js";
 // How far across the line of sight the defender's shoulders sit from the
 // blocker's, as a share of half the width of their pads: at least `least`
 // and at most `most`. At 1 half of him is still covered. `turn`: the most
-// a pair is turned off its own line. `trade`: how far each exchange
-// works him out and back across that line.
-export const STAGE = { least: 0.62, most: 0.85, turn: 0.22, trade: 0.2 };
+// a pair is turned off its own line. `trade`: how far either way he
+// is worked out and back across that line.
+export const STAGE = { least: 0.62, most: 0.85, turn: 0.22, trade: 0.15 };
 
 // Where the play is watched from, in the pair's units, or null.
 export function eyeOf(s, scale, out) {

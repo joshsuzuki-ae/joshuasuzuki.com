@@ -21,22 +21,23 @@ export function mateSpot(T, by, along, sd, k, out) {
   const wide = TANDEM.apart * k, round = TANDEM.round * k;
   // His turn drives him in; the first man's leaves him a step off.
   const push = T.mate, give = Math.max(0, T.lead - T.both);
-  let side = Math.max(round, sd * by + wide) + 0.04 * k * give;
-  side = Math.min(side, Math.max(0.75 * k, sd * by + wide));
-  out[0] = clamp(along + (0.16 + 0.18 * push - 0.1 * give - 0.08 * T.back) * k, -1.25 * k, -0.55 * k);
+  const side = Math.max(round, sd * by + wide) + 0.03 * k * give;
+  // Never so near the defender's chest that the two sink together.
+  const room = (TANDEM.room - 0.1 * push + 0.05 * give + 0.05 * T.back) * k, back = Math.sqrt(Math.max(0.2 * k * k, room * room - side * side));
+  out[0] = Math.max(-1.3 * k, Math.min(-back, along + (0.2 + 0.14 * push - 0.05 * give) * k));
   out[1] = sd * side;
   return out;
 }
 
 // Adds his turn to the carriage of his body. `inner`: +1 when his
-// partner is on his left. Fills `out` { lean, low, aim, bank, fwd }.
+// partner is on his left. Fills `out` { lean, low, aim, bank, fwd, side }.
 export function mateShape(T, inner, rel, out) {
   const push = T.mate, give = Math.max(0, T.lead - T.both), alt = push - give;
   out.lean = 0.22 * push - 0.14 * give - 0.1 * T.back;
   out.low = 0.07 * push - 0.03 * T.back;
   out.aim = clamp(rel * 0.6, -0.55, 0.55) + inner * 0.25 * alt;
   out.bank = inner * (0.06 + 0.2 * push - 0.1 * give);
-  out.fwd = 0.13 * push - 0.08 * give - 0.06 * T.back;
+  out.fwd = 0.08 * push - 0.04 * give - 0.04 * T.back;
   out.side = -inner * 0.05 * give + inner * 0.03 * push;
   return out;
 }

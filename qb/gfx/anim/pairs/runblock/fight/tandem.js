@@ -11,8 +11,8 @@ export const TANDEM = {
   // How far the group is turned off the quarterback's line of sight.
   open: 0.4,
   // Shoulders of the two blockers apart, and how far the second stands
-  // round the defender.
-  apart: 0.94, round: 0.5,
+  // round the defender, and how far his hips stay from the defender's chest.
+  apart: 0.92, round: 0.5, room: 1.08,
 };
 
 export const createTandem = () => ({ lead: 0, mate: 0, both: 0, back: 0, n: 0, u: 0, kind: 0 });

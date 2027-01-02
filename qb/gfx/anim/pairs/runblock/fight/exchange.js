@@ -15,8 +15,10 @@ const SETTLE = 0.72;
 // Every exchange also rocks the pair across and back, at least `ROCK`
 // far, so that even a straight shove moves them sideways.
 const ROCK = 0.2, ROCK_T = 0.5;
-// And the defender is worked out across the blocker and hauled back.
-const TRADE_T = 0.56;
+// Under them the defender is worked out across the blocker and hauled
+// back for as long as the hold lasts. Seconds from one side to the other.
+const TRADE_T = 0.36;
+const lot = (n, s) => { const v = Math.sin(n * 12.9898 + s * 78.233) * 43758.5453; return v - Math.floor(v); };
 
 // Fast out, a little past, and back onto the mark.
 function throwTo(u) {
@@ -39,7 +41,8 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     step, stop,
   };
   let t = 0, t0 = 0, span = 0.2, move = null, start = 0, len = 0, answered = true, g = 1, struck = !(hit > 0), tempo = 0.9 + R() * 0.2;
-  let last = "", prev = "", spent = false, rockAt = -9, rockBy = 0, rockFrom = 0, tradeFrom = 0, tradeBy = 0, tradeWay = 1;
+  let last = "", prev = "", spent = false, rockAt = -9, rockBy = 0, rockFrom = 0;
+  let tradeFrom = 0, tradeBy = 0, tradeAt = 0.12, tradeT = TRADE_T, trades = 0;
 
   function aim(D, side, k, hitT) {
     for (let i = 0; i < N; i++) {
@@ -49,7 +52,6 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     }
     t0 = t; span = hitT / 0.62;
     const by = goal[SWAY] || side * 0.01;
-    tradeFrom = X.trade; tradeWay = -tradeWay; tradeBy = tradeWay * Math.min(1.1, k) * (0.85 + 0.3 * R());
     rockFrom = X.rock; rockAt = t; rockBy = Math.sign(by) * Math.max(ROCK * Math.min(1.1, k), Math.abs(by));
     for (let m = 0; m < 2; m++) {
       const h = X.hands[m];
@@ -101,8 +103,17 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
     const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
     for (let i = 0; i < N; i++) now[i] = from[i] + (goal[i] * ease - from[i]) * u;
     const r = (t - rockAt) / ROCK_T;
-    const w = (t - rockAt) / TRADE_T;
-    X.trade = tradeFrom * (1 - smooth(w / 0.4)) + tradeBy * (w < 0.4 ? smooth(w / 0.4) : 1 - smooth((w - 0.4) / 0.6));
+    if (t >= tradeAt) {
+      if (!trades || t - tradeAt >= tradeT) {
+        if (trades) tradeAt += tradeT;
+        tradeFrom = tradeBy; trades++;
+        tradeBy = (trades & 1 ? -1 : 1) * Math.min(1.1, gain) * (0.8 + 0.35 * lot(trades, tempo));
+        tradeT = TRADE_T * tempo * (0.85 + 0.3 * lot(trades + 50, tempo));
+      }
+      // Quicker going out than settling in.
+      const w = (t - tradeAt) / tradeT;
+      X.trade = tradeFrom + (tradeBy - tradeFrom) * smooth(w * (1.4 - 0.4 * w));
+    }
     X.rock = rockFrom * (1 - smooth(r / 0.35)) + rockBy * (r < 0.35 ? smooth(r / 0.35) : 1 - smooth((r - 0.35) / 0.65));
     t += DT;
     return now;

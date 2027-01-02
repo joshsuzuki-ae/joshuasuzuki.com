@@ -39,7 +39,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
     // Crossing over, the trailing foot may land across his middle.
     const across = sp > 0.3 ? (-(vx) * fy + vy * fx) / sp : 0;
     const cross = o.cross || work > 0.3 ? sat((Math.abs(across) - 0.4) / 0.3) * sat((sp - 0.8) / 1.2) : 0;
-    v = clamp(v, lerp(0.09, -0.16, cross) * k, (0.46 + more) * k);
+    v = clamp(v, lerp(0.09, -0.16 - 0.1 * work, cross) * k, (0.46 + more) * k);
     cx = ax + fx * u - fy * v * f.S.sg; cy = ay + fy * u + fx * v * f.S.sg;
     if (o.others) for (const n of o.others) {
       const dx = cx - n[0], dy = cy - n[1], d = hypot2(dx, dy);
@@ -82,7 +82,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
       // A foot the fight has carried over into the other man's ground steps back.
       const over = W ? Math.max(0, (f.x - W[0]) * W[2] + (f.y - W[1]) * W[3] - 0.06 * k) : 0;
       // One left far behind is picked up before the leg stretches.
-      const gone = o.held ? Math.max(0, hypot2(f.x - bx, f.y - by) - 0.56 * k) : 0;
+      const gone = o.held ? Math.max(0, hypot2(f.x - bx, f.y - by) - 0.5 * k) : 0;
       return hypot2(cx - f.x, cy - f.y) + Math.abs(wrap(yaw + f.S.sg * splay - f.yaw)) * 0.12 + (over > 0 ? 0.2 * k + over * 2 : 0) + gone * 3;
     };
     const e0 = err(feet[0]), e1 = err(feet[1]), far = Math.max(e0, e1);
@@ -106,12 +106,12 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
           f.bias = (f.bias > 0 ? -1 : 1) * a * (0.8 + R() * 0.6); f.side = (R() - 0.4) * a * 0.7;
         }
         f.fx = f.x; f.fy = f.y; f.y0 = f.yaw; f.t = 0;
-        const d0 = lerp(dur * (o.tempo || 1), lerp(0.24, 0.2, o.work || 0), run);
+        const d0 = lerp(dur * (o.tempo || 1), lerp(0.24, 0.19, o.work || 0), run);
         aim(f, bx, by, vx, vy, d0, o, run);
         f.tx = cx; f.ty = cy;
         const len = hypot2(cx - f.x, cy - f.y);
-        f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.16), 0.1 + len * lerp(0.2, lerp(0.13, 0.11, o.work || 0), run)), 0.14, 0.34);
-        f.lift = lift * k * (0.85 + R() * 0.3) * (1 + 0.4 * sat(len / 0.6) + 0.9 * run + 0.4 * (o.work || 0));
+        f.dur = clamp(Math.max(d0 * (0.92 + R() * 0.16), 0.1 + len * lerp(0.2, lerp(0.13, 0.1, o.work || 0), run)), 0.14, 0.34);
+        f.lift = lift * k * (0.85 + R() * 0.3) * (1 + 0.4 * sat(len / 0.6) + 0.9 * run + 0.7 * (o.work || 0));
         // A crossing foot swings round in front of the planted one.
         const g = feet[i ^ 1], mx = (f.x + cx) / 2 - g.gx, my = (f.y + cy) / 2 - g.gy;
         f.bow = (o.cross || o.work > 0.3) && hypot2(mx, my) < 0.3 * k ? 0.14 * k : 0;
@@ -136,7 +136,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
         if (f.t >= 1) { f.x = x = f.tx; f.y = y = f.ty; f.z0 = 0; f.rest = 0; z = floor; st.landed = f.S.i; }
       } else { f.rest += DT; if (f.z0 > 1e-3) { f.z0 *= 0.8; z += f.z0; } }
       // Never left further behind than a leg reaches.
-      const lim = (o.drag || 0.7) * k + 0.3 * run * k, dx = x - bx, dy = y - by, d = hypot2(dx, dy);
+      const lim = (o.drag || 0.7) * k + (o.held ? 0.08 : 0.3) * run * k, dx = x - bx, dy = y - by, d = hypot2(dx, dy);
       if (d > lim) { x = bx + (dx / d) * lim; y = by + (dy / d) * lim; if (f.t >= 1) { f.x = x; f.y = y; } }
       f.gx = x; f.gy = y;
       const behind = (bx - x) * Math.cos(f.yaw) + (by - y) * Math.sin(f.yaw);
