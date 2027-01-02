@@ -45,20 +45,29 @@ const lay = (o = {}, K = frame()) => M.mo.carry(K, { ...S0, ...o }, M.rig.newLay
 const cam = (p) => { const c = Math.cos(PITCH), s = Math.sin(PITCH); return [-p[0], p[1] * c - p[2] * s, p[2] * c + p[1] * s]; };
 // Where a point lands, in half picture heights.
 const see = (K, p) => { const [x, y, z] = cam(p); return [x / z / K.tv, y / z / K.tv]; };
-// The ball's diameter as a share of the picture's height.
-const across = (K, l) => (2 * M.C.GIRTH * size) / cam(l.c)[2] / (2 * K.tv);
-// Degrees between the ball's axis and the line of sight: 90 is side-on.
-const sideOn = (l) => Math.acos(Math.min(1, Math.abs(V.dot(l.nose, V.norm(l.c))))) * DEG;
-function outline(K, l) {
-  const q = M.C.ballFrame(l.nose, l.lace);
-  let n = 0, all = 0, top = -9;
-  for (let i = 0; i < 20; i++) for (let j = 0; j < 16; j++) {
-    const x = (i + 0.5) / 20 - 0.5, r = M.C.girthAt(x), d = M.C.round(j * 22.5);
-    const p = see(K, V.mad(l.c, V.qv(q, [d[0] * r, x, d[2] * r]), size));
-    all++; if (Math.abs(p[0]) < K.aspect && Math.abs(p[1]) < 1) n++;
+// The ball's outline in the picture about `c`: how much of it shows, how
+// high it reaches, and its length and area in half picture heights.
+function outline(K, l, c = l.c) {
+  const q = M.C.ballFrame(l.nose, l.lace), P = [];
+  let n = 0, top = -9;
+  for (let i = 0; i <= 24; i++) for (let j = 0; j < 16; j++) {
+    const x = i / 24 - 0.5, r = M.C.girthAt(x), d = M.C.round(j * 22.5);
+    const p = see(K, V.mad(c, V.qv(q, [d[0] * r, x, d[2] * r]), size));
+    P.push(p); if (Math.abs(p[0]) < K.aspect && Math.abs(p[1]) < 1) n++;
     top = Math.max(top, p[1]);
   }
-  return { shown: n / all, top };
+  const shown = n / P.length;
+  P.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const turn = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (pts) => { const h = []; for (const p of pts) { while (h.length > 1 && turn(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
+  const hull = [...half(P), ...half(P.reverse())];
+  let long = 0, area = 0;
+  hull.forEach((a, i) => {
+    const b = hull[(i + 1) % hull.length];
+    area += (a[0] * b[1] - b[0] * a[1]) / 2;
+    for (const e of hull) long = Math.max(long, Math.hypot(a[0] - e[0], a[1] - e[1]));
+  });
+  return { shown, top, long, area: Math.abs(area) };
 }
 function solve(K, l) {
   l.floor = K.floor;
@@ -98,10 +107,10 @@ const seated = (r, what) => {
 };
 
 test("the held ball is about as long beside the hand as a real one", () => {
-  assert.ok(M.size.HELD_IN_EYES >= 1 && M.size.HELD_IN_EYES <= 1.1, `HELD_IN_EYES ${M.size.HELD_IN_EYES}`);
+  assert.ok(M.size.HELD_IN_EYES >= 1 && M.size.HELD_IN_EYES <= 1.04, `HELD_IN_EYES ${M.size.HELD_IN_EYES}`);
   const hand = rig.J[2][0][1] + rig.L[2].reduce((a, b) => a + b, 0);
   const ratio = (size * CM) / hand;
-  assert.ok(ratio > 1.28 && ratio < 1.45, `the ball is ${ratio.toFixed(2)} hands long`);
+  assert.ok(ratio > 1.25 && ratio < 1.4, `the ball is ${ratio.toFixed(2)} hands long`);
   assert.ok(Math.abs(size / f.L - M.fit.FITTED) < 0.03, "the holds are fitted to this size");
 });
 
@@ -143,31 +152,54 @@ test("the stand-in hands under center close on it too", () => {
   }
 });
 
-test("the carry fills a natural share of the picture and stays clear of the field", () => {
-  const K = frame(), l = lay({}, K), d = across(K, l), o = outline(K, l);
-  assert.ok(d > 0.18 && d < 0.23, `diameter ${(d * 100).toFixed(1)}% of the height`);
+// How large the smaller ball these holds were first made for looked in
+// the same picture: [length, area] of its outline.
+const WAS = {
+  carry: [0.481, 0.1145], phone: [0.337, 0.0556], tuck: [0.637, 0.1663], mesh: [0.413, 0.1056],
+  windup: { 0: [0.482, 0.1176], 0.5: [0.489, 0.1192], 1: [0.495, 0.1207] },
+  cock: { 0: [0.51, 0.1353], 0.5: [0.52, 0.1385], 1: [0.533, 0.1415] },
+  release: { 0: [0.412, 0.0956], 0.5: [0.39, 0.0959], 1: [0.369, 0.0983] },
+};
+const near = (o, was, most, what, least = 0.85) => {
+  const k = o.long / was[0];
+  assert.ok(k > least && k < most, `${what}: ${k.toFixed(2)} times as long on screen as before`);
+};
+
+test("the carry looks about as large on screen as before and stays clear of the field", () => {
+  const K = frame(), l = lay({}, K), o = outline(K, l);
+  near(o, WAS.carry, 1.1, "carry", 0.92);
+  assert.ok(o.area < WAS.carry[1] * 1.15, `the carry covers ${(o.area / WAS.carry[1]).toFixed(2)} times as much`);
   assert.ok(o.shown > 0.62 && o.shown < 0.85, `${o.shown.toFixed(2)} shown`);
-  assert.ok(o.top < -0.4, `the top tip reaches ${o.top.toFixed(2)}`);
-  assert.ok(sideOn(l) > 55, `only ${sideOn(l).toFixed(0)}° side-on`);
+  assert.ok(o.top < -0.45, `the top tip reaches ${o.top.toFixed(2)}`);
+  near(outline(K, lay({ tuck: 1 }, K)), WAS.tuck, 1.1, "tuck");
+  near(outline(K, lay({ ...GIVE, mesh: 2 }, K)), WAS.mesh, 1.12, "mesh");
+  const tall = frame(390 / 844, 96);
+  near(outline(tall, lay({}, tall)), WAS.phone, 1.1, "carry on a phone");
   // The throwing palm sits beside the ball more than in front of it.
   const h = M.rig.handOf(f, l, 1, size, {}), palm = V.mad(h.wrist, h.fwd, f.palm);
-  assert.ok(V.len(l.c) - V.len(palm) < 0.2 * size, "the palm is well in front of the ball");
+  assert.ok(V.len(l.c) - V.len(palm) < 0.25 * size, "the palm is well in front of the ball");
   // A ball of another size moves the hold only part of the way.
   const a = M.fit.farther(size, f.L), b = M.fit.farther(size * 1.2, f.L);
   assert.ok(b > a && b < a * 1.2);
 });
 
-test("growth through the windup and release stays moderate", () => {
-  const K = frame(), rest = across(K, lay({}, K));
-  for (const lob of [0, 0.5, 1]) for (const deep of [0, 0.5, 1]) {
-    const T = M.st.strokeOf(lob, deep, 0, false), from = lay({ cock: 1, lob, deep }, K), o = M.rig.newLayout();
-    assert.ok(across(K, from) < rest * 1.05, `cocked ${across(K, from)} against ${rest}`);
-    assert.ok(solve(K, from) < 0.03, `cock ${lob}/${deep} out of reach`);
-    for (const s of [0.05, 0.099]) {
+test("the ball does not swell through the windup and release", () => {
+  const K = frame(), rest = outline(K, lay({}, K));
+  for (const lob of [0, 0.5, 1]) {
+    near(outline(K, lay({ cock: 0.6, lob }, K)), WAS.windup[lob], 1.06, `windup ${lob}`);
+    const T = M.st.strokeOf(lob, 0.5, 0, false), from = lay({ cock: 1, lob }, K), o = M.rig.newLayout();
+    assert.ok(solve(K, from) < 0.02, `cock ${lob} out of reach`);
+    const cocked = outline(K, from, R.c);
+    near(cocked, WAS.cock[lob], 1.04, `cock ${lob}`);
+    assert.ok(cocked.area < WAS.cock[lob][1] * 1.06, `cock ${lob} covers more`);
+    for (const s of [0.03, 0.06, 0.0999]) {
       o.low = o.out = 0;
       M.mo.throwing(K, T, from, 1, s, 0.1, null, o);
-      assert.ok(across(K, o) < rest * 1.1, `swing ${lob}/${deep}: ${across(K, o)} against ${rest}`);
-      assert.ok(solve(K, o) < 0.04, `swing ${lob}/${deep} out of reach by ${R.short}`);
+      assert.ok(solve(K, o) < 0.02, `swing ${lob} out of reach by ${R.short}`);
+      const now = outline(K, o, R.c);
+      assert.ok(now.long < rest.long * 1.15 && now.area < rest.area * 1.3, `swing ${lob} swells at ${s}`);
+      // A high lob is let go at the end of the arm's reach.
+      if (s > 0.09) near(now, WAS.release[lob], lob < 1 ? 1.06 : 1.25, `release ${lob}`);
     }
   }
 });

@@ -53,7 +53,7 @@ export function createTurnedFake(F, hit, pull) {
       const a = O.aim, side = Math.abs(a), O2 = OFFER[a < 0 ? -1 : 1], stick = a < 0 ? V.tall * side : 0;
       const wide = lerp(1, 0.8, V.tall) * lerp(1, 0.75, stick);
       const much = O.size < 0 ? 1 : O.size, B = BELLY.at;
-      const out = mix(B, [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.04, side)], much);
+      const out = mix(B, [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.06, side)], much);
       const fed = [out[0] * 0.96, out[1] + 0.05 * much, out[2] + 0.06 * much];
       const top = P.go + P.reach, seatAt = Math.min(P.go, pull);
       const K = [[hit, meet], [seatAt, BELLY.at]];

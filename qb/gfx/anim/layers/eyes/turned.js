@@ -7,7 +7,6 @@ import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 import { qv, qa, UP } from "../../vec.js";
 import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf } from "../../turn/track.js";
 import { REST_PITCH } from "./view.js";
-import { MESH_REACH } from "./ball-size.js";
 
 // When the ball goes out to the back and comes home. In the gun he is
 // beside the quarterback at the snap and soon ahead, so it goes out as
@@ -22,7 +21,7 @@ const turnV = (v, q) => { const r = qv(q, v); v[0] = r[0]; v[1] = r[1]; v[2] = r
 // Moves a keyed hold out toward the back. `aim` -1 left .. 1 right.
 export function offerSpot(aim, feed) {
   const a = Math.abs(aim);
-  return [(aim < 0 ? 0.5 : 0.78) * aim, 0.04 + 0.05 * feed - 0.03 * a, (0.1 + 0.08 * feed - 0.06 * a) * MESH_REACH];
+  return [(aim < 0 ? 0.5 : 0.78) * aim, 0.04 + 0.05 * feed - 0.03 * a, 0.1 + 0.08 * feed - 0.06 * a];
 }
 export function offerPose(o, aim, feed) {
   const q = qa(UP, -0.28 * aim);

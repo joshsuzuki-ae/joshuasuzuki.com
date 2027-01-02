@@ -38,29 +38,29 @@ export function key(k, G = k.grip || GRIP) {
 // under it, the long axis mostly across.
 export const MEET = key({
   at: [0.06, -0.8, 1.0], grip: TAKING,
-  nose: [-0.72, -0.47, 0.5], over: [-0.72, 0.66, 0.28],
+  nose: [-0.68, -0.47, 0.55], over: [-0.72, 0.66, 0.28],
   hang: [[0.5, -0.8, -0.3], [-0.25, -0.95, -0.15]], curl: [0.1, 0.15], lean: 0.2,
 });
 
 // Pulled in toward the belly.
 export const PULL = key({
-  at: [0.16, -0.9, 0.92], grip: DRAWING,
-  nose: [-0.45, -0.8, 0.35], over: [-0.9, 0.35, 0.12],
+  at: [0.16, -0.92, 0.9], grip: DRAWING,
+  nose: [-0.45, -0.75, 0.45], over: [-0.9, 0.35, 0.12],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
 
 // On its way up to the chest, in the carry's own grip and near its
 // attitude, turned a little with his shoulders as on the drop.
 export const GATHER = key({
-  at: [0.33, -0.875, 1.0], curl: CARRY.curl,
-  nose: [-0.21, -0.975, -0.05], over: [-0.98, 0, -0.16],
+  at: [0.33, -0.89, 1.05], curl: CARRY.curl,
+  nose: [-0.21, -0.975, 0.08], over: [-0.97, 0, -0.22],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });
 
 // Held at the belly before and after a fake.
 export const BELLY = key({
-  at: [0.08, -0.88, 0.96], grip: OFFERING,
-  nose: [0.1, -0.98, 0.12], over: [-0.95, 0.05, 0.25],
+  at: [0.08, -0.88, 0.95], grip: OFFERING,
+  nose: [0.1, -0.95, 0.25], over: [-0.95, 0.05, 0.25],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
 
@@ -68,20 +68,20 @@ export const BELLY = key({
 // broadside between the hands.
 export const OFFER = {
   1: key({
-    at: [0.86, -0.85, 1.0], grip: grip({ at: -0.15, turn: -112, reach: 1.05 }, { at: 0.06, round: 246, turn: 114, reach: 1.12 }),
-    nose: [-0.32, -0.94, 0.08], over: [-0.88, 0.28, 0.35],
+    at: [0.88, -0.85, 1.0], grip: grip({ at: -0.15, turn: -112, reach: 1.05 }, { at: 0.06, round: 246, turn: 114, reach: 1.12 }),
+    nose: [-0.32, -0.93, 0.17], over: [-0.88, 0.28, 0.35],
     hang: [[0.75, -0.62, -0.25], [0.05, -0.9, -0.42]], twist: -0.5, lean: 0.2,
   }),
   "-1": key({
-    at: [-0.8, -0.85, 1.0], grip: OFFERING,
-    nose: [0.45, -0.89, 0.04], over: [-0.82, -0.42, 0.4],
+    at: [-0.82, -0.85, 1.0], grip: OFFERING,
+    nose: [0.45, -0.88, 0.12], over: [-0.82, -0.42, 0.4],
     hang: [[-0.05, -0.9, -0.42], [-0.75, -0.62, -0.25]], twist: 0.5, lean: 0.2,
   }),
 };
 
 // Held out straight ahead, the ball standing between the hands.
 export const AHEAD = key({
-  at: [0.04, -0.72, 1.12], grip: OFFERING,
-  nose: [0.05, -0.99, 0.1], over: [-0.95, 0.02, 0.28],
+  at: [0.04, -0.7, 1.2], grip: OFFERING,
+  nose: [0.05, -0.97, 0.22], over: [-0.95, 0.02, 0.28],
   hang: [[0.5, -0.82, -0.3], [-0.45, -0.84, -0.3]], twist: 0, lean: 0.22,
 });

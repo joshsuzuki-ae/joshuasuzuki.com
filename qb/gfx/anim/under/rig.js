@@ -56,7 +56,7 @@ const round = (a, b, ra, rb, nose, r, t) => square(nose, qv(qa(nose, -r * (1 - t
 // Between two holds. `t` moves the ball and the shoulders, `turn` turns
 // the ball and `g` moves the hands over it. Hands on the ball ride round
 // with it; the laces may roll on their own inside them.
-export function mixHold(f, a, b, t, g = t, roll = null, size = 0.33, turn = g, spin = null) {
+export function mixHold(f, a, b, t, g = t, roll = null, size = 0.32, turn = g, spin = null) {
   const nose = swing(a.nose, b.nose, turn);
   const lace = round(a, b, a.lace, b.lace, nose, roll === null ? rollOf(a, b) : roll, turn);
   const sa = sideOf(a), sb = sideOf(b);
@@ -155,7 +155,7 @@ export const createBody = (sk) => ({ sk, pose: newPose(sk), fk: makeFK(), c: [0,
 // Poses body R in hold `h`. `src` is the posed body underneath, or null.
 // `keep` (0..1) leaves the trunk and wrists as `src` has them; `exact`
 // (0..1) fades every joint over to `src`; with `stay` the ball keeps to `h`.
-export function pose(f, R, h, X, floor, { src = null, keep = 0, exact = 0, free = 0, size = 0.33, stay = false } = {}) {
+export function pose(f, R, h, X, floor, { src = null, keep = 0, exact = 0, free = 0, size = 0.32, stay = false } = {}) {
   const { sk, pose: p, fk } = R;
   if (src) copy(p, src.pose);
   else { for (let i = 0; i < NB; i++) put4(p.q, i * 4, [0, 0, 0, 1]); put3(p.p, 0, [0, 0, 0]); }

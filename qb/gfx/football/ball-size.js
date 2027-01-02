@@ -8,7 +8,7 @@ export const TRUE_LENGTH = 0.31;
 // outside, and seen from the quarterback's own eyes.
 export const HELD = 1;
 // From the eyes a little over, to match the model's long hands.
-export const HELD_IN_EYES = 1.07;
+export const HELD_IN_EYES = 1.04;
 
 // How large the body seen from inside is drawn (EYES.size in anim/core.js).
 export const EYES_BODY = 0.8;

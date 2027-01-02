@@ -219,7 +219,9 @@ function thumbGap(rig, kind, K, l) {
 
 test("the thumbs stay clear of each other through the gather and in the carry", () => {
   const rig = M.H.handRig(Object.values(head.grips)[0]);
-  for (const [K, least] of [[frame(), 5], [frame(390 / 844, PITCH, 96), 3]]) {
+  // Gaps in the picture shrink as far as the hold is carried further off.
+  const shrunk = Math.min(1, 1.09 / frame().far);
+  for (const [K, least] of [[frame(), 5 * shrunk], [frame(390 / 844, PITCH, 96), 3 * shrunk]]) {
     for (let since = 0.04; since < 0.5; since += 0.03) {
       const gap = thumbGap(rig, "hand", K, lay({ t: S0.snap + since }, K));
       assert.ok(gap > least, `thumbs ${gap.toFixed(1)} apart ${since.toFixed(2)} s after the catch at ${K.aspect.toFixed(2)}`);

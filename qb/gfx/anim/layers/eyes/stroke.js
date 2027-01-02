@@ -73,18 +73,18 @@ function build(lob, depth, run, hit) {
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);
   const off = wide > 0 ? { at: mix(B.off.at, WIDE.at, wide), fwd: n(mix(B.off.fwd, WIDE.fwd, wide)), palm: n(mix(B.off.palm, WIDE.palm, wide)), down: mix(B.off.down, WIDE.down, wide) } : B.off;
   return {
-    stroke: true, high, dip: 0.01 + 0.02 * depth + 0.03 * slot,
+    stroke: true, dip: 0.01 + 0.02 * depth + 0.03 * slot,
     reach: { ...REACHING, at: [-0.12 - 0.08 * depth, -0.84 + 0.04 * high + 0.02 * depth, 1.16 + 0.04 * depth] },
     draw: { ...DRAWING, at: draw },
     cock: {
       ...base.cock, at: cock,
-      ...facing(mix([-0.6, -0.78, -0.08], [-0.58, -0.8, -0.16], high), B.cock.r, mix([-0.82, 0.12, -0.55], [-0.8, 0.16, -0.57], high)),
+      ...facing(mix([-0.6, -0.78, 0.05], [-0.58, -0.8, -0.05], high), B.cock.r, mix([-0.7, 0.2, -0.68], [-0.68, 0.25, -0.7], high)),
       free: { ...DRAWING, at: draw },
-      body: [-0.18, 0.02, 0.08],
+      body: [-0.1, 0.02, 0],
       twist: lerp(-0.35, -0.42, depth), lean: lerp(0.06, -0.04, depth),
     },
     over,
-    let: { ...base.let, at: rel, ...facing(nose, B.let.r, [-0.92, -0.38, -0.08]), lean: lerp(0.16, 0.08, high), twist: lerp(0.45, 0.4, high) },
+    let: { ...base.let, at: rel, ...facing(nose, B.let.r, [-0.91, -0.41, 0]), lean: lerp(0.16, 0.08, high), twist: lerp(0.45, 0.4, high) },
     after,
     end: { ...base.end, twist: lerp(0.4, 0.6, depth), roll: lerp(-0.05, -0.14, depth), lean: lerp(0.28, 0.2, high), hang: mix([1.1, 0.8, 0.3], base.end.hang, Math.max(touch, hit ? 0.8 : 0)) },
     off,
