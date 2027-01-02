@@ -37,6 +37,7 @@ import { avoidPocket } from "./route-avoid.js";
 import { fakeLanes } from "./fake-lane.js";
 import { pickWindow } from "./route-run.js";
 import { feelPush, markStep } from "./route-run.js";
+import { planClear, liftClear, layClear } from "./presnap-clear.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -1233,6 +1234,7 @@ function startMotion(state) {
   const path = motionPath(state, p, type);
   state.motion = { id: p.id, type, path, idx: 0, from: { x: p.x, y: p.y }, dir: p.x < state.ballX ? 1 : -1, t0: state.t, done: false };
   p.status = "motion";
+  if (onNewClock(state.dropKey, state.playDef || CONCEPTS[state.concept])) planClear(state, p, state.motion);
   // Lock: the man defender travels with him. Bump: they pass him off by the
   // numbers, which makes man look like zone. A shift resets everybody.
   const follower = type === "shift" ? null : state.defense.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === p.id);
@@ -2859,6 +2861,7 @@ function updateMotion(state, dt) {
     if (!left) finishMotion(state);
     return;
   }
+  if (m.clear) liftClear(p, m);
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
   const stopHere = last || (m.type === "return" && m.idx === 0);
@@ -4581,6 +4584,7 @@ function presnapStep(state, dt) {
       const m = state.motion;
       const pPrevFace = p.facing;
       integrate(p, dt);
+      if (m.clear) layClear(p, m, dt);
       const wp = m.path[m.idx];
       const last = m.idx === m.path.length - 1;
       const dEnd = hypot(wp.x - p.x, wp.y - p.y);
