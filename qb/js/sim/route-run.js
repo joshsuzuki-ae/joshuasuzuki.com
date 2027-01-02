@@ -18,7 +18,7 @@ import { FIELD_WIDTH, END_LINE_OPP, CENTER_X } from "./field.js";
 import { moveDir, brake, speedOf, timeToCover, curveS0, S0_OVER_TOP } from "./players.js";
 import { createRng } from "./rng.js";
 import { ROUTES, ROUTE_DEPTH, buildRoutePath } from "./routes.js";
-import { ORDER, orderRoutes, matesNear, orderOn } from "./route-order.js";
+import { ORDER, orderRoutes, matesNear, orderOn, slideRoom } from "./route-order.js";
 
 export const RUN = {
   start: [0.2, 0.38], // seconds from the snap to his first step
@@ -1543,9 +1543,10 @@ function rebase(round, from, to, moved) {
 }
 
 // Settled, he slides across toward x and holds his depth.
-export function settleSlide(r, x, dt) {
+export function settleSlide(r, x, dt, state = null) {
   const run = r.route.run;
   if (run.sitY == null) run.sitY = Math.min(r.y, top());
+  if (state && state.solid && ORDER.on) x = slideRoom(state, r, x);
   // Worked back off the sideline, he doesn't slide out to it again.
   if (run.wall === "back") x = r.x < CENTER_X ? Math.max(x, r.settleX) : Math.min(x, r.settleX);
   const dx = x - r.x;

@@ -17,6 +17,7 @@ export const ORDER = {
   under: 1.6, // and a flat route going under a teammate
   mesh: 1.5, // yards the high mesh crosser runs over the low one
   spot: 2.6, // yards between two finishes
+  slide: 2.2, // yards a settled man keeps off a teammate he slides toward
   lane: 3.2, // yards between two men running the same way
   twin: 4, // and when motion put one of them on the other's route
   most: 3, // furthest a finish or lane moves
@@ -645,6 +646,30 @@ export function matesNear(state, r) {
     }
   }
   return out;
+}
+
+// How far across a settled man may slide toward x before he crowds a
+// teammate sitting there or about to.
+export function slideRoom(state, r, x) {
+  const way = x > r.x ? 1 : -1;
+  let most = Math.abs(x - r.x);
+  if (most < 1e-6) return x;
+  for (const o of state.receivers) {
+    if (o === r || !o.route || !o.route.run || o.route.run.left) continue;
+    let ox = o.x;
+    let oy = o.y;
+    if (o.status !== "settled") {
+      const L = lastLeg(o);
+      if (!L.end || L.wall || gap(o.x, o.y, L.bx, L.by) > 6) continue;
+      ox = L.bx;
+      oy = L.by;
+    }
+    const dy = Math.abs(oy - r.y);
+    const ahead = (ox - r.x) * way;
+    if (dy >= ORDER.slide || ahead <= 0) continue;
+    most = Math.min(most, Math.max(0, ahead - Math.sqrt(ORDER.slide * ORDER.slide - dy * dy)));
+  }
+  return r.x + way * most;
 }
 
 // He runs on from a window he meant to sit in: round any teammate in the way.
