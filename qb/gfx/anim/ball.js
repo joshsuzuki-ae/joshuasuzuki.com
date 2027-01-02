@@ -18,6 +18,7 @@ import { createCatch } from "../football/catch.js";
 import { createExchange } from "../football/exchange.js";
 import { createFumble } from "../football/fumble.js";
 import { createLoose } from "../football/loose-stage.js";
+import { deflectCatch, deflectLoose } from "./layers/deflect/ball.js";
 import { createKicks } from "../football/kick.js";
 import { createBallLook, loadBallLook } from "../football/look.js";
 import { progressed } from "../render/progress.js";
@@ -58,7 +59,7 @@ export function viewOf(camera, pxH = 720) {
 // f: the frame. d: what core.update(f) returned. view: viewOf().
 export function createBallMotion({ eyesBall = 0.78, kicks = createKicks() } = {}) {
   const settle = turningSettle(createSettle());
-  const center = createCenterSnap(), hands = createHands(), catching = createCatch(), swap = createExchange(), fumble = createFumble(), loose = createLoose();
+  const center = createCenterSnap(), hands = createHands(), catching = deflectCatch(createCatch()), swap = createExchange(), fumble = createFumble(), loose = deflectLoose(createLoose());
   const replayed = createReplayed(fumble);
   let now = 0, last = null, play = null, clockWas = 0, preWas = false, tapeWas = false, stepWas = 1 / 60;
   let spot = null, shot = null, came = null;
