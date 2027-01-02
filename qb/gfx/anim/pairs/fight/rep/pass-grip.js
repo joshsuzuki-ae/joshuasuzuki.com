@@ -69,7 +69,9 @@ function onMate(h, M, so, most, slide) {
   T.atTo(C0, M.p[4], M.q[4], CEN[sg > 0 ? 0 : 1], M.k);
   T.qrotTo(D0, CQ, T.subTo(D0, so, C0));
   const l = len(D0) || 1;
-  const ta = clamp(Math.atan2(D0[0] * sg, D0[2]) + 0.25 + slide * 0.3, -0.3, 1.9), te = clamp(Math.asin(clamp(D0[1] / l, -1, 1)) * 0.5 + 0.25 + slide * 0.3, -0.4, 0.9);
+  // Crowded against him, the hand takes hold further round and lower.
+  const cr = sat((0.62 * M.k - l) / (0.25 * M.k));
+  const ta = clamp(Math.atan2(D0[0] * sg, D0[2]) + 0.25 + slide * 0.3 + 0.7 * cr, -0.3, 1.9), te = clamp(Math.asin(clamp(D0[1] / l, -1, 1)) * 0.5 + 0.25 + slide * 0.3 - 0.5 * cr, -0.6, 0.9);
   if (!h.hasM || sg !== h.mSg) { h.mAz = ta; h.mEl = te; } else { h.mAz += (ta - h.mAz) * 0.25; h.mEl += (te - h.mEl) * 0.25; }
   h.mSg = sg; h.hasM = true;
   onShell(h.mAt, h.mN, M, sg, h.mAz, h.mEl, LIFT);
@@ -77,6 +79,15 @@ function onMate(h, M, so, most, slide) {
 }
 // How far short of the helper a hand from `so` would fall.
 export function mateShort(h, M, so, most) { return onMate(h, M, so, most, 0); }
+
+// Keeps a hand at least `least` off its shoulder, easing it out and down
+// the closer it comes, so that the arm never folds through itself.
+function clear(at, so, fw, lat, least, k) {
+  const near = T.sub(at, so), nl = len(near);
+  if (nl >= least) return at;
+  const c = (least - nl) / k;
+  return T.madd(so, T.norm(T.madd(T.madd(T.madd(near, fw, 1.5 * c), lat, 1.2 * c), UP, -0.6 * c), fw), least);
+}
 
 const ARM = { at: null, q: null, pole: null, soft: 0.06, limit: 1.3 };
 
@@ -140,14 +151,9 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
     }
   } else { h.arcW.x = h.arcW.v = 0; to(h.mate, 0, 12); at = rest.at; n = rest.n; f = rest.f; pole = rest.p; curl = 0.45; }
 
-  const near = T.sub(at, so), nl = len(near), least = 0.24 * k;
-  if (nl < least) at = T.madd(so, T.norm(T.madd(T.madd(near, fw, 0.3 * (least - nl) / k), lat, 0.5 * (least - nl) / k)), least);
+  const least = 0.28 * k;
+  at = clear(at, so, fw, lat, least, k);
   const q = handFrame(S, T.norm(T.reject(f, n), UP), n);
-  const ax = T.norm(T.sub(at, so));
-  let pl = T.reject(pole, ax);
-  if (h.pole) { const was = T.reject(h.pole, ax); pl = norm(T.add(was, T.clampLen(T.sub(T.norm(T.madd(pl, was, 0.3)), was), 0.1)), pole); }
-  else pl = norm(pl, pole);
-  h.pole = pl;
   h.q = h.q ? slerp(h.q, q, 0.35) : q;
   // Only the sharpest corners are taken off, so the palm keeps to the body.
   const rel = T.qrot(T.qi(P.q[4]), T.sub(at, P.p[4]));
@@ -160,6 +166,17 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
   const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 4.6 * k * DT;
   if (sv > top) { const f2 = top / sv; set3(WAS, sx, sy, sz); for (let i = 0; i < 3; i++) { h.sp[i].x = WAS[i] + (h.sp[i].x - WAS[i]) * f2; h.sp[i].v *= f2; } }
   T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(h.sp[0].x, h.sp[1].x, h.sp[2].x)));
+  const held = clear(goal, so, fw, lat, least * 0.95, k);
+  set3(goal, held[0], held[1], held[2]);
+  // The elbow swings round the line the arm is solved along, no faster
+  // than a shoulder turns.
+  const ax = T.norm(T.sub(T.madd(goal, T.qrot(h.q, S.palmAt), -k), so), fw);
+  let pl = T.reject(pole, ax);
+  if (h.pole) {
+    const was = T.norm(T.reject(h.pole, ax), T.norm(pl, pole)), aim = T.norm(T.madd(pl, was, 0.3), was);
+    pl = norm(T.reject(T.add(was, T.clampLen(T.sub(aim, was), 0.1)), ax), was);
+  } else pl = norm(pl, pole);
+  h.pole = pl;
   ARM.at = goal; ARM.q = h.q; ARM.pole = h.pole;
   setArm(P, S, ARM);
   const ax2 = T.norm(T.sub(P.p[S.hand], P.p[S.arm.b])), r0 = T.reject(T.qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = T.reject(T.qrot(P.q[S.arm.a], S.arm.H), ax2);
