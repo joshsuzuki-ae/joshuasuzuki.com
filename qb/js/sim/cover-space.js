@@ -98,6 +98,10 @@ export const SPACE = {
     hold: 0.28, // seconds his hands stay on
     by: 1.2, // seconds after the snap by which he gives it up
   },
+  // A man defender whose man has run out of room at the sideline.
+  outlet: {
+    on: true,
+  },
   hips: {
     fast: 5.0, // yd/s from which he turns
     off: 1.5, // radians off his chest from which he does
@@ -1127,6 +1131,15 @@ export function spaceAll(state, dt) {
       B.pop();
     }
   }
+}
+
+// Where r will pull up, once he is braking for the sideline or working back
+// off it; otherwise null. Anyone covering him can see that much.
+export function outletEnd(r) {
+  const run = r.route ? r.route.run : null;
+  if (!run || !run.wall || run.left || r.status !== "route" || !SPACE.outlet.on) return null;
+  const end = run.legs[run.legs.length - 1];
+  return end && end.wall ? end : null;
 }
 
 // ------------------------------------------------------------ chase
