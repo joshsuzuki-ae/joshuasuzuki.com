@@ -142,9 +142,9 @@ export const FLIGHT_BODY = {
   // and a free rusher takes a ball that would still graze his.
   screenChase: 5.5, // yd/s/s a rusher turns after the catch with
   screenPace: 7, // yd/s he chases it at
-  screenClear: 0.18, // yards of daylight wanted over his helmet
+  screenClear: 0.24, // yards of daylight wanted over his helmet
   screenWide: 0.1, // yards beside it inside which he is minded
-  screenMore: 0.5, // and more for each second of flight
+  screenMore: 0.8, // and more for each second of flight
   screenLate: 0.03, // share of that flight later that it may pass him
   screenLast: 0.6, // yards short of the catch that he still lifts over one
   screenLift: 0.45, // most the catch height is raised for it
