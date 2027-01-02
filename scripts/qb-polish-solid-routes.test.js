@@ -9,6 +9,7 @@ import { ORDER, firstOf } from "../qb/js/sim/route-order.js";
 import { ROUTES_RULE } from "../qb/js/sim/solid-routes.js";
 import { FREE, drillSpot } from "../qb/js/sim/route-free.js";
 import { CLEAR } from "../qb/js/sim/presnap-clear.js";
+import { ROOM } from "../qb/js/sim/backfield-room.js";
 import { createPair, clearPair, settlePair } from "../qb/js/sim/solid-rules.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
@@ -306,4 +307,48 @@ test("the motion man goes round a teammate without changing timing or where anyo
   assert.ok(now.cleared && now.g > 0.7 && was.g < 0.5, `${now.g} yd from him, was ${was.g}`);
   assert.equal(now.t, was.t);
   assert.deepEqual(now.at, was.at);
+});
+
+test("on a read under center the quarterback lets the jet man cross before going back to the mesh", () => {
+  const run = (concept, dir) => {
+    const s = createSnap(setup({ seed: 11, knobs: KNOBS, los: 35, dir, formation: "iPro", concept, coverage: "cover3", motion: { type: "jet" }, snapCount: 1 }));
+    command(s, { type: "set" });
+    for (let n = 0; n < 500 && !readyToSnap(s); n++) step(s);
+    command(s, { type: "snap" });
+    assert.ok(s.snapInMotion && s.mesh);
+    const p = s.byId[s.motion.id];
+    let slow = 99;
+    let near = 99;
+    until(s, s.mesh.at, () => {
+      if (s.t < 0.7) slow = Math.min(slow, p.vx * s.motion.dir);
+      near = Math.min(near, gap(p, s.qb));
+    });
+    const mesh = gap(s.byId[s.mesh.rb], s.qb);
+    until(s, s.mesh.at + 0.2);
+    return { slow, near, mesh, given: s.mesh.given };
+  };
+  for (const [concept, dir] of [["rpo", 1], ["rpoSlants", -1], ["zoneRead", 1]]) {
+    const now = run(concept, dir);
+    assert.ok(now.slow > 5 && now.near > 0.75, `${concept}: ${now.slow} yd/s, ${now.near} yd off him`);
+    assert.ok(now.mesh < 1.05 && now.given, `${concept}: the back takes it ${now.mesh} yd off him`);
+  }
+  assert.ok(off(ROOM.jet, () => run("rpo", 1)).slow < 4);
+});
+
+test("on a read out of the I the fullback goes round the quarterback", () => {
+  const run = (concept, dir) => {
+    const s = snap({ seed: 11, knobs: KNOBS, dir, formation: "iPro", concept, coverage: "cover3" });
+    const f = s.byId.o_F;
+    let near = 99;
+    until(s, s.mesh.at, () => (near = Math.min(near, gap(f, s.qb))));
+    const mesh = gap(s.byId[s.mesh.rb], s.qb);
+    until(s, s.mesh.at + 0.2);
+    assert.ok(mesh < 1.05 && s.mesh.given, `${concept}: the back takes it ${mesh} yd off him`);
+    return near;
+  };
+  for (const [concept, dir] of [["rpo", 1], ["rpoSlants", -1], ["zoneRead", 1]]) {
+    const near = run(concept, dir);
+    assert.ok(near > 0.95, `${concept}: ${near} yd off him`);
+  }
+  assert.ok(off(ROOM.rpo, () => run("rpo", 1)) < 0.8);
 });

@@ -988,6 +988,7 @@ export const TRAFFIC = {
   turn: 1.6, // times his usual turn while he does
   check: 0.7, // share of his pace kept when there is no way round
   every: 3, // steps between looks for a body to bend round, and between spreads
+  overrun: 0.3, // yards past a pair making way on a shovel at which it turns back
   // Pursuit.
   fan: 1.5, // yards beside the first pursuer's line the next ones take
   fanFrom: [3, 9], // yards from the carrier over which that opens up
@@ -1621,6 +1622,29 @@ export function slideBy(state, d, c, dt) {
   return true;
 }
 
+// On a shovel each held pair makes way for the carrier to one side, chosen
+// once (aside() in line-engine.js). When he is going to cross beyond it on
+// that side, it turns back the other way and doesn't slide along with him.
+function turnBack(state, c) {
+  const P = state.rpoRun;
+  const F = P && P.front;
+  if (!F || F.lane == null || T.overrun < 0 || c.id !== P.flip) return;
+  const up = Math.max(c.vy, 3);
+  for (const f of F.foes) {
+    if (!f.way || f.turned) continue;
+    const d = state.byId[f.id];
+    const rs = d.rush;
+    if (!rs || rs.keepTo === undefined || rs.phase !== "engaged" || state.t >= rs.keepTo || c.y > d.y + 0.8) continue;
+    const b = state.byId[f.by];
+    const x1 = c.x + c.vx * clamp((b.y - c.y) / up, 0, 0.6);
+    const x2 = c.x + c.vx * clamp((d.y - c.y) / up, 0, 0.8);
+    if ((d.x - x2) * f.way < -T.overrun && (b.x - x1) * f.way < 0) {
+      f.way = -f.way;
+      f.turned = true;
+    }
+  }
+}
+
 // ------------------------------------------------------------ each step
 
 export function carryLaneStep(state, dt, how) {
@@ -1633,5 +1657,6 @@ export function carryLaneStep(state, dt, how) {
   if (how !== "play" || state.phase !== "yac" || !due(state.t, dt)) return;
   const c = state.byId[state.carrier];
   if (!trafficOn(state, c) || !c.carry.own) return;
+  turnBack(state, c);
   if (T.space > 0) spreadOut(state, c, dt * T.every);
 }
