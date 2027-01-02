@@ -217,19 +217,31 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   const give = mate ? F.give * 0.5 : 0, top = topOf(p) - (mate ? F.duck : 0), crown = F.crown || 0;
   const r = bulkOf(p).r * F.torso + F.ball - give, hr = F.helmet + F.ball + crown * 0.5 - give * 0.5, hz = top - F.helmet + crown * 0.5;
   const w = Math.abs(off);
-  if (w > Math.max(r, hr)) return false;
-  const z = heightAt(b, t), neck = top - F.neck, rel = Math.max(4, vh - va);
+  // Where the simulation has a defender carry his helmet ahead of him.
+  const rush = !!p.rush && p.rush.phase !== "dropped";
+  const fore = mate || !(F.fore > 0) ? 0 : rush ? Math.min(0.4, (F.foreRush || 0) + (F.foreRun || 0) * Math.hypot(vx, vy)) : F.fore;
+  const across = fore > 0 ? (Math.sin(p.facing || 0) * ux - Math.cos(p.facing || 0) * uy) * fore : 0;
+  if (w > Math.max(r, hr) + Math.abs(across)) return false;
+  const z = heightAt(b, t), rel = Math.max(4, vh - va);
+  const vz = (b.vz0 || 0) - GRAVITY * t, v2 = rel * rel + vz * vz;
   let e = Infinity, part = "";
-  if (w < r) {
-    const in0 = t - Math.sqrt(r * r - w * w) / rel, z0 = heightAt(b, in0);
-    if (z0 <= neck && z0 >= F.low) { part = "body"; e = in0; }
-  }
-  // Nearest the falling line comes to the middle of his helmet.
-  const vz = (b.vz0 || 0) - GRAVITY * t, v2 = rel * rel + vz * vz, dz = z - hz, mid = -(dz * vz) / v2;
-  const d2 = w * w + dz * dz - mid * mid * v2;
-  if (d2 < hr * hr) {
-    const h0 = t + mid - Math.sqrt((hr * hr - d2) / v2);
-    if (h0 < e) { part = "helmet"; e = h0; }
+  const sweep = (w, r, neck, wh, hz) => {
+    if (w < r) {
+      const in0 = t - Math.sqrt(r * r - w * w) / rel, z0 = heightAt(b, in0);
+      if (in0 < e && z0 <= neck && z0 >= F.low) { part = "body"; e = in0; }
+    }
+    // Nearest the falling line comes to the middle of his helmet.
+    const dz = z - hz, mid = -(dz * vz) / v2;
+    const d2 = wh * wh + dz * dz - mid * mid * v2;
+    if (d2 < hr * hr) {
+      const h0 = t + mid - Math.sqrt((hr * hr - d2) / v2);
+      if (h0 < e) { part = "helmet"; e = h0; }
+    }
+  };
+  if (w <= Math.max(r, hr)) sweep(w, r, top - F.neck, w, hz);
+  if (across) {
+    const drop = rush ? 0 : F.foreDrop || 0;
+    sweep(Math.abs(off + across * (F.foreChest ?? 0.6)), bulkOf(p).r * F.torso * (F.foreWide ?? 0.8) + F.ball, top - drop - F.neck, Math.abs(off + across), hz - drop);
   }
   if (!part) return false;
   if (e > end) return false;
