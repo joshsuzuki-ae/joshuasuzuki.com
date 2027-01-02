@@ -1,0 +1,27 @@
+// Small facts the result card and the breakdown read off a finished snap.
+import { num, manOf } from "./result-words.js";
+
+// When he pressed throw: the time the grade holds against a read's moment.
+// Null on a snap kept without it (menus/finals.js rebuilds one from the grade).
+export const pressedAt = (ti) => (ti && !ti.throwaway && num(ti.commandT) ? ti.commandT : null);
+
+// The teammate who caught a ball meant for another man, or null.
+export function otherCatcher(s, r) {
+  const ti = s && s.throwInfo;
+  if (!ti || ti.throwaway || !ti.targetId || !r || r.kind !== "complete" || !r.catcher || r.catcher === ti.targetId) return null;
+  const p = manOf(s, r.catcher);
+  return p && p.label && p.side !== "D" ? p : null;
+}
+
+// The breakdown's line for that catch, where the table marks the man thrown to.
+export function otherCatchNote(s, r) {
+  const p = otherCatcher(s, r);
+  const to = p && manOf(s, s.throwInfo.targetId);
+  return to && to.label ? `${p.label} caught the ball thrown to ${to.label}.` : "";
+}
+
+// Whether a throw to `id` is the shovel's underhand flip (engine.js throwTo).
+export function isShovel(s, id) {
+  const p = manOf(s, id);
+  return !!(p && s.drop && s.drop.shovel && p.routeKey === "shovel");
+}
