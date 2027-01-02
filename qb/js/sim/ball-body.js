@@ -887,6 +887,7 @@ function touched(state, b, s) {
   }
   closeReaches(state);
   state.ballTouch = { t, by: p.id, kind, x, y, z, part, with: null, force, out, lane: true };
+  if (!m) state.ballTouch.mate = true;
   b.x = x; b.y = y; b.z = z;
   if (b.touched) b.touched.push(p.id);
   return { kind: res, by: m ? p.id : null };
