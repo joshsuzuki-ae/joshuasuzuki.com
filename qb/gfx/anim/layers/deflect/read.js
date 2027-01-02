@@ -1,11 +1,11 @@
 // What the simulation says about hands and bodies in a passing lane, read
 // at the moment being drawn. Shared by the deflect layer, the drawn ball
 // and reach.js.
-import { isSolid, reachAt, touchAt, fightAt } from "../../solid-read.js";
+import { isSolid, reachAt, touchAt, fightAt, bulkOf } from "../../solid-read.js";
 import { blockAt } from "../../sim-read.js";
 import { ballHeightAt } from "../../../../js/sim/ball.js";
-import { FLIGHT_BODY } from "../../../../js/sim/ball-body.js";
-import { LOOSE, lagOf, shownAt, passedAt, waitOf, mayWait } from "../../../../js/gameday/solid-loose.js";
+import { FLIGHT_BODY, topOf } from "../../../../js/sim/ball-body.js";
+import { LOOSE, lagOf, shownAt, waitOf } from "../../../../js/gameday/solid-loose.js";
 import { arcLift } from "../../../football/lift.js";
 
 export const DEFLECT = {
@@ -104,7 +104,7 @@ export function aimOf(s, rec, isTouch, scale, o) {
     // Wound up for: the ball is still to come from the passer.
     const q = s.qb, dx = q ? rec.x - q.x : 0, dy = q ? rec.y - q.y : 1, n = Math.hypot(dx, dy) || 1;
     const q0 = s.throwQueue, e = q0 && Number.isFinite(q0.releaseT) ? rec.t - q0.releaseT : 0.15;
-    o.t = rec.t + shownAt(e, LOOSE.lag) - e; o.e = 0; o.hit = false;
+    o.t = rec.t + (e > 0 ? shownAt(e, 1, LOOSE.lag) - e : 0); o.e = 0; o.hit = false;
     o.pt[0] = rec.x; o.pt[1] = rec.y; o.pt[2] = rec.z * (scale || 1);
     o.vel[0] = (dx / n) * 22; o.vel[1] = (dy / n) * 22; o.vel[2] = 2;
     return o;
@@ -113,9 +113,8 @@ export function aimOf(s, rec, isTouch, scale, o) {
   if (isTouch) { o.e = rec.t - b.releaseT; o.t = rec.t + waitOf(s, rec); o.hit = true; }
   else {
     meeting(b, rec, o, s.t);
-    const lag = lagOf(s, b);
     x = o.x; y = o.y; z = o.z;
-    o.t = b.releaseT + (o.hit ? reachShown(rec, o.e, lag) : passedAt(o.e, b.T, lag));
+    o.t = b.releaseT + shownAt(o.e, b.T, lagOf(s, b));
   }
   const at = b.releaseT + o.e;
   o.pt[0] = x; o.pt[1] = y; o.pt[2] = drawnZ(b, z, at, scale);
@@ -138,11 +137,13 @@ export function meeting(b, r, o = {}, now = Infinity) {
   const hr = (r.hand === "both" ? FLIGHT_BODY.hands : FLIGHT_BODY.hand) + FLIGHT_BODY.ball * 0.5;
   // A reach begun in the wind-up is placed on the first step of flight.
   const placed = r.t0 >= b.releaseT || now > b.releaseT + 0.01;
-  o.hit = placed && d2 < hr * hr && Math.abs(a) < 0.06;
+  // (A tape has the answer already.)
+  o.hit = typeof r.hit === "boolean" ? r.hit : placed && d2 < hr * hr && Math.abs(a) < 0.06;
   o.off = Math.sqrt(d2);
   if (o.hit) {
-    // (Once met, the record sits on the meeting itself.)
-    const m = d2 < 1e-8 && r.hit === true ? e : clamp(e + a - Math.sqrt((hr * hr - d2) / v2), 0, b.T);
+    // (Once met, or where the hand is kept on the line, the record sits
+    // on the meeting itself.)
+    const m = r.hit === true || FLIGHT_BODY.settle !== undefined ? e : clamp(e + a - Math.sqrt((hr * hr - d2) / v2), 0, b.T);
     o.e = m; o.x = b.from.x + vx * m; o.y = b.from.y + vy * m; o.z = heightAt(b, m);
   } else { o.e = e; o.x = r.x; o.y = r.y; o.z = r.z; }
   return o;
@@ -166,6 +167,49 @@ export function hitReach(s, t) {
   return best;
 }
 
-// When a reach that meets the ball is shown doing so, in seconds after
-// release.
-export const reachShown = (r, e, lag) => (mayWait(r.kind, r.hand === "both" ? "hands" : "hand") ? shownAt(e, lag) : e);
+// The touch in the lane a tape holds ahead of `t`, or null.
+export function touchAhead(s, t) {
+  const k = s.ballTouch, b = s.ball;
+  return k && k.lane && b.state === "air" && k.t > t && k.t >= b.releaseT && Number.isFinite(k.t + k.x + k.y + k.z) ? k : null;
+}
+
+// Whether the ball is about to strike the body of `p`, who stands at
+// (x, y) moving at (vx, vy) `now` seconds into the flight. Fills o with
+// { e, part } and returns true when it will within `ahead` seconds.
+const M1 = {};
+export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
+  const b = s.ball, F = FLIGHT_BODY;
+  if (b.throwaway || p === s.qb || p.id === b.targetId || p.down > 0) return false;
+  const dx = b.target.x - b.from.x, dy = b.target.y - b.from.y, len = Math.hypot(dx, dy) || 1, vh = len / b.T, ux = dx / len, uy = dy / len;
+  const rx = x - b.from.x, ry = y - b.from.y, al = rx * ux + ry * uy, va = vx * ux + vy * uy;
+  const t = (al - va * now) / Math.max(4, vh - va);
+  if (t < now - 0.02 || t > now + ahead) return false;
+  const L = s.reaches;
+  if (L) for (let i = L.length - 1; i >= 0; i--) {
+    const r = L[i];
+    if (r.id !== p.id || r.t0 > s.t + 1e-6 || r.t < b.releaseT) continue;
+    // The catch has him, or his hands get there first.
+    if (!inLane(r)) return false;
+    if (r.hit !== false && r.t <= b.releaseT + t && meeting(b, r, M1, s.t).hit) return false;
+  }
+  const mate = p.side === "O";
+  if (mate && b.lane && b.lane.flip) return false;
+  const end = b.T - (mate || F.bodyYd === undefined ? F.last : Math.min(F.last, F.bodyYd / Math.max(1, vh)));
+  if (t - 0.03 > end || t < F.first) return false;
+  const left = t - now, off = (ry + vy * left) * ux - (rx + vx * left) * uy;
+  const give = mate ? F.give * 0.5 : 0, top = topOf(p) - (mate ? F.duck : 0), crown = F.crown || 0;
+  const r = bulkOf(p).r * F.torso + F.ball - give, hr = F.helmet + F.ball + crown * 0.5 - give * 0.5, hz = top - F.helmet + crown * 0.5;
+  const w = Math.abs(off);
+  if (w > Math.max(r, hr)) return false;
+  const z = heightAt(b, t), neck = top - F.neck;
+  let e, part;
+  if (z <= neck && z >= F.low && w < r) { part = "body"; e = t - Math.sqrt(r * r - w * w) / vh; }
+  else {
+    const d2 = w * w + (z - hz) * (z - hz);
+    if (d2 >= hr * hr) return false;
+    part = "helmet"; e = t - Math.sqrt(hr * hr - d2) / vh;
+  }
+  if (e > end) return false;
+  o.e = Math.max(F.first, e); o.part = part;
+  return true;
+}

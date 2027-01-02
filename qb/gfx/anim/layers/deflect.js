@@ -1,16 +1,32 @@
 // Hands up in a passing lane, and the touch that decides a throw.
 // Reads s.reaches ("bat", "lane") and s.ballTouch with `lane`.
 // See index.js for the hooks a layer may have.
-import { deflects, laneTouch, reachOf, anyLane, thrown } from "./deflect/read.js";
-import { createDeflect, begin, stop, stepDeflect, poseDeflect, holds, holdDeflect } from "./deflect/pose.js";
+import { deflects, laneTouch, touchAhead, reachOf, anyLane, thrown, strikes } from "./deflect/read.js";
+import { ballHeightAt } from "../../../js/sim/ball.js";
+import { createDeflect, foresee, begin, stop, stepDeflect, poseDeflect, holds, holdDeflect } from "./deflect/pose.js";
 
 export default function create() {
-  let live = false, touch = null, now = 0, was = NaN, told = NaN, still = 0, of = null;
+  let live = false, air = false, ahead = null, touch = null, now = 0, was = NaN, told = NaN, still = 0, of = null;
+
+  const B0 = {}, K0 = { t: 0, x: 0, y: 0, z: 0, part: "", kind: "body", lane: true, out: null };
+
+  // What is about to meet this man, where that can be told.
+  function coming(s, m, r) {
+    const b = s.ball;
+    if (ahead) return ahead.by === m.id && ahead.t - now < (r ? 1 : 0.25) && !(r && (ahead.part === "hand" || ahead.part === "hands")) ? ahead : null;
+    if (s.ballTouch && s.ballTouch.t > s.t) return null;
+    const p = m.it.p;
+    if (!strikes(s, p, p.x, p.y, p.vx || 0, p.vy || 0, s.t - b.releaseT, 0.2, B0)) return null;
+    const t = b.releaseT + B0.e;
+    const k = B0.e / b.T;
+    K0.t = t; K0.x = b.from.x + (b.target.x - b.from.x) * k; K0.y = b.from.y + (b.target.y - b.from.y) * k; K0.z = ballHeightAt(b, B0.e); K0.part = B0.part;
+    return K0;
+  }
 
   return {
     frame(F, dt, cut) {
       const s = F.play, b = s.ball;
-      live = false; touch = null;
+      live = air = false; touch = ahead = null;
       if (!deflects(s) || !b || s.phase === "presnap" || !(thrown(s) || (b.state === "held" && anyLane(s)))) { was = NaN; return; }
       const lead = F.loose ? 0 : F.ctx.lead || 0, tail = s.incompleteTail;
       let t = s.t + lead;
@@ -31,7 +47,9 @@ export default function create() {
       } else { told = t; still = 0; }
       was = now = t; of = s.offense;
       touch = laneTouch(s, Math.max(now, s.t));
-      live = !!touch || anyLane(s);
+      air = b.state === "air" && thrown(s) && !touch;
+      ahead = air ? touchAhead(s, s.t) : null;
+      live = air || !!touch || anyLane(s);
     },
 
     intent(m, F, dt, cut) {
@@ -42,7 +60,13 @@ export default function create() {
       if (I.eyes || m.it.p === s.qb) return;
       const k = touch && touch.by === m.id ? touch : null;
       let r = reachOf(s, m.id, Math.max(now, s.t));
-      if (D && D.on) {
+      const soon = air && !k ? coming(s, m, r) : null;
+      if (soon && !(D && D.on && D.mode !== "go" && !D.ahead)) {
+        D = m.deflect ||= createDeflect();
+        if (!D.on && r) begin(D, m, F, r, null, now, cut);
+        D.dt = dt || 0;
+        foresee(D, m, F, soon, now, cut);
+      } else if (D && D.on) {
         // A later reach of his takes over once this one is past.
         if (r && r !== D.r && !k && D.u > 0.1 && r.t > now && r.t0 > D.r?.t0) begin(D, m, F, r, null, now, cut);
       } else {

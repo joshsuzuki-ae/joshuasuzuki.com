@@ -63,7 +63,7 @@ const keyOf = (s) => (thrown(s) ? s.ball.releaseT : -1);
 export function begin(D, m, F, r, k, now, cut = false) {
   const s = F.play, I = m.intent, rec = k || r;
   stop(D, m);
-  D.on = true; D.cut = cut; D.r = r; D.k = k; D.key = keyOf(s); D.of = s.offense; D.quit = 0;
+  D.on = true; D.ahead = false; D.cut = cut; D.r = r; D.k = k; D.key = keyOf(s); D.of = s.offense; D.quit = 0;
   place(D, s, rec, !!k, F.scale || 1);
   D.part = k ? k.part || "hand" : "";
   D.hit = !!k;
@@ -76,6 +76,12 @@ export function begin(D, m, F, r, k, now, cut = false) {
   const o = D.trunk; o.twist = o.pitch = o.roll = o.hips = o.lift = o.knee = 0; o.shift[0] = o.shift[1] = o.shift[2] = 0;
   D.size = (BALL * (F.ballK || 1) * 0.72) / m.frame.k;
 
+  choose(D, m, r, k, now);
+}
+
+function choose(D, m, r, k, now) {
+  const I = m.intent, o = D.trunk;
+  D.hand = r ? r.hand : "";
   // Which hands.
   const left = Math.max(0, D.t - now), px = I.x + I.vx * left, py = I.y + I.vy * left;
   const dx = (D.pt[0] - px) / m.frame.k, dy = (D.pt[1] - py) / m.frame.k, off = Math.hypot(dx, dy);
@@ -95,6 +101,16 @@ export function begin(D, m, F, r, k, now, cut = false) {
   o.leg = D.one === 0 ? 1 : 0;
 }
 
+// A touch still to come, known ahead or foreseen on his body. `k` is a
+// stand-in { t, x, y, z, part, kind }.
+export function foresee(D, m, F, k, now, cut) {
+  const s = F.play;
+  if (!D.on) { begin(D, m, F, null, k, now, cut); D.k = null; D.hit = false; }
+  else place(D, s, k, true, F.scale || 1, D.ahead ? damp(0.03, D.dt) : 1);
+  D.ahead = true; D.lapse = 0; D.part = k.part; D.will = true;
+  if ((k.part === "helmet" || k.part === "body") && D.hands < 0.3) D.style = "struck";
+}
+
 // Before he is animated. `k`: the touch, once it is his.
 export function stepDeflect(D, m, F, k, now, dt, cut) {
   const s = F.play, I = m.intent, b = s.ball, sc = m.frame.k;
@@ -106,8 +122,20 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
   if (k && !D.k) {
     D.k = k; D.hit = true; D.part = k.part || "hand";
     if (k.part === "helmet" || k.part === "body") { if (D.hands < 0.3) D.style = "struck"; }
+    else if (D.style === "struck" && D.r) choose(D, m, D.r, k, now);
+    D.ahead = false;
     place(D, s, k, true, F.scale || 1);
+  } else if (!D.k && D.ahead) {
+    // Foreseen and not come: it went by.
+    D.lapse += dt;
+    if (D.lapse > 0.05 || now > D.t + 0.08 || b.state !== "air") {
+      if (!D.r) { stop(D, m); return; }
+      D.ahead = false; D.part = ""; D.meets = false; choose(D, m, D.r, null, now);
+      if (now >= D.t) { D.quit = 0.05; D.t = now; D.will = false; }
+    }
   } else if (!D.k && D.r && D.mode === "go" && !D.quit) {
+    // He has changed his mind about which hands.
+    if (D.r.hand !== D.hand && D.hands < 0.6 && now < D.t - 0.12) choose(D, m, D.r, null, now);
     // Called off: the ball went elsewhere, or never came.
     const off = (D.key >= 0 && b.state !== "air") || (D.r.t1 != null && D.r.t1 <= D.r.t + 1e-6 && now >= D.r.t1) || (D.key < 0 && D.r.hit === false && now >= D.r.t1 - 0.15 && !s.throwQueue && !s.tape);
     if (off && now < D.t - 0.05) { D.quit = Math.max(0.05, D.hands); D.t = now; D.will = false; }
@@ -418,11 +446,12 @@ function look(D, m, F, pose, dt) {
 export function poseDeflect(D, m, F, dt) {
   const { sk, fk, pose } = m, z = sizeOf(sk), A = z.arm, u = D.u;
   if (D.style === "struck") {
-    if (D.k && !D.set) {
-      const S = shapeOf(m, D.shape), r = 0.32 * BALL * (F.scale || 1);
-      const q = strike(S, D.pt, norm(D.vel, [0, 1, 0]), r, D.part === "helmet" ? "helmet" : "body");
+    if ((D.k || D.ahead) && !D.set) {
+      const S = shapeOf(m, D.shape), r = 0.32 * BALL * (F.scale || 1), I = m.intent, left = Math.max(0, -u);
+      const go = [I.vx * left, I.vy * left, 0];
+      const q = add(strike(S, sub(D.pt, go), norm(D.vel, [0, 1, 0]), r, D.part === "helmet" ? "helmet" : "body"), go);
       const off = sub(q, D.pt), n = len(off), most = DEFLECT.bend * (F.scale || 1);
-      D.at = mad(D.pt, off, n > most ? most / n : 1); D.set = true; D.meets = true;
+      D.at = mad(D.pt, off, n > most ? most / n : 1); D.set = u >= 0 && !!D.k; D.meets = true;
     }
     trunk(D, m, pose, dt);
     return;

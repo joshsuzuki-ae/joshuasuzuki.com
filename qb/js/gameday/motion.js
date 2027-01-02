@@ -3,7 +3,7 @@ import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
-import { looseTouch, looseBall } from "./solid-loose.js";
+import { looseTouch, looseBall, flownAt, LOOSE } from "./solid-loose.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
@@ -872,6 +872,7 @@ export const releaseLag = (ball) => Math.min(RELEASE, 0.25 * (ball.T || 0));
 export function drawnFlight(ball, el) {
   const lag = releaseLag(ball);
   if (!ball.T || el <= lag) return 0;
+  if (ball.lane && LOOSE.on) return flownAt(el, ball.T, lag);
   return Math.min(ball.T, ((el - lag) / (ball.T - lag)) * ball.T);
 }
 

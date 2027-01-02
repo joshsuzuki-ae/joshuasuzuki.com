@@ -6,6 +6,7 @@
 // all agree, live and on a replay.
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { isSolid, touchAt } from "../sim/solid-read.js";
+import { FLIGHT_BODY } from "../sim/ball-body.js";
 
 const REST = 0.12;
 const TAU = Math.PI * 2;
@@ -21,7 +22,7 @@ export const LOOSE = {
   kick: 0.7, // radians a bounce may turn it
   fastest: 10, // most ground speed off a bounce
   spin: [1.6, 3.2], // turns a second end over end
-  hurry: 0.7, // least share of its flight time a ball met early is shown for
+  regain: 0.6, // seconds the drawn ball takes to make up its late start
   lag: 0.1, // as RELEASE in motion.js
 };
 
@@ -153,25 +154,45 @@ export function lagOf(s, b = s.ball) {
   return Math.min(LOOSE.lag, 0.25 * (b.T || 0));
 }
 
-// When a touch `e` seconds into the flight is shown. The drawn ball
-// leaves the hand `lag` late, so one met right in front of the passer is
-// shown a moment later, once it has had time to get there.
-export function shownAt(e, lag) {
-  return lag > 0 ? Math.max(e, lag + LOOSE.hurry * e) : e;
+// The drawn ball leaves the hand `lag` after the simulation's. Where a
+// pass can be met anywhere along its way, it makes that up over the
+// first stretch of flight and from there keeps the simulation's time.
+// One clock for every throw, so a touch nobody foresaw is on time too.
+export const keepsTime = (s) => LOOSE.on && FLIGHT_BODY.on && isSolid(s);
+const regainOf = (T, lag) => Math.max(1e-3, Math.min(LOOSE.regain, T - lag));
+
+// How far along its arc the ball is drawn `t` seconds after release.
+export function flownAt(t, T, lag) {
+  if (!(lag > 0)) return clamp(t, 0, T);
+  const f = t - lag;
+  if (f <= 0) return 0;
+  const D = regainOf(T, lag);
+  if (f >= D) return Math.min(T, t);
+  const u = f / D;
+  return f + 1.5 * lag * (u - (u * u * u) / 3);
 }
-// When the drawn ball, left to itself, passes arc time `e`.
-export const passedAt = (e, T, lag) => lag + (e * (T - lag)) / T;
+// How fast that runs against the simulation's own clock.
+export function paceAt(t, T, lag) {
+  if (!(lag > 0)) return 1;
+  const D = regainOf(T, lag), u = clamp((t - lag) / D, 0, 1);
+  return 1 + ((1.5 * lag) / D) * (1 - u * u);
+}
+// When the drawn ball is `e` seconds along its arc.
+export function shownAt(e, T, lag) {
+  if (!(lag > 0)) return e;
+  const D = regainOf(T, lag);
+  if (e >= lag + D) return e;
+  let a = 0, b = D;
+  for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (flownAt(lag + m, T, lag) < e) a = m; else b = m; }
+  return lag + (a + b) / 2;
+}
 
-// How long after its own time a touch is shown.
-// Whether a touch in the lane may be held back. One in both hands down
-// the field may be caught, and a catch is never held back.
-export const mayWait = (kind, part) => kind === "bat" || part !== "hands";
-
+// How long after its own time a touch in the lane is shown.
 export function waitOf(s, k, b = s.ball) {
   if (Number.isFinite(k.wait)) return k.wait;
-  if (!k.lane || !k.out || !hasArc(b) || !mayWait(k.kind, k.part)) return 0;
+  if (!k.lane || !hasArc(b) || !keepsTime(s)) return 0;
   const e = k.t - b.releaseT;
-  return e > 0 ? shownAt(e, lagOf(s, b)) - e : 0;
+  return e > 0 ? Math.max(0, shownAt(e, b.T, lagOf(s, b)) - e) : 0;
 }
 
 // Seconds the touch was shown before the step that ended the flight;
@@ -196,49 +217,24 @@ export function looseBounces(state, b, k) {
   return b && b.duration > 0 ? hits.filter((h, i) => !i || h.t <= b.duration) : hits;
 }
 
-// A drawn path ({ T, lag, span, arcTime, at, vel }) retimed from `from`
-// on so that at `show` it is exactly on `arc` at `meet`. It gathers pace
-// gradually, and whatever it was off the arc by melts away on the way.
-// Past the meeting it eases back to arriving on time.
-export function meetPath(path, arc, meet, from, show = meet) {
+// A drawn path ({ T, lag, span, arcTime, at, vel }) on that clock. What
+// it was off the arc by stays as it was.
+export function timedPath(path, arc) {
   const T = arc.T, lag = path.lag || 0;
-  from = Math.max(lag, Math.min(from, show - 0.03));
-  show = Math.max(show, from + 0.02);
-  const was = Math.min(meet, path.arcTime(from));
-  const p0 = path.at(from), a0 = arc.at(was), off = [p0[0] - a0[0], p0[1] - a0[1], p0[2] - a0[2]];
-  const over = show - from, pace = (meet - was) / over, after = show < T ? (T - meet) / (T - show) : 1;
-  const fresh = from <= lag + 1e-6;
-  const pace0 = fresh ? pace : clamp((path.arcTime(from + 0.01) - path.arcTime(from)) / 0.01, 0.5 * pace, 1.6 * pace);
-  const arcTime = (t) => {
-    if (t < from) return path.arcTime(t);
-    if (t >= show) return show < T ? Math.min(T, meet + (t - show) * after) : T;
-    const u = (t - from) / over;
-    return was + (meet - was) * u + (pace0 - pace) * over * u * (1 - u) * (1 - u);
-  };
-  // From the hand the offset leaves at once; in flight it carries on as
-  // it was going and comes off without a kink.
-  const left = (u) => (fresh ? (1 - u) * (1 - u) : 1 - u * u * (3 - 2 * u));
-  const rate = (u) => (fresh ? (-2 * (1 - u)) / over : (-6 * u * (1 - u)) / over);
-  const v0 = path.vel(from), w0 = arc.vel(was);
-  const drift = fresh ? [0, 0, 0] : [0, 1, 2].map((i) => (v0[i] - w0[i] * pace0) * over);
+  if (!(lag > 0) || path.timed) return path;
+  const arcTime = (t) => flownAt(t, T, lag);
   return {
-    ...path, T, lag, span: path.span, meet, show, arcTime,
+    ...path, timed: true, arcTime,
     at(t) {
-      if (t < from) return path.at(t);
-      const p = arc.at(arcTime(t));
-      if (t < show) {
-        const u = (t - from) / over, k = left(u), g = u * (1 - u) * (1 - u);
-        for (let i = 0; i < 3; i++) p[i] += off[i] * k + drift[i] * g;
-      }
-      return p;
+      const p = path.at(t), was = path.arcTime(t), now = arcTime(t);
+      if (Math.abs(now - was) < 1e-9) return p;
+      const a = arc.at(was), b = arc.at(now);
+      return [p[0] + b[0] - a[0], p[1] + b[1] - a[1], p[2] + b[2] - a[2]];
     },
     vel(t) {
-      if (t < from) return path.vel(t);
-      const v = arc.vel(arcTime(t));
-      if (t >= show) return [v[0] * after, v[1] * after, v[2] * after];
-      const u = (t - from) / over, k = pace + (pace0 - pace) * (1 - u) * (1 - 3 * u), r = rate(u);
-      const g = ((1 - u) * (1 - 3 * u)) / over;
-      return [0, 1, 2].map((i) => v[i] * k + off[i] * r + drift[i] * g);
+      const v = path.vel(t), was = path.arcTime(t), now = arcTime(t), k = paceAt(t, T, lag), k0 = T / Math.max(1e-6, T - lag);
+      const a = arc.vel(was), b = arc.vel(now);
+      return [v[0] + b[0] * k - a[0] * k0, v[1] + b[1] * k - a[1] * k0, v[2] + b[2] * k - a[2] * k0];
     },
   };
 }
