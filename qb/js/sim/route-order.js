@@ -197,12 +197,13 @@ function partSpots(state, r, o, rs, kit, want) {
   const was = crowd(rs, r, a.x, a.y, want) * 4;
   let cost = was;
   // A finish only just too near takes the short step that clears it.
-  const slack = Math.min(0.2, was * 0.5);
+  const twin = want > ORDER.spot;
+  const slack = twin ? 0.2 : Math.min(0.2, was * 0.5);
   for (const [ux, uy] of ways) {
     // How far along this way clears the other finish.
     const al = (a.x - b.x) * ux + (a.y - b.y) * uy;
     const off = (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) - al * al;
-    const need = Math.sqrt(Math.max(0, want * want - off)) - al + 0.05;
+    const need = twin ? Infinity : Math.sqrt(Math.max(0, want * want - off)) - al + 0.05;
     const steps = need < 0.8 ? [need] : [];
     for (let m = 0.8; m <= most + 0.01; m += 0.5) {
       if (need > m - 0.5 && need < m && m > 0.8) steps.push(need);
