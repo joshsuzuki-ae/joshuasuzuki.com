@@ -16,6 +16,7 @@ import { routesRule } from "./solid-routes.js";
 export const RULES = {
   on: true,
   hold: 0.45, // yards two men in one block or tackle keep at least
+  join: 0.6, // and two going for the same man on a run
   mesh: 0.5, // and the quarterback and back through the exchange
   meshAfter: 0.5, // seconds past the window the exchange still counts
   chase: 0.6, // most yards a chaser is kept off the man with the ball (well inside any tackle's reach)
@@ -669,6 +670,11 @@ export function defaultRule(state, a, b, how, out) {
 
   // Going to make a block.
   if (opp && (A.seek === b.id || B.seek === a.id)) return set(out, free, -1, false, "");
+  // Two going for one man on a run come in shoulder to shoulder.
+  if (!opp && !has && state.runFit && R.join > 0 && (A.seek !== null || B.seek !== null)) {
+    const sa = A.seek !== null ? A.seek : A.tie;
+    if (sa !== null && sa === (B.seek !== null ? B.seek : B.tie)) return set(out, Math.min(free, R.join), -1, false, "");
+  }
 
   if (!R.ways) return false;
 
