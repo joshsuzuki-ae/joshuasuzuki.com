@@ -28,7 +28,7 @@ export const COVER = {
   // The most either body is drawn off its spot, and the spacing kept.
   leash: 0.6, fit: 1.0,
   // Picking a man up: from how far, and how long he is held.
-  reach: 1.5, hold: [0.8, 1.7],
+  reach: 1.3, hold: [0.8, 1.7],
   // Yards from the carrier within which a lineman looks for work, and
   // within which a defender is left to make his play.
   near: 14, clear: 2.8,
@@ -245,7 +245,7 @@ export function createCover() {
       if (c && gap(a, c) > (run ? 14 : COVER.near)) continue;
       if (c && !run && c.y - a.y > 8) continue;
       if (claimed(s, a.id, t)) continue;
-      let best = null, bg = COVER.reach + (lead ? 0.15 : 0);
+      let best = null, bg = COVER.reach + (lead ? 0.1 : 0);
       for (let j = 0; j < D.length; j++) {
         const b = D[j];
         if (Math.abs(b.x - a.x) > bg || Math.abs(b.y - a.y) > bg) continue;
