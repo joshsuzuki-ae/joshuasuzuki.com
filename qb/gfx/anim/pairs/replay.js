@@ -167,6 +167,7 @@ export function createRecording(scale = 1) {
           o.w = lerp(tape.weight(A), tape.weight(C), g) * tail;
           o.way = tr.way && j + (g ? 1 : 0) >= tr.wayOut ? tr.way : tr.wayIn;
           if (tr.steps) o.steps = tr.steps;
+          if (tr.fade) o.fade = tr.fade;
           if (tr.aside) {
             // Carries on into whatever follows, an edit included.
             const P0 = tr.aside[j] || NONE;

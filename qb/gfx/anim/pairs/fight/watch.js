@@ -16,6 +16,7 @@ import { applyEdit } from "../overlay.js";
 import { hash, ramp, smooth } from "../math.js";
 import { createSet } from "./set.js";
 import { movedBy } from "./rep/way.js";
+import { createWork, works, EARLY } from "./double/work.js";
 import { keepUp, stepOut } from "../../layers/rush/feet.js";
 import { beat, beatenBy, wonAt, setOf, outOf, releasedAt, isDropback, shaped, doublesAt, hipAt, threatAt, throughMesh, throughFake } from "../../layers/rush/read.js";
 import { hypot2 } from "../../../../js/gameday/hypot.js";
@@ -39,10 +40,13 @@ const OUT = { stiff: 4, ends: true, maxLin: 4.5, maxV: 8, steady: {}, swing: 0.0
 const DONE = { ...OUT, steady: { most: 1, turn: 2 } };
 // Seconds he takes to step out of his set.
 const STEP = 0.6;
+// Taken up early to join a double team, he is in it sooner.
+const JOIN = { ...IN, stiff: 7 };
 
 export function createWatch(host) {
   const { scale, shown, before } = host;
   const sets = new Map(), rested = new Map(), spans = new Map(), ready = new Map(), lost = new Map();
+  const work = createWork(host, new Map());
   let s = null, look = null, tick = 0, dealt = 0, salt = 0, seeded = false, showing = null;
 
   const span = (id, P) => { let S = spans.get(id); if (!S) spans.set(id, (S = spanOf(P))); return S; };
@@ -148,7 +152,7 @@ export function createWatch(host) {
       if (two === d.id && held) { f.two = true; f.hip = hipAt(s, d); }
       if (held && r.threat > 0) f.threat = threatAt(s, d);
       foes.push(f);
-      if (g < 2.4 && !down) around.push(P ? { span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { span: spotSpan(x, y, 0.33), gain: 1 });
+      if (g < (I.job ? 3.6 : 2.4) && !down) around.push(P ? { id: d.id, span: span(d.id, P), feet: [P.p[14], P.p[24]], gain: 1.1 } : { id: d.id, span: spotSpan(x, y, 0.33), gain: 1 });
     }
     for (const o of s.offense) {
       if (o === p) continue;
@@ -156,10 +160,11 @@ export function createWatch(host) {
       // The quarterback seen from inside is not drawn, and is kept clear of all the same.
       if (!L && o !== s.qb) continue;
       const x = (L ? L.x : o.x) / scale, y = (L ? L.y : o.y) / scale;
-      if (Math.abs(x - I.x) > 2.6 || Math.abs(y - I.y) > 2.6) continue;
+      const rim = I.job ? 3.8 : 2.6;
+      if (Math.abs(x - I.x) > rim || Math.abs(y - I.y) > rim) continue;
       const P = shown.get(o.id);
-      if (P) around.push({ span: span(o.id, P), feet: [P.p[14], P.p[24]], gain: sets.has(o.id) ? 0.6 : 1 });
-      else if (!(o.down > 0)) around.push({ span: spotSpan(x, y, o === s.qb ? 0.45 : 0.28), gain: o === s.qb ? 1.2 : 0.8 });
+      if (P) around.push({ id: o.id, P, span: span(o.id, P), feet: [P.p[14], P.p[24]], gain: sets.has(o.id) ? 0.6 : 1 });
+      else if (!(o.down > 0)) around.push({ id: o.id, span: spotSpan(x, y, o === s.qb ? 0.45 : 0.28), gain: o === s.qb ? 1.2 : 0.8 });
     }
     I.foes = foes; I.around = around;
     if (Number.isFinite(s.los) && isDropback(s)) I.deep = s.los / scale - I.y;
@@ -188,7 +193,7 @@ export function createWatch(host) {
     const fresh = !!won && !won.shown && (held || s.t - won.t < 1.6);
     if (won) won.shown = true;
     const c = createSet({ build: (E && E.build) || host.build(p), seed: hash(`${host.seed()}|${p.id}|${tick}`), enter, from, was, deal: { n: dealt++, o: salt },
-      role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(fresh ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0 });
+      role: setOf(p, s), out: outOf(p, s), beaten: won ? won.id : null, ago: won ? Math.min(fresh ? 0.25 : 2, Math.max(0, s.t - won.t)) : 0, works: works(s) && !won });
     return { p, c, skip, n: 0, ease: null, out: false, off: 0, rise: 0, P: null, was: null, meta: { key: `set@${tick}`, kind: "set", role: "blocker", partner: null, clip: null }, I: null };
   }
 
@@ -208,6 +213,7 @@ export function createWatch(host) {
     const I = L ? input(L) : { ...W.I, vx: 0, vy: 0 };
     I.under = under;
     W.I = I; W.n++;
+    if (W.c.double && L && look) I.job = W.home || W.p.down > 0 ? null : work.find(s, W.p, L, look);
     return W.c.step(look ? gather(W.p, I, W.skip) : Object.assign(I, { foes: [], around: [] }));
   }
 
@@ -221,12 +227,12 @@ export function createWatch(host) {
   }
 
   // Takes him over from `from`, which was on screen a step ago when `late`.
-  function enter(p, L, from, was, late, skip) {
+  function enter(p, L, from, was, late, skip, early = false) {
     const W = make(p, from, from, skip, was);
     // Two steps along his way, so that the handover knows how fast he goes.
     const back = (n) => ({ ...L, x: L.x - L.vx * DT * n, y: L.y - L.vy * DT * n });
     const A = advance(W, back(late ? 1 : 0)).clone(), B = advance(W, back(late ? 0 : -1));
-    W.ease = createInertia(0.4, IN);
+    W.ease = early ? createInertia(0.3, JOIN) : createInertia(0.4, IN);
     W.ease.start(from, A, { fromV: was ? [was, from] : null, toV: [A, B], ahead: late });
     W.queue = late ? [B.clone()] : [A, B.clone()];
     adopt(W, from, was);
@@ -235,6 +241,7 @@ export function createWatch(host) {
   }
 
   function drop(id) {
+    work.drop(id);
     sets.delete(id); rested.set(id, tick);
     host.let(id);
   }
@@ -245,9 +252,21 @@ export function createWatch(host) {
       // Nobody to hand back to: the recording eases him away.
       drop(id); return;
     }
-    if (!W.out) W.off = eligible(W.p, L, LEAVE) ? 0 : W.off + 1;
+    const D = W.c.double;
+    if (D && !W.out) {
+      // A second blocker stays on through the throw, then steps back over
+      // his own ground before he is handed back.
+      const ok = eligible(W.p, L, LEAVE);
+      const stays = !ok && !L.down && !(W.p.block && W.p.block.engaged) && !s.run && (s.phase === "air" || s.phase === "yac" || s.phase === "live") && D.busy;
+      if (stays) {
+        W.stay = (W.stay || 0) + DT;
+        if (s.phase === "live" || W.stay > 1.5) W.home = true;
+      } else if (ok) { W.stay = 0; W.home = false; }
+      W.off = ok || (stays && W.stay < 2.4) ? 0 : W.off + 1;
+    } else if (!W.out) W.off = eligible(W.p, L, LEAVE) ? 0 : W.off + 1;
     if (!W.out && W.off && (W.off > GRACE || s.phase !== "live" || L.down || (W.p.block && W.p.block.engaged))) {
       W.out = true;
+      if (D) work.drop(id);
       const B0 = host.own(id);
       if (!B0) { drop(id); return; }
       // He was last shown a step ago, unless a block has just shown him.
@@ -283,6 +302,7 @@ export function createWatch(host) {
     // His set writes over the same pose each step, so a copy is kept.
     W.was = W.current ? W.was : W.keep; W.keep = P.clone(); W.P = P; W.fresh = W.current = false;
     shown.set(id, P); before.set(id, W.was);
+    if (D && !W.out) D.publish(W.keep);
     host.keep(id, P, kept, W.meta, share, mix, under);
     if (first && W.was) host.pre(id, W.was);
   }
@@ -295,12 +315,12 @@ export function createWatch(host) {
     // Whether he is in his set or about to be, so that nothing else reaches for him.
     covers(p) {
       if (sets.has(p.id)) return true;
-      return !!look && s.t >= AFTER - 0.4 && !s.run && eligible(p, look(p.id), LEAVE);
+      return !!look && s.t >= (works(s) ? EARLY : AFTER - 0.4) && !s.run && eligible(p, look(p.id), LEAVE);
     },
     // `of` names the showing `l` comes from; left out, it stays the same.
     begin(state, l, t, of = showing) { s = state; look = l; tick = t; showing = of; spans.clear(); },
     // Forgets him without a trace, as a block takes him.
-    forget(id) { sets.delete(id); lost.delete(id); },
+    forget(id) { work.drop(id); sets.delete(id); lost.delete(id); },
 
     // The pose a blocker leaving pair `o` is handed to, or null to leave
     // him to his own.
@@ -338,17 +358,20 @@ export function createWatch(host) {
 
     step() {
       for (const [id, W] of sets) stepOne(id, W);
-      if (!look || s.phase !== "live" || s.t < AFTER - (SETTLE - 1) * DT - 1e-6 || s.run) return;
+      const soon = works(s);
+      if (!look || s.phase !== "live" || s.t < (soon ? EARLY : AFTER - (SETTLE - 1) * DT - 1e-6) || s.run) return;
       for (const p of s.offense) {
         if (sets.has(p.id) || p === s.qb || (p.block && p.block.engaged)) continue;
         if (!p.block && p.pos !== "OL" && p.status !== "blocking") continue;
         if (tick - (rested.get(p.id) ?? -99) < 20) continue;
-        if (s.t < after(p) - (SETTLE - 1) * DT - 1e-6) continue;
+        const early = s.t < after(p) - (SETTLE - 1) * DT - 1e-6;
+        if (early && !(soon && p.block && p.block.dbl)) continue;
         const L = look(p.id);
+        if (early && !(L && work.wants(s, p, L, look))) continue;
         if (!eligible(p, L, ENTER) || host.busy(p.id)) { ready.delete(p.id); continue; }
         const n = (ready.get(p.id) || 0) + 1;
         ready.set(p.id, n);
-        if (n < SETTLE) continue;
+        if (n < (early ? 2 : SETTLE)) continue;
         const e = host.edits.get(p.id);
         if (e && !/^(help|chip|space)$/.test(e.meta.kind)) continue;
         let now = host.own(p.id);
@@ -356,7 +379,7 @@ export function createWatch(host) {
         let was = host.own(p.id, { ago: true });
         if (e && e.now) { now = applyEdit(new Pose(now.build), now, e.now); if (was) was = applyEdit(new Pose(was.build), was, e.now); }
         ready.delete(p.id);
-        stepOne(p.id, enter(p, L, now, was, false, null));
+        stepOne(p.id, enter(p, L, now, was, false, null, early));
       }
     },
 
@@ -364,12 +387,13 @@ export function createWatch(host) {
     helps(o) {
       for (const W of sets.values()) {
         if (W.out || W.c.hitting !== o.b.id) continue;
+        if (W.c.double && W.c.double.id === o.b.id && W.c.double.side) return W.c.double.side;
         const A = o.c.poses[0].p[1], D = o.c.poses[1].p[1], H = W.P.p[1];
         return (D[0] - A[0]) * (H[1] - A[1]) - (D[1] - A[1]) * (H[0] - A[0]) > 0 ? 1 : -1;
       }
       return 0;
     },
     gain: (id) => { const W = sets.get(id); return W && !W.out ? 0.8 * ramp(W.n, 0, 20) : 0.8; },
-    reset() { sets.clear(); lost.clear(); rested.clear(); ready.clear(); spans.clear(); dealt = 0; seeded = false; look = null; },
+    reset() { work.reset(); sets.clear(); lost.clear(); rested.clear(); ready.clear(); spans.clear(); dealt = 0; seeded = false; look = null; },
   };
 }
