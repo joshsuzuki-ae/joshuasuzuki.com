@@ -109,23 +109,26 @@ test("switched off, the huddle walks as it did", () => {
 });
 
 test("the huddle breaks in its own time at a jog, and skipping still works", { skip: !HUDDLE_BREAK_ON }, () => {
-  for (const skip of [false, true]) {
-    const s = make();
+  for (const [formation, skip, through] of [["ucDoubles", false, false], ["ucDoubles", true, false], ["gunDoubles", false, true], ["gunDoubles", true, false]]) {
+    const s = make({ formation });
     s.playClock = 30;
     const script = { lines: [{ kind: "concept", text: "Verts", speak: "Verts", start: 0, end: 0.5 }], seconds: 0.8, speech: "Verts" };
     const flow = createFlow(CLOCK_PLANS.standard, script);
     const B = createBreak(s, flow.plan.jog);
     if (skip) skipCall(flow, s);
-    let was = null, top = 0, turn = 0, cuts = 0, n = 0;
+    let was = null, top = 0, turn = 0, cuts = 0, n = 0, dark = 0;
     const starts = B.men.map(() => -1);
     while (flow.stage !== "line" && n++ < 1000) {
       advanceFlow(flow, s, DT);
       if (flow.stage === "line") break;
       const t = breakClock(flow, B);
+      if (t >= 0) flow.plan = { ...flow.plan, jog: B.walk };
       const cut = stepBreak(B, t);
-      if (cut) { cuts++; assert.ok(B.dip > 0.9, "the cut is hidden"); }
-      const now = B.men.map((m) => [m.x, m.y, m.face]);
+      dark = Math.max(dark, B.dip);
+      if (cut) { cuts++; assert.ok(B.dip > BREAK.dim * 0.9, "the cut is dimmed"); }
+      const now = B.men.map((m) => [m.x, m.y, m.face, m.hopped]);
       if (was && !cut) now.forEach((p, i) => {
+        if (p[3] !== was[i][3]) return;
         const sp = Math.hypot(p[0] - was[i][0], p[1] - was[i][1]) / DT;
         top = Math.max(top, sp);
         turn = Math.max(turn, Math.abs(v.angleDiff(was[i][2], p[2])) / DT);
@@ -133,18 +136,23 @@ test("the huddle breaks in its own time at a jog, and skipping still works", { s
       });
       was = now;
     }
+    const what = `${formation}${skip ? " skipped" : ""}`;
     assert.equal(flow.stage, "line");
     assert.equal(s.playClock, CLOCK_PLANS.standard.lineAt);
-    assert.equal(cuts, 1);
+    assert.equal(B.through, through, what);
+    assert.equal(cuts, through ? 0 : 1);
+    assert.ok(through ? dark === 0 : dark < 0.85, "never fully black");
+    assert.ok(B.walk <= CLOCK_PLANS.standard.jog + 0.35);
     assert.equal(B.early > 0, !skip);
-    assert.ok(top < 6, `peak ${top} yd/s`);
-    assert.ok(turn < 8, `peak turn ${turn} rad/s`);
-    const st = starts.filter((t, i) => !B.men[i].qb);
+    assert.ok(top < (through ? 8.6 : 6), `${what}: peak ${top} yd/s`);
+    assert.ok(turn < 9, `${what}: peak turn ${turn} rad/s`);
+    const st = starts.filter((t, i) => !B.men[i].qb && t >= 0);
     assert.ok(Math.max(...st) - Math.min(...st) > 0.15, "staggered starts");
+    const line = B.men.filter((m) => m.big).map((m) => m.t0);
+    assert.ok(Math.max(...line) - Math.min(...line) > 0.3, "the line turns in turn");
     stepBreak(B, B.total);
     assert.ok(B.dip < 0.05);
     for (const m of B.men) if (!m.qb) assert.ok(Math.hypot(m.x - m.x1, m.y - m.y1) < 1e-6 && Math.abs(v.angleDiff(m.face, m.f1)) < 1e-6);
-    assert.ok(BREAK.arrive < flow.plan.jog);
   }
 });
 

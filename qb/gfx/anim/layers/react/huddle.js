@@ -5,7 +5,7 @@
 import { clamp, ramp, damp, wrap, dice } from "./kin.js";
 import { MOVES } from "./moves.js";
 import { SETS, choose, isBig, idSeed } from "./cast.js";
-import { ledBy, leadHuddle, ledFace } from "./huddle-led.js";
+import { ledBy, flanks, settleOf, leadHuddle, ledFace } from "./huddle-led.js";
 import { actorOf, clearActor, begin, roll, steerTo, toward, hipsOf, draw } from "./actor.js";
 
 const UP = Math.PI / 2;
@@ -97,7 +97,7 @@ function lay(H, s) {
   const tight = spread < 4.5;
   // Which of the games' timetables this is.
   const list = s.offense || [];
-  const front = off.filter((c) => c.big), rear = off.filter((c) => !c.big);
+  const front = off.filter((c) => c.big), rear = off.filter((c) => !c.big && !(H.led && flanks(H.led, c)));
   const mean = (a) => a.reduce((t, c) => t + c.depth, 0) / (a.length || 1);
   const rows = tight && front.length > 1 && rear.length > 0 && Math.abs(mean(front) - mean(rear)) > 0.5;
   if (rows && list.length) {
@@ -358,7 +358,7 @@ export function stepHuddle(H, F, dt, cut) {
     if (!H.on) return false;
     if (cut || H.of !== s.offense) { H.on = false; return false; }
     H.out = H.out < 0 ? 0 : H.out + dt;
-    if (H.out > SET + 0.3) { H.on = false; return false; }
+    if (H.out > SET + (H.led ? 0.7 : 0.3)) { H.on = false; return false; }
     return true;
   }
   if (s.phase !== "presnap") { H.on = false; return false; }
@@ -511,8 +511,9 @@ export function intentHuddle(H, m, F, dt, cut) {
     c = A.h;
     // Into the stance. Whoever runs a motion off at once is let go sooner.
     const quick = F.play.phase !== "presnap" || I.speed > 0.6;
-    if (!I.fade && !quick) I.fade = SET;
-    A.back = Math.min(A.back || SET, quick ? 0.15 : c.qb ? 0.28 : SET);
+    const set = settleOf(A) || SET;
+    if (!I.fade && !quick) I.fade = set;
+    A.back = Math.min(A.back || set, quick ? 0.15 : c.qb ? 0.28 : set);
     steerTo(A, I.face, dt, 8, 60);
     if (Math.abs(wrap(I.face - A.face)) > 0.02) I.face = A.face;
     if (A.w > 0.5 && !m.layer) m.layer = "react";
