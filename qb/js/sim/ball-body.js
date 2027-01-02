@@ -11,6 +11,7 @@ import { hypot, sin, cos } from "./math.js";
 import { createRng } from "./rng.js";
 import { bulkOf } from "./solid-read.js";
 import { flightTime, feelArm, feelZ } from "./ball.js";
+import { loftFlip } from "./screen-space.js";
 
 export const FLIGHT_BODY = {
   on: true,
@@ -792,6 +793,7 @@ export function launchBody(state, b, opts = {}) {
     for (const r of state.reaches || []) if (r.hit === null) r.hit = false;
     return;
   }
+  if (opts.flip) loftFlip(state, b);
   const shaped = liftOver(state, b, opts, shapeThrow(state, b, opts));
   const len = hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
   const I = state.throwInfo;
