@@ -6,7 +6,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { solveArc } from "../qb/js/sim/ball.js";
 import { inLane } from "../qb/js/sim/ball-read.js";
-import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer } from "../qb/js/sim/lane-read.js";
+import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer, laneScan } from "../qb/js/sim/lane-read.js";
 
 const REAL = LANE_READ.risk;
 const ID = "o_X";
@@ -179,4 +179,31 @@ test("keys pass over a gap open for an instant and a beat that gets tipped", () 
   assert.equal(clearAnswer(a, [{ ...b, int: 0.125 }]), a);
   const c = { ...a, touched: 0.125 };
   assert.equal(clearAnswer(c, [b]), c);
+});
+
+test("the key's scan glances less often down a clear lane", () => {
+  const s = snap();
+  const r = s.byId[ID];
+  let looks = 0;
+  let risk = 0;
+  lane(() => (looks++, risk));
+  const scan = laneScan(s.t + 1);
+  const glance = () => {
+    for (let i = 0; i < 3; i++) step(s);
+    return readSnapshot(s, (p) => p === r, scan)[0];
+  };
+  const seen = Array.from({ length: 9 }, glance);
+  assert.equal(looks, 3);
+  assert.deepEqual(seen.slice(0, 4).map((x) => !!x.held), [false, true, true, false]);
+  risk = 0.8;
+  while (glance().held);
+  looks = 0;
+  const shut = [glance(), glance()];
+  assert.equal(looks, 2);
+  assert.ok(shut.every((x) => !x.held && x.open < x.look));
+  scan.until = s.t;
+  assert.ok(glance().held);
+  assert.equal(looks, 2);
+  const curve = steadyLanes([{ open: 1, look: 1 }, { open: 1, look: 1, held: true }, { open: 0.6, look: 1 }]);
+  assert.ok(curve[1].open < 0.81 && curve[1].open > 0.6, `${curve[1].open}`);
 });

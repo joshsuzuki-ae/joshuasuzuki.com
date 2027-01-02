@@ -4331,10 +4331,9 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
-const GLANCE = "glance"; // the answer key's cheaper look
 export function catchContest(state, r, thrown = null) {
   if (r.status === "blocking") return null;
-  if (state.solid && readsLanes(state)) return (thrown === GLANCE ? laneGlance : laneContestFor)(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
+  if (state.solid && readsLanes(state)) return (thrown && thrown.glance ? laneGlance : laneContestFor)(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
   if (state.physics === 2) {
     // (A hurried throw is a bullet, whatever was asked for.)
     const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
@@ -4382,7 +4381,7 @@ function laneMan(state, qb, C, type, r) {
 // `only(r)`: just these men, and without their separation (the answer key's scan).
 // `thrown`: { id, type }, a ball chosen as it was pressed to clear a body,
 // whose man is judged on it; or { glance: true } for the answer key's
-// cheaper look.
+// cheaper look (lane-read.js laneScan).
 export function readSnapshot(state, only = null, thrown = null) {
   const out = [];
   const qb = state.qb;
@@ -4401,12 +4400,13 @@ export function readSnapshot(state, only = null, thrown = null) {
     }
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
-    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.glance ? GLANCE : thrown && thrown.id === r.id ? thrown.type : null);
+    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.glance ? thrown : thrown && thrown.id === r.id ? thrown.type : null);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
     if (c && c.risk !== undefined) {
       const look = OPEN_AT_HEAT + OPEN_PER_S * c.late;
       out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open: throughLane(look, c.risk, c.pick), near: near ? near.id : null, contest: c.by, risk: c.risk, look: clamp(look, 0, 1.4) });
+      if (c.held) out[out.length - 1].held = true;
       continue;
     }
     const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;

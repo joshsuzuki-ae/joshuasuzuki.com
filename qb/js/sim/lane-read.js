@@ -70,6 +70,10 @@ export const LANE_READ = {
   // The answer key's scan: one look at the plain throw, less `eased` of
   // the risk where the passer would work round it.
   eased: 0.4,
+  // While a lane reads under `watch`, the scan looks down it once in
+  // `every` moments; from there up, at every one.
+  every: 3,
+  watch: 0.05,
   // The answer key (oracle.js). A moment is judged with `steady` of what the
   // lane costs at the moments beside it, so a gap open for an instant isn't
   // chosen. A beat touched on the way `blocked` of the time gives way to the
@@ -83,7 +87,7 @@ export const LANE_READ = {
 const KINDS = ["bullet", "touch", "lob"];
 // Throws laid out by the play itself.
 const FIXED = new Set(["bubble", "screen", "tunnel", "shovel"]);
-const CLEAR = { risk: 0, pick: 0, by: null, t: 0, x: 0, y: 0, z: 0 };
+const CLEAR = { risk: 0, pick: 0, by: null };
 
 export const readsLanes = (state) => LANE_READ.on && flightOn(state) && state.phase === "live" && !!state.qb && !!state.defense && !!state.pressure;
 
@@ -166,7 +170,7 @@ export function riskTo(state, r, P, type, arc) {
   TO.id = r.id;
   TO.T = arc.T;
   const out = LANE_READ.risk(state, FROM, TO, type);
-  return out && out.risk > 0 ? { risk: Math.min(1, out.risk), pick: clamp(out.pick || 0, 0, 1), by: out.by ?? null, t: out.t || 0, x: out.x || 0, y: out.y || 0, z: out.z || 0 } : CLEAR;
+  return out && out.risk > 0 ? { risk: Math.min(1, out.risk), pick: clamp(out.pick || 0, 0, 1), by: out.by ?? null } : CLEAR;
 }
 
 function fixed(state, r) {
@@ -389,19 +393,41 @@ export function laneContestFor(state, r, plain, how, type = null) {
   return { late, by, T: c.arc.T, C: { x: c.P.x, y: c.P.y }, lane: inLane(state, c.arc, c.P, c.type, r.id), room, risk: c.lane.risk, pick: c.lane.pick, type: c.type };
 }
 
+// What one scan of the answer key hands readSnapshot at each of its
+// moments. It keeps what was last seen down each lane. Past `until` (snap
+// time) the key chooses no moment, so no lane is read there.
+export const laneScan = (until = Infinity) => ({ glance: true, until, seen: {} });
+
 // The same for the answer key's scan, which asks hundreds of times: one
-// look down the plain throw's lane.
-export function laneGlance(state, r, plain, how) {
+// look down the plain throw's lane, and fewer while that lane is clear.
+// `held` marks a moment that carries the last look's risk.
+export function laneGlance(state, r, plain, how, scan = null) {
+  const K = LANE_READ;
   const type = state.pressure.level === "hurried" ? "bullet" : plain;
+  const seen = scan && scan.seen;
+  const was = seen ? seen[r.id] : null;
+  if (seen && (state.t > scan.until || (was && was.skip > 0 && state.t > was.t))) {
+    if (was) {
+      was.skip--;
+      was.t = state.t;
+    }
+    const P = how.lead(state, r, type);
+    const arc = arcTo(state, r, P, type, how);
+    const got = raceTo(state, P, arc.T, r.id, type);
+    const late = got.by !== null ? lateNow(got.room, P.y - state.los) : got.late;
+    return { late, by: got.by, T: arc.T, C: P, lane: was ? was.lane : null, room: got.room, risk: was ? was.risk : 0, pick: was ? was.pick : 0, type, held: true };
+  }
   const c = plainKind(state, r, type, how);
   const { late, by, room } = raceOf(state, r, c);
   let risk = c.lane.risk;
   let pick = c.lane.pick;
-  if (worthShaping(risk) && late >= LANE_READ.covered && canShape(state, r)) {
-    risk *= 1 - LANE_READ.eased;
-    pick *= 1 - LANE_READ.eased;
+  if (worthShaping(risk) && late >= K.covered && canShape(state, r)) {
+    risk *= 1 - K.eased;
+    pick *= 1 - K.eased;
   }
-  return { late, by, T: c.arc.T, C: c.P, lane: named(c.lane), room, risk, pick, type };
+  const lane = named(c.lane);
+  if (seen) seen[r.id] = { t: state.t, skip: c.lane.risk < K.watch ? K.every - 1 : 0, risk, pick, lane };
+  return { late, by, T: c.arc.T, C: c.P, lane, room, risk, pick, type };
 }
 
 function named(lane) {
@@ -458,14 +484,26 @@ const keysRead = () => LANE_READ.on;
 // Whether the throw just over was touched on the way.
 export const touchedInLane = (state) => keysRead() && state.solid === 1 && !!state.ballTouch && !!state.ballTouch.lane;
 
-// A read's moments [{ t, open, look, risk }] with the lane's cost steadied.
+// A read's moments [{ t, open, look, risk, held }] with the lane's cost
+// steadied. Moments between two looks take a blend of what those cost.
 export function steadyLanes(curve) {
   const k = LANE_READ.steady;
-  if (!k || !curve.length || curve[0].look === undefined) return curve;
+  if (!curve.some((c) => c.look !== undefined)) return curve;
   const cost = curve.map((c) => (c.look === undefined ? 0 : c.look - c.open));
+  let a = -1;
+  for (let b = 0; b <= curve.length; b++) {
+    if (b < curve.length && curve[b].held) continue;
+    for (let i = a + 1; i < b; i++) {
+      if (a < 0) cost[i] = b < curve.length ? cost[b] : 0;
+      else cost[i] = b < curve.length ? cost[a] + ((cost[b] - cost[a]) * (i - a)) / (b - a) : cost[a];
+    }
+    a = b;
+  }
   return curve.map((c, i) => {
     const near = Math.max(cost[i - 1] || 0, cost[i + 1] || 0);
-    return near > cost[i] ? { ...c, open: Math.max(0, c.open - k * (near - cost[i])) } : c;
+    const more = near > cost[i] ? k * (near - cost[i]) : 0;
+    if (c.held) return { ...c, open: Math.max(0, c.look - cost[i] - more) };
+    return more > 0 ? { ...c, open: Math.max(0, c.open - more) } : c;
   });
 }
 
