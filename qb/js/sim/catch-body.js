@@ -19,6 +19,7 @@ import { bulkOf, gapOf } from "./solid-read.js";
 import { resolveCatch, meetSpot } from "./ball.js";
 import { ballSteer, shortReact } from "./cover-move.js";
 import { meetBall } from "./contact.js";
+import { RPO, rpoDefend } from "./rpo-run.js";
 
 export const CATCH_BODY = {
   on: true,
@@ -54,12 +55,12 @@ export const CATCH_BODY = {
   edgeAcc: 8, // yd/s^2 the receiver gives way with
   // What genuine contests win back for those given up, by depth
   // (short, medium, deep): scale on what a defender takes.
-  edge: [1, 1.05, 1.1],
+  edge: [1, 1.2, 1.15],
   // Yards taken off a defender's distance for picks alone, by depth. Bodies
   // keep him about that far off a ball the receiver is on, where the odds
   // were fitted to men standing in it. All of it inside `roomFull` yards
   // off the ball, none past `roomOut`, so only the tightest throws gain.
-  room: [0.26, 0.15, 0.1],
+  room: [0.2, 0.15, 0.1],
   roomFull: 0.6,
   roomOut: 0.9,
   bands: [10, 20],
@@ -237,8 +238,49 @@ function ahead(state, r, n, dt) {
 const ARRIVE = { arrive: true };
 const THROUGH = { arrive: false };
 
+// Seconds after the release that a defender an RPO scripts drives on the
+// ball (rpo-run.js), or -1 when coverage moves him.
+function rpoReact(state, d) {
+  const P = state.rpoRun;
+  if (!P || P.fam !== "rpo" || d.rush || !d.ai || state.free) return -1;
+  const b = state.ball;
+  if (d.ai.rpoOn && !(d.id === state.conflictId && d.ai.rpoBite)) {
+    const r = state.byId[d.ai.rpoOn];
+    return !r || r.screenBlock || state.scramble || state.qbRunner || state.tucked ? -1 : d.ai.ballReact;
+  }
+  const W = RPO.swarm;
+  if (b.target.y - state.los > W.under || (state.screen && state.screen.option)) return -1;
+  const at = state.rpoBite ? W.bit : W.after;
+  if (d.id === state.conflictId && d.ai.rpoBite) return Math.max(at, Math.min(RPO.bite.late, state.drop.mesh + RPO.bite.hold - b.releaseT));
+  return at;
+}
+
+// The snap as rpoDefend reads it while the ball is in the air.
+const RPO_VIEW = { t: 0, los: 0, ballX: 0, physics: 2, phase: "air", ball: null, qb: null, byId: null, rpoRun: null, rpoBite: null, drop: null, conflictId: null, screen: null, scramble: null, free: null, qbRunner: null, tucked: null };
+function rpoView(state) {
+  const W = RPO_VIEW;
+  W.los = state.los;
+  W.ballX = state.ballX;
+  W.ball = state.ball;
+  W.qb = state.qb;
+  W.byId = state.byId;
+  W.rpoRun = state.rpoRun;
+  W.rpoBite = state.rpoBite;
+  W.drop = state.drop;
+  W.conflictId = state.conflictId;
+  W.screen = state.screen;
+  W.scramble = state.scramble;
+  W.qbRunner = state.qbRunner;
+  W.tucked = state.tucked;
+  return W;
+}
+
 function reactOf(state, d) {
   const b = state.ball;
+  if (state.rpoRun) {
+    const own = rpoReact(state, d);
+    if (own >= 0) return own;
+  }
   if (d.legs && d.legs.read != null) return d.legs.read;
   const own = d.ai && d.ai.ballReact != null ? d.ai.ballReact : 0.3;
   return shortReact(state, d, b.target.y, b.targetId, own + (d.faceTarget ? 0 : 0.18));
@@ -280,6 +322,11 @@ function ownRun(state, d, r, V, R, n, dt, scr) {
   R.y = r.y;
   V.defense[0] = g;
   const react = reactOf(state, d);
+  const W = state.rpoRun && rpoReact(state, d) >= 0 ? rpoView(state) : null;
+  if (W) {
+    g.ai = { ...d.ai };
+    g.cover = null;
+  }
   const h = n > 12 ? dt * CATCH_BODY.stride : dt;
   const gap = gapOf(d, r) * CATCH_BODY.kept;
   const px = b.target.x;
@@ -315,6 +362,11 @@ function ownRun(state, d, r, V, R, n, dt, scr) {
     V.t = state.t + t;
     const since = V.t - b.releaseT;
     if (since < react) continue;
+    if (W) {
+      W.t = V.t;
+      if (rpoDefend(W, g, s)) continue;
+      if (!g.cover) g.cover = { tech: d.cover ? d.cover.tech : "zone", openT: d.cover ? d.cover.openT : 0, gaits: [] };
+    }
     g.faceTarget = null;
     const remain = Math.max(0.05, b.T - since);
     const dist = flat ? len(px - g.x, py - g.y) : 0;
@@ -322,6 +374,10 @@ function ownRun(state, d, r, V, R, n, dt, scr) {
       const lead = Math.min(0.8, (dist - g.attrs.speed * remain) / g.attrs.speed);
       ballSteer(V, g, inX(px + R.vx * lead), py + R.vy * lead, s, THROUGH);
     } else ballSteer(V, g, tx, py, s, ARRIVE);
+  }
+  if (W) {
+    g.ai = d.ai;
+    W.ball = W.qb = W.byId = W.rpoRun = W.drop = W.screen = W.scramble = W.qbRunner = W.tucked = null;
   }
   const sp = len(g.vx, g.vy);
   if (sp > 2.5) g.facing = rotateToward(d.facing, atan2(g.vy, g.vx), 7.5 * left);
