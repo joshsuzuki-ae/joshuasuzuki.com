@@ -3,6 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
+import { liftFights, endFights } from "./line-fight.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -10,6 +11,7 @@ import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
 import { startTackle, struggleStep, missed } from "./contact.js";
 import { TRACKS, along, carryOutStep } from "./mesh.js";
+import { heldPairs } from "./line-engine.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
 export const CARRY = {
@@ -485,8 +487,9 @@ export function createCarry(state, run) {
   if (!state.blocks) state.blocks = [];
   if (state.runFit) resumeFit(state);
   else {
+    const kept = state.rpoRun && state.rpoRun.line ? heldPairs(state) : null;
     for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
-    fitRun(state, runType, side);
+    fitRun(state, runType, side, kept);
     for (const r of state.offense) {
       if (r.breaks) for (const b of r.breaks) if (b.off == null && b.doneT > state.t) b.off = state.t;
       if (r.screenBlock) r.screenBlock.engaged = null;
@@ -809,6 +812,7 @@ export function createCarry(state, run) {
     state.phase = "dead";
     if (R.back) rb.faceTarget = null;
     endFit(state);
+    if (state.fightSim) endFights(state);
     return true;
   };
 
@@ -886,6 +890,7 @@ export function createCarry(state, run) {
     if (film.done) return true;
     film.t += dt;
     state.t += dt;
+    if (state.fightSim) liftFights(state);
     if (state.struggle) {
       const qb = state.qb;
       const qvx = qb.vx;
