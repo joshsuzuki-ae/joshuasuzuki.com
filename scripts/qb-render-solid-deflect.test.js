@@ -24,7 +24,7 @@ test.before(async () => {
     lib: "gfx/anim/locomotion/library.js", ctl: "gfx/anim/ball.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js",
     field: "js/sim/field.js", body: "js/sim/ball-body.js", loose: "js/gameday/solid-loose.js", motion: "js/gameday/motion.js",
     tail: "fp/js/incompletion-tail.js", read: "gfx/anim/layers/deflect/read.js",
-    shape: "gfx/anim/layers/deflect/shape.js", sk: "gfx/anim/skeleton.js",
+    shape: "gfx/anim/layers/deflect/shape.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", trunk: "gfx/anim/layers/catch/body.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -34,7 +34,7 @@ test.before(async () => {
 });
 
 // A flat throw down the field with one linebacker standing in its way.
-function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false, turn = 0, run = 0 } = {}) {
+function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, stay = false, turn = 0, run = 0, looks = 0 } = {}) {
   const { createSnap, command, step } = M.engine, F = M.body.FLIGHT_BODY;
   const s = createSnap({ seed: 42, knobs: M.knobs.KNOBS, los: 30, ballX: M.field.FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
@@ -57,8 +57,8 @@ function staged({ off = 0.3, at = 12, len = 22, z = 1.3, pick = 0, sure = 2, sta
   b.x = x; b.y = y; b.releaseT = s.t;
   delete b.meet;
   s.reaches = []; s.ballTouch = null;
-  const was = { pick: F.pick, sure: F.sure };
-  Object.assign(F, { pick, sure });
+  const was = { pick: F.pick, sure: F.sure, lookShare: F.lookShare };
+  Object.assign(F, { pick, sure, lookShare: looks });
   M.body.launchBody(s, b, { targetId: r.id });
   return { s, lb, r, x: lb.x, y: lb.y, facing: lb.facing, stay: stay && { x: lb.x, y: lb.y, vx: 0, vy: 0 }, run, hide: new Set(others.map((p) => p.id)), done: () => Object.assign(F, was) };
 }
@@ -252,6 +252,47 @@ test("a defender who guards his helmet with his hands is not foreseen taking a b
   const o = watch({ off: 0.05, z: 1.2, sure: -1, stay: true }, { after: 0.3 }), k = o.S.s.ballTouch;
   assert.ok(k && k.kind === "tip", JSON.stringify(k));
   assert.ok(o.up > 0.8 && o.hand < 0.25, `up ${o.up}, hand ${o.hand}`);
+});
+
+test("a defender with his back turned looks round for the ball, and is not foreseen taking it on the body", () => {
+  const back = { off: 0.1, at: 19.8, len: 22, z: 1.3, sure: -1, stay: true, turn: Math.PI, looks: 1 };
+  const S = staged(back), { s, lb } = S, b = s.ball;
+  try {
+    const m = b.lane.men.find((q) => q.id === lb.id), now = back.at / 28 - 0.15;
+    const foresees = () => M.read.strikes(s, lb, lb.x, lb.y, 0, 0, now, 0.2, {});
+    assert.ok(m.looks);
+    assert.equal(foresees(), false, "before his reach is written");
+    m.guards = false;
+    assert.equal(foresees(), true, "one who doesn't look round is struck");
+    s.reaches = [{ id: lb.id, t0: s.t, t: b.releaseT + now + 0.17, t1: b.releaseT + now + 0.4, kind: "lane", x: lb.x + 1, y: lb.y, z: 1.5, hand: "left", hit: null, look: true }];
+    assert.equal(foresees(), false, "once it is");
+  } finally { S.done(); }
+  // Further from the catch the same man takes it on the body.
+  const far = staged({ ...back, at: 12, z: 1.0 });
+  try {
+    assert.equal(M.read.strikes(far.s, far.lb, far.lb.x, far.lb.y, 0, 0, 12 / 28 - 0.15, 0.2, {}), true);
+  } finally { far.done(); }
+
+  // Degrees off the way back to the passer.
+  const off = (a) => (Math.abs(Math.atan2(Math.sin(a + Math.PI / 2), Math.cos(a + Math.PI / 2))) * 180) / Math.PI;
+  for (const c of [back, { ...back, off: -0.15 }, { ...back, stay: false, run: 4, off: 0.15 }]) {
+    let before = null, met = null, struck = 0;
+    const o = watch(c, { after: 0.4, each({ m, frame }) {
+      const h = M.vec.qv(M.sk.Q(m.fk, 6), [0, 0, 1]);
+      const now = { head: off(m.frame.face + Math.atan2(h[0], h[2])), chest: off(m.frame.face + M.trunk.chestYaw(m.fk)) };
+      const D = m.deflect && m.deflect.on ? m.deflect : null;
+      if (!frame.state.reaches.some((r) => r.look)) before = now;
+      if (D && D.style === "struck") struck++;
+      if (D && !met && D.u >= 0) met = { ...now, one: D.one };
+    } });
+    const k = o.S.s.ballTouch, what = JSON.stringify({ c, before, met });
+    assert.ok(k && k.kind === "tip" && o.S.s.reaches.some((r) => r.look), `${what}: ${JSON.stringify(k)}`);
+    assert.equal(struck, 0, what);
+    assert.ok(before && met && met.one >= 0, what);
+    assert.ok(met.head < 45 && met.head < before.head - 60, what);
+    assert.ok(met.chest < 100 && met.chest < before.chest - 45, what);
+    assert.ok(o.up > 0.8 && o.hand < 0.25, `${what}: up ${o.up}, hand ${o.hand}`);
+  }
 });
 
 test("without solid bodies nothing of it runs", () => {

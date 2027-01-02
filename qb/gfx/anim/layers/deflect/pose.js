@@ -9,7 +9,7 @@ import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layCla
 import { looseRun } from "../../../../js/gameday/solid-loose.js";
 import { ballHeightAt } from "../../../../js/sim/ball.js";
 import { FIELD_WIDTH } from "../../../../js/sim/field.js";
-import { DEFLECT, drawnZ, heldAt, aimOf, thrown } from "./read.js";
+import { DEFLECT, drawnZ, heldAt, aimOf, thrown, looksRound } from "./read.js";
 import { createShape, shapeOf, strike } from "./shape.js";
 import { viewsOf, clearOf } from "./view.js";
 
@@ -67,6 +67,15 @@ function faceFor(D, px, py, sc, one) {
   }
   return src + wrap(to - src) * (one < 0 ? 0.5 : 0.35) * smooth(0.2, 0.6, off);
 }
+// How far a man looking round over shoulder D.way opens his chest from
+// `face`: back toward the passer, though not so far that where he meets
+// the ball, (dx, dy) off him, is left behind that shoulder.
+function roundBy(D, dx, dy, face) {
+  const w = D.way, over = (a) => { const g = wrap(a - face) * w; return g < -1 ? g + 2 * Math.PI : g; };
+  const back = over(Math.atan2(-D.vel[1], -D.vel[0])) - 0.75;
+  const to = over(Math.atan2(dy, dx)) + 0.5;
+  return clamp(Math.min(back, lerp(back, Math.max(to, back - 0.9), smooth(0.1, 0.4, Math.hypot(dx, dy)))), 0, 2.4);
+}
 const mostTurn = (I, span) => lerp(1.9, 1.0, smooth(3, 7, I.speed)) * lerp(0.5, 1, smooth(0.1, 0.35, span));
 // A reach in the lane, which is drawn long and held out to be read.
 const tips = (D) => D.style === "tip" || D.style === "take";
@@ -108,6 +117,9 @@ export function begin(D, m, F, r, k, now, cut = false) {
   D.size = (BALL * (F.ballK || 1) * 0.72) / m.frame.k;
 
   D.views = viewsOf(D.pt, D.vel, FIELD_WIDTH / 2);
+  D.round = !D.tied && !!(r && r.look); D.aimT = NaN;
+  // A miss by such a man may turn into one at the last: his eyes at least.
+  D.glance = !D.round && !D.tied && looksRound(s, r);
   choose(D, m, r, k, now);
 }
 
@@ -136,6 +148,16 @@ function choose(D, m, r, k, now) {
   D.pair = D.one < 0 && !bat && hides(D, m, face, dx, dy);
   if (D.pair) D.one = near;
   D.cross = bat ? null : crossFor(D, face, dx, dy);
+  if (D.round) {
+    // The hand on the side the ball comes past him, or, straight behind
+    // him, the shorter way round. He turns over that shoulder.
+    D.pair = false;
+    const now1 = -dx * Math.sin(I.face) + dy * Math.cos(I.face), round = wrap(Math.atan2(-D.vel[1], -D.vel[0]) - I.face);
+    const lean = clamp(now1 / 0.2, -1.5, 1.5) + clamp(round * 2, -1, 1) * smooth(3.1, 2.5, Math.abs(round));
+    D.one = Math.abs(lean) > 0.15 ? (lean > 0 ? 0 : 1) : hand === "left" ? 0 : hand === "right" ? 1 : near;
+    D.way = D.one ? -1 : 1;
+    D.cross = crossFor(D, I.face + D.way * roundBy(D, dx, dy, I.face), dx, dy);
+  }
   const struck = (D.part === "helmet" || D.part === "body") && !(k && k.kind === "tip");
   D.style = struck ? "struck" : bat ? "swat" : D.one < 0 ? "take" : "tip";
   o.leg = D.one === 0 ? 1 : 0;
@@ -184,6 +206,7 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     if (D.r) { place(D, s, D.r, false, F.scale || 1, damp(0.03, dt)); D.span = clamp(D.t - D.r.t0, D.span, DEFLECT.lead); }
   }
   if (k && !D.k) {
+    if (D.r && D.r.look && !D.tied) D.glance = true;
     D.k = k; D.hit = true; D.part = k.part || "hand";
     const body = (k.part === "helmet" || k.part === "body") && k.kind !== "tip";
     if (body) { if (D.hands < 0.3) D.style = "struck"; }
@@ -216,8 +239,14 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       if (now >= D.t) quit(D, now);
     }
   } else if (!D.k && D.r && D.mode === "go" && !D.quit) {
+    if (D.r.look && !D.round && now < D.t) {
+      D.round = true;
+      if (D.hands < 0.3) { choose(D, m, D.r, null, now); D.span = clamp(D.t - now, DEFLECT.least, D.span); D.raw = NaN; }
+      else { D.round = false; D.glance = !D.tied; }
+    }
     // He has changed his mind about which hands.
-    if (D.r.hand !== D.hand && D.hands < (tips(D) ? 0.3 : 0.6) && now < D.t - 0.12) {
+    if (D.round) D.hand = D.r.hand;
+    else if (D.r.hand !== D.hand && D.hands < (tips(D) ? 0.3 : 0.6) && now < D.t - 0.12) {
       // Both hands already going up stay up.
       if ((D.one < 0 && D.hands > 0.15 && D.r.hand !== "both") || (D.pair && D.hands > 0.1)) D.hand = D.r.hand;
       else choose(D, m, D.r, null, now);
@@ -252,6 +281,9 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     D.hands = u < 0 ? smooth(0, 1, lerp(x, easeOut(x), 0.4)) : 1 - smooth(R * 0.5, R, u);
     D.body = u < 0 ? smooth(-span, -span * 0.3, u) : 1 - smooth(R * 0.45, R + 0.1, u);
     D.eyes = u < 0 ? smooth(-span - 0.05, -span * 0.5, u) : 1 - smooth(R * 0.55, R + 0.15, u);
+    // Looking round, the head leads.
+    if (D.round && u < 0) { D.eyes = smooth(-span, -span * 0.6, u); D.body = smooth(-span, -span * 0.25, u); }
+    if (D.round && D.late && u < 0.3) D.body *= smooth(0, 0.14, D.age);
     if (D.quit) { D.hands *= D.quit; D.body *= D.quitB; D.eyes *= D.quitE; }
     else { D.hands *= come; D.body *= come; D.eyes *= come; }
   } else {
@@ -272,21 +304,32 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       const to = Math.atan2(D.pt[1] - py, D.pt[0] - px);
       const off = Math.hypot(D.pt[0] - px, D.pt[1] - py) / sc;
       let g = wrap(faceFor(D, px, py, sc, D.one) - I.face);
+      if (D.round) g = D.way * roundBy(D, (D.pt[0] - px) / sc, (D.pt[1] - py) / sc, I.face) * 0.65;
       if (!D.way && Math.abs(g) > 2.4) D.way = Math.sign(g);
       if (D.way && g * D.way < -1.6) g += D.way * 2 * Math.PI;
-      const most = mostTurn(I, span) * (long && D.late ? smooth(0.06, 0.16, D.come) : 1) * (long && D.one >= 0 ? 0.75 : 1);
+      const most = D.round ? lerp(1.5, 1.1, smooth(3, 7, I.speed)) * lerp(0.6, 1, smooth(0.12, 0.25, span)) : mostTurn(I, span) * (long && D.late ? smooth(0.06, 0.16, D.come) : 1) * (long && D.one >= 0 ? 0.75 : 1);
       // (The game may be turning him round already.)
       if (long && D.raw === D.raw && dt > 0 && !cut) D.spin += (clamp(wrap(I.face - D.raw) / dt, -12, 12) - D.spin) * damp(0.05, dt);
       D.raw = I.face;
       if (long) g -= clamp(D.spin * left * 0.8, -Math.max(0, -g), Math.max(0, g));
       D.turnTo = clamp(g * 0.85, -most, most);
       // Settled by the time the hand is out.
-      if (long && u > -0.16 && !D.fresh) D.turnTo = lerp(D.turned, D.turnTo, smooth(-0.08, -0.16, u));
-      const goal = D.turnTo * smooth(-span, -span * (long ? 0.55 : 0.35), u);
-      if (cut) { D.turned = goal; D.tv = 0; } else glide(D, "turned", "tv", goal, 9, 70, dt);
+      if (D.round) {
+        // Little time to come round: on a set course from the first.
+        if (D.late) D.turnTo *= smooth(0.08, 0.16, D.come);
+        D.aimT = D.aimT === D.aimT && !cut ? D.aimT + (D.turnTo - D.aimT) * damp(0.04, dt) * smooth(-0.08, -0.16, u) : D.turnTo;
+        D.turnTo = D.aimT;
+        const goal = D.turnTo * smooth(-span, -span * 0.15, u) * (D.late ? come : 1);
+        D.turned = cut ? goal : D.turned + clamp(goal - D.turned, -14 * dt, 14 * dt);
+        D.tv = 0;
+      } else {
+        if (long && u > -0.16 && !D.fresh) D.turnTo = lerp(D.turned, D.turnTo, smooth(-0.08, -0.16, u));
+        const goal = D.turnTo * smooth(-span, -span * (long ? 0.55 : 0.35), u);
+        if (cut) { D.turned = goal; D.tv = 0; } else glide(D, "turned", "tv", goal, 9, 70, dt);
+      }
       // He has come round the other side of it: the near hand takes over
       // while the hands are still low.
-      if (D.one >= 0 && D.hands < (D.cross ? 0.12 : 0.25) && u < -0.08) {
+      if (D.one >= 0 && !D.round && D.hands < (D.cross ? 0.12 : 0.25) && u < -0.08) {
         const f = I.face + clamp(g * 0.85, -most, most), side = (-(D.pt[0] - px) * Math.sin(f) + (D.pt[1] - py) * Math.cos(f)) / sc;
         if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; if (D.cross) D.cross = crossFor(D, f, (D.pt[0] - px) / sc, (D.pt[1] - py) / sc); }
       }
@@ -336,7 +379,8 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       // What is still to come of that before the ball gets there.
       const can = 2.2 * sc * Math.max(0, left - 0.05);
       D.gx = clamp(D.gx - D.ox, -can, can); D.gy = clamp(D.gy - D.oy, -can, can);
-      D.turnTo = clamp(D.turnTo - D.turned, -7 * left, 7 * left);
+      const can1 = (D.round ? 12 : 7) * left;
+      D.turnTo = clamp(D.turnTo - D.turned, -can1, can1);
       D.face = wrap(I.face + D.turned);
     } else if (u >= 0) {
       if (D.fresh) { D.face = I.face; D.turned = 0; }
@@ -437,7 +481,13 @@ function trunk(D, m, pose, dt) {
       const src1 = long ? src - D.turnTo : src;
       g = wrap(g + wrap(src1 - g) * (long ? 0.2 : 0.35));
     }
-    const most = D.tied ? 0.45 : long && D.late ? lerp(0.5, 0.95, smooth(0.07, 0.16, D.come)) : 0.95;
+    if (D.round && D.one >= 0) {
+      // Chest opened back toward the passer over that shoulder.
+      const f = m.frame.face + D.turnTo, I = m.intent, left = Math.max(0, -u);
+      const by = roundBy(D, (D.pt[0] - I.x - I.vx * left - D.gx) / m.frame.k, (D.pt[1] - I.y - I.vy * left - D.gy) / m.frame.k, f);
+      g = sg * clamp(by - hip * sg, -0.3, 1.4);
+    }
+    const most = D.tied ? 0.45 : long && D.late && !D.round ? lerp(0.5, 0.95, smooth(0.07, 0.16, D.come)) : 0.95;
     hips = D.tied ? 0 : clamp(g - clamp(g, -most, most), -0.45, 0.45);
     twist = clamp(g - hips, -most, most);
     if (D.tied) twist = clamp(wrap(chestYaw(fk) - hip) + clamp(wrap(g - wrap(chestYaw(fk) - hip)), -0.4, 0.4), -1, 1);
@@ -650,7 +700,16 @@ function look(D, m, F, pose, dt) {
     p = [lerp(b.from.x, b.target.x, k), lerp(b.from.y, b.target.y, k), drawnZ(b, ballHeightAt(b, e), b.releaseT + e, F.scale || 1)];
   }
   const tgt = D.mode === "held" && D.set ? D.c : toLocal(m.frame, p);
-  lookAt(m.sk, m.fk, tgt, D.look, D.looked && !m.cut ? damp(0.05, dt) : 1, D.one === 0 ? 1 : D.one === 1 ? -1 : 0, 2.6, NaN, D.looked && !m.cut ? 10 * dt : Infinity);
+  let side = D.one === 0 ? 1 : D.one === 1 ? -1 : 0;
+  if ((D.round || D.glance) && side && D.u < 0.2 && D.mode !== "held") {
+    // Back over his shoulder at the ball coming, then onto his hand.
+    const v = dirLocal(m.frame, D.vel), c = chestYaw(m.fk);
+    let yaw = wrap(Math.atan2(-v[0], -v[2]) - c);
+    if (!D.round && Math.abs(yaw) < 2.6) side = yaw < 0 ? -1 : 1;
+    if (yaw * side < -0.8) yaw += side * 2 * Math.PI;
+    yaw = side * clamp(yaw * side, 0.2, 1.25);
+    lookAt(m.sk, m.fk, tgt, D.look, D.looked && !m.cut ? damp(0.03, dt) : 1, side, 0.8, yaw, D.looked && !m.cut ? 16 * dt : Infinity);
+  } else lookAt(m.sk, m.fk, tgt, D.look, D.looked && !m.cut ? damp(0.05, dt) : 1, side, 2.6, NaN, D.looked && !m.cut ? 10 * dt : Infinity);
   D.looked = true;
   layHead(m.sk, pose, m.fk, D.look, w);
   fkOf(m.sk, pose, m.fk);

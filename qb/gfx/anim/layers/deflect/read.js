@@ -191,18 +191,38 @@ export function touchAhead(s, t) {
   return k && k.lane && b.state === "air" && k.t > t && k.t >= b.releaseT && Number.isFinite(k.t + k.x + k.y + k.z) ? k : null;
 }
 
+const M1 = {}, STEP = 1 / 60;
+// Whether he gets his hands in front of a ball coming at his body, as
+// the simulation settled at release. A man with his back turned may look
+// round for it near the catch. (A tape knows the touch itself.)
+function guards(b, p, rush, e, len) {
+  const F = FLIGHT_BODY, men = b.lane && b.lane.men;
+  if (!men || (rush && p.rush.phase === "engaged")) return false;
+  for (let i = 0; i < men.length; i++) {
+    const m = men[i];
+    if (m.id !== p.id) continue;
+    if (m.guards && m.looks) return e >= F.lookFrom - 0.02 && len * (1 - e / b.T) <= F.lookNear + 0.5;
+    return !!m.guards;
+  }
+  return false;
+}
+// Whether reach `r` is, or may yet turn out to be, one in which a man
+// with his back turned looks round for the ball. (`look` can come onto a
+// reach already begun as late as the touch.)
+export function looksRound(s, r) {
+  if (!r || r.kind !== "lane") return false;
+  if (r.look) return true;
+  const b = s.ball, men = b && b.lane && b.lane.men, F = FLIGHT_BODY;
+  if (!men || !thrown(s) || r.hand === "both") return false;
+  const e = r.t - b.releaseT, len = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y);
+  if (e < F.lookFrom || len * (1 - e / b.T) > F.lookNear + 0.5) return false;
+  for (let i = 0; i < men.length; i++) if (men[i].id === r.id) return !!men[i].looks;
+  return false;
+}
+
 // Whether the ball is about to strike the body of `p`, who stands at
 // (x, y) moving at (vx, vy) `now` seconds into the flight. Fills o with
 // { e, part } and returns true when it will within `ahead` seconds.
-const M1 = {}, STEP = 1 / 60;
-// Whether he gets his hands in front of a ball coming at his body, as
-// the simulation settled at release. (A tape knows the touch itself.)
-function guards(b, p, rush) {
-  const men = b.lane && b.lane.men;
-  if (!men || (rush && p.rush.phase === "engaged")) return false;
-  for (let i = 0; i < men.length; i++) if (men[i].id === p.id) return !!men[i].guards;
-  return false;
-}
 export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   const b = s.ball, F = FLIGHT_BODY;
   if (b.throwaway || p === s.qb || p.id === b.targetId || p.down > 0) return false;
@@ -217,6 +237,7 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
     if (r.id !== p.id || r.t0 > s.t + 1e-6 || r.t < b.releaseT) continue;
     // The catch has him, or his hands get there first.
     if (!inLane(r)) return false;
+    if (r.look && r.hit !== false) return false;
     if (r.hit !== false && r.t <= b.releaseT + t && meeting(b, r, M1, s.t).hit) return false;
   }
   const mate = p.side === "O";
@@ -258,7 +279,7 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   }
   if (!part) return false;
   if (e > end) return false;
-  if (!mate && e >= F.guardFrom - 0.02 && guards(b, p, rush)) return false;
+  if (!mate && e >= F.guardFrom - 0.02 && guards(b, p, rush, e, len)) return false;
   o.e = Math.max(F.first, e); o.part = part;
   return true;
 }
