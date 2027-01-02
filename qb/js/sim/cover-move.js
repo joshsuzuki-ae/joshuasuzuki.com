@@ -21,7 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace } from "./cover-space.js";
+import { spaceFace, spotFor, spotHeld, unstep, roomOf, hipSide, JOB, SPACE } from "./cover-space.js";
 import { COVERAGES } from "./defense.js";
 
 export const COVER = {
@@ -481,6 +481,10 @@ export function squareStep(state, d, r, dt) {
   else square(d, lerp(r.x, state.qb.x, 0.3), 1);
   const w = hypot(wx, wy);
   L.t = -1;
+  if (state.solid) {
+    spotHeld(state, d, JOB.square, r, d.x, d.y);
+    unstep(d);
+  }
   if (w < 0.3) {
     note(d, t, "still");
     brake(d, dt, COVER.brake);
@@ -495,6 +499,7 @@ export function squareStep(state, d, r, dt) {
 // as his man sinks, driving on the break he saw a reaction ago.
 export function manStep(state, d, r, dt, trail) {
   const L = d.legs;
+  if (L.room) unstep(d);
   const M = COVER.man;
   const a = d.attrs;
   const t = state.t;
@@ -513,7 +518,7 @@ export function manStep(state, d, r, dt, trail) {
     L.peak = sp;
   }
   // Inside him, fading out across the middle of the field.
-  const inside = clamp((state.ballX - r.x) / 3, -1, 1);
+  let inside = clamp((state.ballX - r.x) / 3, -1, 1);
   const slack = L.slack * M.vary;
   const still = r.status === "settled" || sp < 1;
   const X = COVER.cross;
@@ -527,6 +532,7 @@ export function manStep(state, d, r, dt, trail) {
   let top;
   if (up) {
     const over = trail ? M.under - slack : (d.cover.tech === "press" ? M.overPress : M.over) + slack;
+    if (state.solid && Math.abs(inside) > 0.5) inside *= hipSide(state, d, r, Math.sign(inside)) * Math.sign(inside);
     tx = seen.x + inside * M.hip;
     ty = seen.y + over;
     L.broke = false;
@@ -565,6 +571,11 @@ export function manStep(state, d, r, dt, trail) {
       fy = Math.max(0, seen.vy) * clamp((seen.y + M.backOver - wait + 2) / 2, 0, 1);
     }
   }
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.man, r, tx, ty, dt);
+    tx = q.x;
+    ty = q.y;
+  }
   const ex = tx - d.x;
   const ey = ty - d.y;
   const e = hypot(ex, ey);
@@ -585,7 +596,7 @@ export function manStep(state, d, r, dt, trail) {
   const gx = d.x - r.x;
   const gy = d.y - r.y;
   const gap = hypot(gx, gy);
-  if (gap < M.body) {
+  if (gap < M.body && !(L.room && L.room.t === t && SPACE.room.on)) {
     const side = Math.abs(gx) > 0.15 ? Math.sign(gx) : L.inside;
     const push = (M.body - gap) * 3;
     if (Math.abs(gy) > Math.abs(gx) * 1.5 && !up) wy += Math.sign(gy) * push;
@@ -671,11 +682,19 @@ export function ahead(state, r, T, see = 0.25) {
 export function deepStep(state, d, r, tx, floor, over, dt) {
   const D = COVER.deep;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const p = ahead(state, r, D.lead, D.see);
   const up = p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.6;
   tx = clamp(tx, 1, FIELD_W - 1);
+  if (state.solid) {
+    const y0 = Math.max(floor, (up ? r.y : p.y) + over);
+    const q = spotFor(state, d, JOB.deep, r, tx, y0, dt);
+    tx = q.x;
+    over += q.y - y0;
+    if (q.y > y0) floor += q.y - y0;
+  }
   const ex = tx - d.x;
   const top = up ? paceWith(d, D.run, hypot(r.vx, r.vy)) : a.speed * D.run;
   // Across: never faster than he can stop in.
@@ -741,11 +760,18 @@ export const climbing = (r) => r.status === "route" && r.vy > 2.5 && Math.abs(r.
 export function carryStep(state, d, r, tx, floor, most, over, dt) {
   const U = COVER.under;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const p = ahead(state, r, U.lead, U.see);
-  const ty = clamp(r.y + over, floor, most);
+  let ty = clamp(r.y + over, floor, most);
   tx = clamp(tx, 1, FIELD_W - 1);
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.carry, r, tx, ty, dt);
+    tx = q.x;
+    over += q.y - ty;
+    ty = q.y;
+  }
   const ex = tx - d.x;
   const top = paceWith(d, U.run, hypot(r.vx, r.vy));
   const cx = Math.min(Math.abs(ex) * U.gain, Math.sqrt(a.decel * 1.1 * Math.abs(ex))) * Math.sign(ex);
@@ -811,6 +837,7 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   const a = d.attrs;
   const L = d.legs;
   const t = state.t;
+  if (L.room) unstep(d);
   // The spot's own motion.
   const gapT = t - L.t;
   const mx = tx - L.x;
@@ -825,6 +852,20 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   L.x = tx;
   L.y = ty;
   L.t = t;
+  if (state.solid && !(opts && opts.own)) {
+    const R = roomOf(state, d);
+    if (R) {
+      const tagged = R.tagT === t;
+      const job = tagged ? R.tag : JOB.idle;
+      const r = tagged && R.tagOn ? state.byId[R.tagOn] : null;
+      if (job === JOB.cut) spotHeld(state, d, job, r, tx, ty);
+      else {
+        const q = spotFor(state, d, job, r, tx, ty, dt);
+        tx = q.x;
+        ty = q.y;
+      }
+    }
+  }
   const sv = hypot(L.vx, L.vy);
   const ex = tx - d.x;
   const ey = ty - d.y;
@@ -1004,6 +1045,7 @@ const SET = { speed: 0, vEnd: 0, drive: 1, brake: 0.9, turn: 1, free: true };
 export function biteStep(state, d, r, dt) {
   const B = COVER.bite;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const b = r.breaks && r.breaks[0];
@@ -1051,8 +1093,13 @@ export function biteStep(state, d, r, dt) {
   const early = Math.max(0, L.meet - soon);
   const going = roll - early;
   const lag = early <= 0 ? 0 : 0.5 * B.push * (roll * roll - (going > 0 ? going * going : 0));
-  const tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
-  const ty = Math.max(state.los + 6, p.y - uy * lag);
+  let tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
+  let ty = Math.max(state.los + 6, p.y - uy * lag);
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.bite, r, tx, ty, dt);
+    tx = q.x;
+    ty = q.y;
+  }
   const ex = tx - d.x;
   const ey = ty - d.y;
   const e = hypot(ex, ey);
@@ -1174,6 +1221,10 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
   L.t = -1;
   L.sq = false;
   L.bail = false;
+  if (state.solid) {
+    unstep(d);
+    spotHeld(state, d, JOB.ball, null, tx, ty);
+  }
   note(d, state.t, "run", true);
   BALL.speed = a.speed * Math.min(COVER.ballPace, (opts && opts.speedFrac) ?? 1);
   if (opts && opts.arrive === false) {

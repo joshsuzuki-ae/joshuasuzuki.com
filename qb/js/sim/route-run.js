@@ -93,6 +93,23 @@ export const RUN = {
   shallow: { next: 9, room: 3.2 },
 };
 
+// Moved off his line by another body (solid.js). `run.give` is the offset
+// he carries: it follows him out for `take` seconds after the push, holds
+// `hold` more, then he works back at `back` yards across per yard run (at
+// least `creep` yd/s), never carrying more than `most`. A push of `hard`
+// yd/s shakes him fully: his pace drops by `slow` and his drive by `soft`
+// for `shake` seconds. Held up for `stuck` seconds he steps round by `slip`
+// yards, or takes the cut or the stop where he is when within `near` yards.
+export const GIVE = {
+  on: true,
+  feel: 0.04, // yd/s of change he notices in one step
+  most: 2.6, take: 0.25, hold: 0.3, back: 0.2, creep: 0.6, steep: 0.35,
+  hard: 3, slow: 0.07, soft: 0.35, shake: 0.7,
+  stuck: 0.25, slip: 1.3, near: 2.2, stall: 0.9,
+  replan: 0.12, // seconds after the push that his breaks are timed again
+  chase: 0.35, // yards off the planned way to a ball that ends running through
+};
+
 // By position: drive off the line, braking at walls and windows, extra pace.
 const BODY = {
   WR: { drive: 1, brake: 1, pace: 0, grow: 1 },
@@ -926,6 +943,7 @@ export function relayRoute(r) {
   const moved = along > 0.5;
   const next = layout(r, r.route, run, moved ? r.x : L.ax, moved ? r.y : L.ay, L.f ?? L.i, moved ? 0 : L.used);
   if (run.around) run.around = rebase(run.around, L.d0 + (moved ? along : 0), next[0].d0, moved);
+  if (run.give && moved) run.give.x = run.give.y = 0;
   if (run.k > 0) {
     next[0].drive = L.drive;
     next[0].lat = Math.max(next[0].lat, L.lat);
@@ -1074,6 +1092,7 @@ export function runStep(r, t, dt) {
   let along = (r.x - L.ax) * L.ux + (r.y - L.ay) * L.uy;
   let left = L.l - along;
   const last = run.k === legs.length - 1;
+  const G = run.give ? carryGive(r, run, L, along, v, t, dt) : null;
 
   if (L.end) {
     const gap = hypot(L.bx - r.x, L.by - r.y);
@@ -1081,6 +1100,8 @@ export function runStep(r, t, dt) {
     let done;
     if (L.back) done = gap < 0.3 || (left < 0.1 && since > 0.3) || since > (L.wall ? 0.75 : 1);
     else done = gap < 0.45 || (left < 0.25 && gap < 3) || (v < 0.6 && gap < 1.5 && t > r.startAt + 0.6) || (L.wall && v < 1 && left < 1);
+    // Moved off it near his spot, he settles where he is.
+    if (G && !done && !L.back) done = left < 0.25 || (G.stuck > GIVE.stuck && gap < GIVE.near) || G.stuck > GIVE.stall * 1.5 || (gap < 1.6 && v > 1.6 && since > 0.5 && r.vx * (L.bx - r.x) + r.vy * (L.by - r.y) < 0.3 * v * gap);
     if (done) {
       route.idx = L.wall ? route.pts.length : L.i;
       if (r.breaks && L.kind && !L.back) markBreak(r, L, t);
@@ -1088,8 +1109,23 @@ export function runStep(r, t, dt) {
     }
   } else if (!last) {
     const stop = L.kind === "stop";
-    const near = stop ? left <= 0.3 : left <= L.lead || hypot(L.bx - r.x, L.by - r.y) < 0.4;
+    let near = stop ? left <= 0.3 : left <= L.lead || hypot(L.bx - r.x, L.by - r.y) < 0.4;
+    if (G && !near) {
+      // Held up short of the corner, or carried wide of it, he cuts here.
+      const N = legs[run.k + 1];
+      const wide = (r.x - N.ax) * -N.uy + (r.y - N.ay) * N.ux;
+      const inside = wide * (L.turn < 0 ? -1 : 1);
+      near = (G.stuck > GIVE.stuck && left < GIVE.near + L.lead) || G.stuck > GIVE.stall * 1.5 || (!stop && L.hold && Math.abs(L.turn) > 0.6 && inside < 0.2 && left < L.lead + 2.5 && hypot(G.x, G.y) > 0.3) || (stop && left < 1 && v < 1.2 && t - G.hit < 0.5);
+    }
     if (near) {
+      if (G) {
+        G.stuck = 0;
+        // Through the corner he keeps only what lies across the new leg.
+        const N = legs[run.k + 1];
+        // Cut short of it, he takes the new leg from where he is.
+        const o = left > L.lead + 0.4 ? (r.x - N.ax) * -N.uy + (r.y - N.ay) * N.ux - (stop ? 0 : Math.min(left, L.lead) * Math.abs(sin(L.turn)) * (L.turn < 0 ? -1 : 1)) : G.y * N.ux - G.x * N.uy;
+        setGive(G, N, stop ? o * 0.5 : o);
+      }
       if (stop && v > L.vEnd + 0.5 && left > -2.5) {
         brake(r, dt, 1);
         return "run";
@@ -1165,6 +1201,7 @@ export function runStep(r, t, dt) {
     side = across(round, L, along);
     off -= side;
   }
+  if (G) off -= G.y * L.ux - G.x * L.uy;
   const inArc = C && C.hold && v > 1.6 && since < C.holdFor + 0.5;
   let arcing = false;
   if (inArc) {
@@ -1200,7 +1237,27 @@ export function runStep(r, t, dt) {
       }
     }
   }
-  if (!arcing) {
+  if (!arcing && G) {
+    // Carrying an offset: back toward his line gently, and to a stop on a
+    // slant he can run.
+    const homing = (L.end && !L.wall) || L.kind === "stop";
+    if (run.k === 0 && run.rel && !round && along < 7) off -= relOff(run, L, along);
+    let bend = clamp(-off / (1.5 + v * RUN.look), -0.6, 0.6);
+    if (round) bend = clamp((across(round, L, Math.max(0, along) + RUN.around.look + v * RUN.around.lookV) - (off + side)) / (RUN.around.look + v * RUN.around.lookV), -RUN.around.steep, RUN.around.steep);
+    else if (homing && left < 1.5 + v * 0.3) {
+      const raw = (r.x - L.ax) * -L.uy + (r.y - L.ay) * L.ux;
+      bend = clamp(-raw / Math.max(1.5, left), -0.5, 0.5);
+    }
+    if (t - G.hit < GIVE.take && !G.slip) bend = clamp(bend, -GIVE.steep, GIVE.steep);
+    dx = L.ux - L.uy * bend;
+    dy = L.uy + L.ux * bend;
+    const d = hypot(dx, dy);
+    dx /= d;
+    dy /= d;
+    lat = since < 1.4 ? Math.max(L.lat, a.lat * 0.55) : a.lat * 0.6;
+    if (run.jet && t < 2.5) lat = a.lat * 0.8;
+    if (round || G.slip) lat = Math.max(lat, a.lat * RUN.around.lat);
+  } else if (!arcing) {
     const homing = (L.end && !L.wall) || L.kind === "stop";
     if (round && !(homing && left < 1.2)) {
       // Aim at the way round, a stride ahead.
@@ -1273,6 +1330,11 @@ export function runStep(r, t, dt) {
   }
   let drive = L.drive;
   if (run.k === 0 && run.rel && run.rel.pressed && along < 3) drive = RUN.pressDrive;
+  if (G && G.jolt > 0) {
+    // Knocked out of stride.
+    want = Math.max(Math.min(want, 1.5), want * (1 - GIVE.slow * G.jolt));
+    drive *= 1 - GIVE.soft * G.jolt;
+  }
   if (r.held < 1) {
     // In a defender's hands: moveDir takes his pace down by `held`, and
     // the collision sheds the rest faster than he would brake himself.
@@ -1287,6 +1349,135 @@ export function runStep(r, t, dt) {
   }
   go(r, dx, dy, want, Math.max(push, want), dt, drive, Math.min(a.decel, dec * 1.08), lat, feet);
   return "run";
+}
+
+// Yards left of his first leg that his release has him.
+function relOff(run, L, along) {
+  const s = along + 1;
+  const w = s < 2.8 ? s / 2.8 : Math.max(0, 1 - (s - 2.8) / 4);
+  return run.rel.off * w * -L.uy;
+}
+
+// Yards left of leg L that `r` is off the line he means to run.
+function offLine(r, run, L, along) {
+  let off = (r.x - L.ax) * -L.uy + (r.y - L.ay) * L.ux;
+  if (run.around && L.d0 + along < run.around.end) off -= across(run.around, L, along);
+  else if (run.k === 0 && run.rel && along < 7) off -= relOff(run, L, along);
+  return off;
+}
+
+// Notes how he meant to move this step, so that the next one can tell what
+// another body did to him.
+export function markStep(r, t, dt) {
+  const run = r.route.run;
+  if (!GIVE.on) return;
+  const m = run.seen || (run.seen = { t: 0, dt: 0, x: 0, y: 0, vx: 0, vy: 0 });
+  m.t = t;
+  m.dt = dt;
+  m.x = r.x;
+  m.y = r.y;
+  m.vx = r.vx;
+  m.vy = r.vy;
+}
+
+// Whether something moved him since the step that ended at `t`.
+function pushed(r, run, t) {
+  const m = run.seen;
+  if (!m || !GIVE.on || Math.abs(t - m.t) > 1e-6) return false;
+  return Math.abs(r.vx - m.vx) + Math.abs(r.vy - m.vy) > GIVE.feel || Math.abs(r.x - m.x - m.vx * m.dt) + Math.abs(r.y - m.y - m.vy * m.dt) > GIVE.feel * m.dt;
+}
+
+// Before his step at t: takes in whatever moved him since the last one.
+export function feelPush(r, t, dt) {
+  const run = r.route.run;
+  const G0 = run.give;
+  if (!pushed(r, run, t - dt)) {
+    if (G0 && G0.due && (t - G0.hit > GIVE.replan || t - G0.planned > 0.5) && run.cut == null && r.status === "route" && !run.chase) replan(r, run, G0, t - dt);
+    return;
+  }
+  if (r.status === "settled") {
+    // Pushed off his depth, he keeps the new one.
+    if (run.sitY != null) run.sitY = Math.min(r.y, top());
+    return;
+  }
+  if (t < r.startAt) return;
+  if (G0 && G0.due && t - G0.planned > 0.5 && run.cut == null && r.status === "route" && !run.chase) replan(r, run, G0, t - dt);
+  takePush(r, run, t, dt);
+}
+
+// Times his breaks again from where the push left him.
+function replan(r, run, G, t0) {
+  G.due = false;
+  G.planned = t0;
+  if (r.brk || (!run.ready && run.readyT < Infinity)) schedule(r, t0);
+}
+
+function takePush(r, run, t, dt) {
+  const m = run.seen;
+  const L = run.legs[run.k];
+  if (!L) return;
+  const dvx = r.vx - m.vx;
+  const dvy = r.vy - m.vy;
+  const ex = r.x - (m.x + m.vx * m.dt);
+  const ey = r.y - (m.y + m.vy * m.dt);
+  const dv = hypot(dvx, dvy);
+  const G = run.give || (run.give = { x: 0, y: 0, hit: t, jolt: 0, stuck: 0, slip: 0, slipT: 0, due: false, planned: t - 0.3, sum: 0 });
+  if (t - G.hit > 0.5) G.sum = 0;
+  G.hit = t;
+  const force = dv + Math.max(0, hypot(ex, ey) - dv * dt) * 10;
+  G.sum += force;
+  G.jolt = Math.max(G.jolt, clamp(G.sum / GIVE.hard, 0, 1));
+  if (G.sum > 0.4) G.due = true;
+  const along = (r.x - L.ax) * L.ux + (r.y - L.ay) * L.uy;
+  // Held back along his line.
+  const meant = m.vx * L.ux + m.vy * L.uy;
+  const lost = -(dvx * L.ux + dvy * L.uy) - Math.max(0, -(ex * L.ux + ey * L.uy)) * 10;
+  if (lost > GIVE.feel && meant < 3.5) G.stuck += dt * 1.5 + Math.min(0.15, lost * 0.04);
+  else if (lost > 0.5) G.stuck += dt + Math.min(0.15, lost * 0.04);
+  const side = dvy * L.ux - dvx * L.uy + (ey * L.ux - ex * L.uy) * 10;
+  // In an arc only the push itself moves his line.
+  const C = run.k > 0 ? run.legs[run.k - 1] : null;
+  if (C && C.hold && t - run.cutT < C.holdFor + 0.3) setGive(G, L, G.y * L.ux - G.x * L.uy + side * 0.15);
+  // Stopped in the middle of a leg: round the body, the way it turned him.
+  if (G.stuck > GIVE.stuck && !G.slip && L.l - along > GIVE.near + L.lead) {
+    const raw = offLine(r, run, L, along);
+    const sg = Math.abs(side) > 0.05 ? Math.sign(side) : raw < 0 ? -1 : 1;
+    G.slip = sg;
+    G.slipT = t;
+    setGive(G, L, raw + sg * GIVE.slip);
+  }
+}
+
+function setGive(G, L, o) {
+  o = clamp(o, -GIVE.most, GIVE.most);
+  G.x = -L.uy * o;
+  G.y = L.ux * o;
+}
+
+// One step of the offset he carries. Null once he is back on his line.
+function carryGive(r, run, L, along, v, t, dt) {
+  const G = run.give;
+  const since = t - G.hit;
+  G.jolt = Math.max(0, G.jolt - dt / GIVE.shake);
+  if (since > 0.1) G.stuck = Math.max(0, G.stuck - dt);
+  let o = G.y * L.ux - G.x * L.uy;
+  const C = run.k > 0 ? run.legs[run.k - 1] : null;
+  const arc = C && C.hold && t - run.cutT < C.holdFor + 0.3;
+  if (G.slip && t - G.slipT > 0.7) G.slip = 0;
+  if (!arc && !G.slip && since < GIVE.take) {
+    // His line comes out to where the push has carried him.
+    const raw = clamp(offLine(r, run, L, along), -GIVE.most, GIVE.most);
+    if (Math.abs(raw) > Math.abs(o) || raw * o < 0) o = raw;
+  } else if (!G.slip && since > GIVE.take + GIVE.hold) {
+    const by = Math.max(GIVE.creep, v * GIVE.back) * clamp(Math.abs(o) / 0.6, 0.4, 1) * clamp((since - GIVE.take - GIVE.hold) / 0.4, 0.2, 1) * dt;
+    o = Math.abs(o) <= by ? 0 : o - Math.sign(o) * by;
+  }
+  setGive(G, L, o);
+  if (o === 0 && ((G.jolt === 0 && since > GIVE.take + GIVE.hold && !G.due) || since > 1.5)) {
+    run.give = null;
+    return null;
+  }
+  return G;
 }
 
 // The way round bodies in his path: `run.around` holds bumps, each a shift
@@ -1369,13 +1560,21 @@ function shift(r, wx, wy, lim) {
 
 // ------------------------------------------------------------ prediction
 
-function ghostOf(r, held = 1) {
+function ghostOf(r, held = 1, at = null) {
   const route = r.route;
-  return {
+  const g = {
     x: r.x, y: r.y, vx: r.vx, vy: r.vy, attrs: r.attrs, fatigue: r.fatigue, held, faceTarget: null,
     startAt: r.startAt,
     route: { pts: route.pts, idx: route.idx, run: { ...route.run } },
   };
+  if (route.run.give) g.route.run.give = { ...route.run.give, due: false };
+  // Moved in the step just run: he will carry that from the next.
+  const m = route.run.seen;
+  if (m && at != null && r.status !== "settled" && m.t + m.dt >= r.startAt && pushed(r, route.run, at)) {
+    takePush(g, g.route.run, m.t + m.dt, m.dt);
+    if (g.route.run.give) g.route.run.give.due = false;
+  }
+  return g;
 }
 
 // The legs he runs once the ball is thrown to him.
@@ -1408,16 +1607,18 @@ function rollout(state, r, heldFor, thrown) {
   if (!pair) cache.set(run, (pair = [null, null]));
   const slot = thrown && run.aim && !run.thrown ? 1 : 0;
   let c = pair[slot];
-  if (c && c.t === state.t && c.x === r.x && c.y === r.y && c.legs === run.legs && c.heldFor === heldFor && c.vx === r.vx && c.vy === r.vy && c.k === run.k && c.d === run.d && c.held === (r.held ?? 1) && c.startAt === r.startAt && c.around === run.around) return c;
-  const g = ghostOf(r);
+  if (c && c.t === state.t && c.x === r.x && c.y === r.y && c.legs === run.legs && c.heldFor === heldFor && c.vx === r.vx && c.vy === r.vy && c.k === run.k && c.d === run.d && c.held === (r.held ?? 1) && c.startAt === r.startAt && c.around === run.around && c.give === giveKey(run)) return c;
+  const g = ghostOf(r, 1, state.t);
   if (slot) {
     g.route.run.legs = thrownLegs(r);
     g.route.run.thrown = true;
   }
-  c = { t: state.t, x: r.x, y: r.y, vx: r.vx, vy: r.vy, k: run.k, d: run.d, startAt: r.startAt, around: run.around, legs: run.legs, heldFor, held: r.held ?? 1, g, xs: [r.x], ys: [r.y], over: false, n: 0 };
+  c = { t: state.t, x: r.x, y: r.y, vx: r.vx, vy: r.vy, k: run.k, d: run.d, startAt: r.startAt, around: run.around, give: giveKey(run), legs: run.legs, heldFor, held: r.held ?? 1, g, xs: [r.x], ys: [r.y], over: false, n: 0 };
   pair[slot] = c;
   return c;
 }
+
+const giveKey = (run) => (run.give ? run.give.x * 7 + run.give.y * 13 + run.give.jolt + run.give.hit + run.give.stuck * 3 : null);
 
 function extend(c, n) {
   const g = c.g;
@@ -1462,6 +1663,18 @@ export function runThrough(state, r, bx, by, dt) {
   if (!run.chase || run.chase.t0 !== b.releaseT) run.chase = startChase(state, r, bx, by, dt);
   const ch = run.chase;
   if (t >= ch.until || r.status === "settled") return false;
+  if (run.give && t - run.give.hit < 0.3 && run.give.hit > ch.from + dt + 1e-6) {
+    // Knocked off the way to the ball: he goes straight for it.
+    const i = Math.min(ch.path.length / 2 - 1, Math.max(0, Math.round((t - dt - ch.from) / H)));
+    const u = clamp((t - dt - ch.from) / Math.max(0.2, b.releaseT + b.T - ch.from), 0, 1);
+    if (hypot(ch.path[2 * i] + ch.ex * u - r.x, ch.path[2 * i + 1] + ch.ey * u - r.y) > GIVE.chase + 0.3 * hypot(ch.ex, ch.ey)) {
+      ch.until = -1;
+      for (const k of r.breaks) if (k.off == null && !k.made) k.off = t;
+      run.cut = null;
+      nextBreak(r, t);
+      return false;
+    }
+  }
   r.vx -= ch.cx;
   r.vy -= ch.cy;
   const res = runStep(r, t, dt);
@@ -1759,6 +1972,7 @@ export function trackBreaks(r, t) {
 export function settleBreak(r, t) {
   const run = r.route.run;
   run.ready = true;
+  if (run.give) run.give = null;
   const L = run.legs[run.k];
   const K = L && L.back ? run.legs[run.k - 1] : L;
   const b = K && K.b >= 0 ? r.breaks[K.b] : null;
