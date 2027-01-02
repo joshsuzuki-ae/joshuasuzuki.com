@@ -10,6 +10,7 @@ import { fightStep, fightRule } from "./solid-fight.js";
 import { shaped } from "./pocket.js";
 import { GIVE } from "./route-run.js";
 import { catchStep, catchRule } from "./solid-catch.js";
+import { routesStep, routesRule } from "./solid-routes.js";
 
 export const RULES = {
   on: true,
@@ -102,6 +103,7 @@ export function pairRule(state, a, b, how, out) {
   if (backfieldRule(state, a, b, how, out)) return out;
   if (fightRule(state, a, b, how, out)) return out;
   if (coverRule(state, a, b, how, out)) return out;
+  if (routesRule(state, a, b, how, out)) return out;
   if (RULES.on) defaultRule(state, a, b, how, out);
   return out;
 }
@@ -705,4 +707,5 @@ export function rulesStep(state, dt, how) {
   carryStep(state, dt, how);
   fightStep(state, dt, how);
   catchStep(state, dt, how);
+  routesStep(state, dt, how);
 }

@@ -2,6 +2,7 @@ import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { feelPush, markStep } from "./route-run.js";
 import { catchBodyStep, arriveCatch, savedPick, closeContest } from "./catch-body.js";
+import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
 import { endSolid } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
@@ -38,6 +39,7 @@ import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./ro
 import { avoidPocket } from "./route-avoid.js";
 import { fakeLanes } from "./fake-lane.js";
 import { pickWindow } from "./route-run.js";
+import { feelPush, markStep } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -5171,7 +5173,7 @@ function runRoute(state, r, dt) {
     pickWindow(state, r);
   } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
     // A defender sits in his window: he carries on through it.
-    if (!nextWindow(state, r)) runOn(r);
+    if (!nextWindow(state, r)) runOn(r, state);
   }
   const res = runStep(r, state.t, dt);
   if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
@@ -5181,7 +5183,7 @@ function runRoute(state, r, dt) {
   } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
-    if (!nextWindow(state, r)) runOn(r);
+    if (!nextWindow(state, r)) runOn(r, state);
     runStep(r, state.t, dt);
     return;
   }
