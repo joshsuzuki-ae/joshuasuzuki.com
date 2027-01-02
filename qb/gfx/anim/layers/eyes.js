@@ -579,7 +579,7 @@ export default function create() {
     if (!gone) { const w0 = toWorld(m.frame, R.c); let0[0] = w0[0]; let0[1] = w0[1]; let0[2] = w0[2]; }
     for (let i = 0; i < 2; i++) { own.on[i] = lay.hands[i].on; own.fit[i] = lay.hands[i].fit; }
     own.on[0] = Math.max(own.on[0], lay.close);
-    own.show = lay.show; own.wait = lay.wait;
+    own.show = lay.show; own.wait = lay.wait; own.loose = mode === "throw" && lay.loose > 0;
     return on;
   }
 

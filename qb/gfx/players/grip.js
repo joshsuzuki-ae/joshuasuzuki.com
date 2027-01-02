@@ -65,6 +65,8 @@ export function stepGrip(g, mesh, out, o, seat) {
   const man = g.man, { sk, pose, grip, frame } = man;
   g.due = false;
   handShape(man, 0, g.free[0]); handShape(man, 1, g.free[1]);
+  // Let go of a throw, the throwing hand loosens at once.
+  g.free[1][3] = man.intent.eyes && man.layer === "eyes" && grip.eyes && grip.eyes.loose ? 1 : 0;
   g.free[0][2] = g.free[1][2] = (man.intent.eyes && man.layer === "eyes" && grip.eyes && grip.eyes.wait) || 0;
   let b = null;
   const stage = (mesh && mesh.parent && mesh.parent.userData.stage) || "";

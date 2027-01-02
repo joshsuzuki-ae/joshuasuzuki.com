@@ -60,6 +60,7 @@ function keepUnder(R, O, n, L, k) {
 // how far this layer has the body. T, from and cock as given to throwing().
 export function followThrough(R, lay, K, V, s, mode, since, lag, O, yaw, held, w, T, from, cock) {
   const flip = mode === "flip", t = flip ? since : since - lag;
+  lay.loose = 0;
   if (!(t > 0)) return;
   rewind();
   const Y = qa(UP, yaw), n = qv(Y, lowerEdge(V));
@@ -73,6 +74,7 @@ export function followThrough(R, lay, K, V, s, mode, since, lag, O, yaw, held, w
   const k = smooth(0, TAKE, t) * (1 - smooth(path.end, path.end + GIVE, t)) * smooth(0.5, 1, w);
   if (k > 0 && since < lag + throwLength(T) + 0.3) {
     swing(R, lay, K, V, path, t, k, lag, O, Y, T, from, cock);
+    lay.loose = 1;
     if (held) setSocket(R.sk, R.pose, R.fk, R.c, R.q, 1);
   }
   keepUnder(R, O, n, K.L, smooth(path.out, path.end, t));
@@ -99,13 +101,13 @@ function swing(R, lay, K, V, path, t, k, lag, O, Y, T, from, cock) {
   // Fitted to this release and this screen. An upright screen keeps the
   // arm to its own side.
   const wide = Math.min(1, K.wide), tall = K.tall, low = Math.max(1, K.tv / tv);
-  const dx = first[1] - (path.keys[0][1] + 0.2) * wide, dy = first[2] - (path.keys[0][2] - 0.02);
+  const dx = first[1] - (path.keys[0][1] + 0.15) * wide, dy = first[2] - (path.keys[0][2] + 0.14);
   for (let i = 0; i < 5; i++) {
     const a = path.keys[i], o = keys[i], keep = 1 - i / 3;
     for (let j = 0; j < KEY; j++) o[j] = a[j];
     const x = a[1] * wide + dx * Math.max(0, keep);
     o[1] = lerp(x, Math.max(x, (0.42 + 0.1 * (1 - i / 4)) * V.aspect), tall);
-    o[2] = (a[2] + dy * Math.max(0, keep) - 0.15 * tall * (i < 3 ? 1 : 0)) * (a[2] < 0 ? low : 1);
+    o[2] = (a[2] + dy * Math.max(0, 1 - i / 2) - 0.15 * tall * (i < 3 ? 1 : 0)) * (a[2] < 0 ? low : 1);
     o[3] = a[3] + 0.25 * tall * (i < 4 ? 1 : 0);
     o[4] = lerp(a[4], 40 + a[4] * 0.5, tall);
   }
@@ -161,7 +163,7 @@ function swing(R, lay, K, V, path, t, k, lag, O, Y, T, from, cock) {
   const flex = q[8] * RAD, fwd = add(mul(fa, Math.cos(flex)), mul(palm, Math.sin(flex)));
   handQTo(hq, S, qv(Y, fwd), qv(Y, palm));
   copy4(hq, qs(q0, hq, k));
-  ARM.curl = lerp(lay.hands[1].curl, lerp(0.15, 0.35, smooth(path.keys[1][0], path.end, t)), k);
+  ARM.curl = lerp(lay.hands[1].curl, 0.2, k);
   setArm(sk, pose, fk, 1, add(O, qv(Y, W)), qv(Y, pole), ARM);
   // The off hand, carried along with the shoulders, stays out of sight.
   const O2 = sk.sides[0], w = see(O2.hand), rise = dot(w, fl) + 0.3 * L;
