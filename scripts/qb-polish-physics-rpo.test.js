@@ -353,32 +353,35 @@ test("his eyes go to an early throw once the mesh is over", () => {
 });
 
 test("a keep builds speed out of the mesh", () => {
-  let whole = 0;
   for (const before of [0.6, 0.4, 0.1, 0.02]) {
     for (const extra of [{}, FP]) {
-      const s = snap(3, "zoneRead", "gunDoubles", extra);
-      until(s, s.drop.mesh - before);
-      const q = s.qb;
-      let vx = q.vx, vy = q.vy, jolt = 0, four = null;
-      assert.ok(keep(s));
-      const t0 = s.t;
-      let broke = false;
-      until(s, t0 + 1.2, () => {
-        if (s.tackle) return;
-        // Among solid bodies he feels a tackle he breaks, so the smooth
-        // build-up is measured up to that one, as up to a tackle made.
-        if (s.solid && !broke) broke = s.events.some((e) => e.kind === "miss" && e.t >= t0);
-        if (!broke) jolt = Math.max(jolt, Math.hypot(q.vx - vx, q.vy - vy));
-        vx = q.vx;
-        vy = q.vy;
-        if (four === null && speed(q) >= 4) four = s.t - t0;
-      });
-      if (!broke) whole++;
-      assert.ok(jolt < 0.5, `kept ${before} s early: ${jolt} yd/s in one step`);
-      assert.ok(four === null ? !!s.tackle || broke : four > 0.4 && four < 0.9, `kept ${before} s early: 4 yd/s after ${four} s`);
+      // Among solid bodies he feels a tackle he breaks, so the smooth
+      // build-up is measured up to that one, as up to a tackle made, and
+      // another snap is tried until one runs the whole way.
+      let whole = false;
+      for (let i = 3; i < 9 && !whole; i++) {
+        const s = snap(i, "zoneRead", "gunDoubles", extra);
+        until(s, s.drop.mesh - before);
+        const q = s.qb;
+        let vx = q.vx, vy = q.vy, jolt = 0, four = null;
+        assert.ok(keep(s));
+        const t0 = s.t;
+        let broke = false;
+        until(s, t0 + 1.2, () => {
+          if (s.tackle) return;
+          if (s.solid && !broke) broke = s.events.some((e) => e.kind === "miss" && e.t >= t0);
+          if (!broke) jolt = Math.max(jolt, Math.hypot(q.vx - vx, q.vy - vy));
+          vx = q.vx;
+          vy = q.vy;
+          if (four === null && speed(q) >= 4) four = s.t - t0;
+        });
+        whole = !broke;
+        assert.ok(jolt < 0.5, `kept ${before} s early: ${jolt} yd/s in one step`);
+        assert.ok(four === null ? !!s.tackle || broke : four > 0.4 && four < 0.9, `kept ${before} s early: 4 yd/s after ${four} s`);
+      }
+      assert.ok(whole, `kept ${before} s early: a broken tackle on every snap tried`);
     }
   }
-  assert.ok(whole >= 4, `only ${whole} keeps without a broken tackle`);
 });
 
 test("on a keep the line blocks the run, and nobody runs through anybody", () => {
