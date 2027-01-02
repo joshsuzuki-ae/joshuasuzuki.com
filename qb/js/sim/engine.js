@@ -1,3 +1,4 @@
+import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
@@ -4381,6 +4382,7 @@ export function step(state, dt = DT) {
   if (state.phase === "presnap") return presnapStep(state, dt);
   state.t += dt;
   const t = state.t;
+  if (state.fightSim) liftFights(state);
   for (const p of state.offense) recordTrail(p, t);
   for (const p of state.defense) recordTrail(p, t);
   state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
@@ -6246,6 +6248,7 @@ function endPlay(state, result) {
   if (state.screen && state.screen.rules) result = enforceScreen(state, result);
   state.phase = "dead";
   if (state.blocks) for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
+  if (state.fightSim) endFights(state);
   // Every result carries a real number of yards.
   const yards = Number.isFinite(result.yards) ? result.yards : 0;
   state.result = { ...result, yards: Math.round(yards * 10) / 10, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };

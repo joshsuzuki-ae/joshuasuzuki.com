@@ -3,6 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
+import { liftFights, endFights } from "./line-fight.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -809,6 +810,7 @@ export function createCarry(state, run) {
     state.phase = "dead";
     if (R.back) rb.faceTarget = null;
     endFit(state);
+    if (state.fightSim) endFights(state);
     return true;
   };
 
@@ -886,6 +888,7 @@ export function createCarry(state, run) {
     if (film.done) return true;
     film.t += dt;
     state.t += dt;
+    if (state.fightSim) liftFights(state);
     if (state.struggle) {
       const qb = state.qb;
       const qvx = qb.vx;
