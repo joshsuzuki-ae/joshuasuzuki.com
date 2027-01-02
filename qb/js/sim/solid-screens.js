@@ -4,12 +4,13 @@
 // man keeps his line on the way out and in the lane he picks with the ball,
 // a blocker and the man he is going for meet without steering off or losing
 // speed, blockers go round defenders they aren't taking, released linemen
-// ease past bodies without a jolt, and men in the crowd round a screen keep
+// ease past bodies without a jolt, so do rushers passing the screen man,
+// and men in the crowd round a screen keep
 // a body's width apart.
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
-import { SCREEN_SPACE, easeLine, easeKind, easesBy, easing } from "./screen-space.js";
+import { SCREEN_SPACE, easeLine, easeKind, easesBy, easing, byMan, passesMan } from "./screen-space.js";
 
 export const SCREENS_RULES = {
   on: true,
@@ -87,7 +88,10 @@ export function screensStep(state, dt, how) {
       else if (sb.own) sb.own = b.solid.blind = false;
     }
   }
-  if (dt > 0) easeLine(state, dt);
+  if (dt > 0) {
+    easeLine(state, dt);
+    byMan(state, dt);
+  }
   if (state.phase !== "yac") return;
   const c = state.byId[state.carrier];
   if (!c || !c.carry || !c.carry.screen) return;
@@ -145,6 +149,13 @@ function settle(state, a, b, how, out) {
     const man = a.id === sc.targetId ? a : b;
     const o = man === a ? b : a;
     if (o === state.qb || o.down > 0 || (o.solid && o.solid.tie != null)) return false;
+    // A rusher finds his own way past him (screen-space.js). A touch that
+    // still comes only stops him.
+    if (o.rush && passesMan(state, o, man)) {
+      out.soft = 0;
+      out.slip = true;
+      return set(out, free, share(a, man, R.manGive), false, out.kind);
+    }
     return set(out, free, share(a, man, R.manGive), true, out.kind);
   }
   if (a.side === b.side) return sc.space && a.solid && b.solid ? mates(state, a, b, out, free) : false;

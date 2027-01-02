@@ -2,11 +2,13 @@
 // broadcast replay reads it: the play is about the man who got a hand on
 // the ball, and the ball that comes off it.
 import { asPlayed } from "../../js/gameday/screen-picture.js";
+import { looseTouch, looseRun, lateOf } from "../../js/gameday/solid-loose.js";
 import { clamp, lerp, smooth } from "./geom.js";
 
 const G = 10.73;
 // How the renderer sends a knocked ball on (gfx/football/loose.js): the
-// share of its pace kept and how fast it pops up.
+// share of its pace kept and how fast it pops up. On a snap with solid
+// bodies the touch itself says where the ball goes.
 const KNOCK = { tipped: { keep: 0.27, pop: 3.6 }, "batted at the line": { keep: 0.03, pop: 3.5 } };
 
 // Re-reads `A` for a tipped pass and returns { by, loose(t) }, or null
@@ -28,8 +30,15 @@ export function readTip(tape, A) {
   A.stop = tape.P(by, A.whistle ?? A.end);
   A.story = A.sep < 2 ? "breakup" : A.kind;
 
-  // Its pace as it was struck.
   const b = tape.s.incompleteTail || tape.s.ball || {};
+  const touch = looseTouch(tape.s, b);
+  if (touch) {
+    const run = looseRun(touch, b.from, lateOf(tape.s, touch, b)), q = {};
+    const from = Number.isFinite(b.missTapeT) ? b.missTapeT : A.keyT;
+    return { by, loose: (t) => { run.at(Math.max(0, t - from), q); return { x: q.x, y: q.y, z: q.z }; } };
+  }
+
+  // Its pace as it was struck.
   let vx, vy;
   if (b.T > 0 && b.from && b.target) { vx = (b.target.x - b.from.x) / b.T; vy = (b.target.y - b.from.y) / b.T; }
   else { const was = tape.B(Math.max(A.airT, last - 0.1)), dt = Math.max(1 / 60, last - Math.max(A.airT, last - 0.1)); vx = (at.x - was.x) / dt; vy = (at.y - was.y) / dt; }

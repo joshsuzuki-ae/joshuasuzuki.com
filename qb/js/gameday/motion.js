@@ -3,7 +3,7 @@ import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
-import { looseTouch, looseBall, flownAt, LOOSE } from "./solid-loose.js";
+import { looseTouch, looseBall } from "./solid-loose.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
@@ -869,10 +869,11 @@ export const RELEASE = 0.1;
 export const releaseLag = (ball) => Math.min(RELEASE, 0.25 * (ball.T || 0));
 // `el` seconds after the simulation's release, how far along its flight the
 // ball is drawn (seconds of the simulation's arc); 0 while it is in his hand.
+// (The new renderer keeps another clock on solid snaps: flownAt in
+// solid-loose.js.)
 export function drawnFlight(ball, el) {
   const lag = releaseLag(ball);
   if (!ball.T || el <= lag) return 0;
-  if (ball.lane && LOOSE.on) return flownAt(el, ball.T, lag);
   return Math.min(ball.T, ((el - lag) / (ball.T - lag)) * ball.T);
 }
 
