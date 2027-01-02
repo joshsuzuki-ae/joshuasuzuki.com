@@ -5,7 +5,7 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
-import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, findsHome, wayShare, keepsShare, holdGap, freshAt, ROLE } from "./solid-rules.js";
+import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, findsHome, wayShare, keepsShare, holdGap, freshAt, ROLE, RUB, rubs, aheadOn, manOf } from "./solid-rules.js";
 import { bulkOf } from "./solid-read.js";
 import { cos, sin } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
@@ -143,7 +143,7 @@ function work(s) {
   return s.w || (s.w = {
     ix: 0, iy: 0, // velocity he means
     hx: 0, hy: 1, rv: 0, // his line while swerving
-    keep: 0.5, own: false,
+    keep: 0.5, own: false, rub: false,
     tx: 0, ty: 0, busy: 0, // where his swerves push him
     pin: 0, // seconds he has been pinned
     out: 0, // seconds left of working free
@@ -293,6 +293,7 @@ function collide(state, dt, how) {
       const s = p.solid;
       if (s.on) {
         if (s.w.busy === 0 && !s.still && !s.rail && findsHome(state, p)) finish(s);
+        else if (s.w.rub) rubDrive(p, s, dt);
         else drive(p, s, dt);
       }
       CX[i] = p.vx;
@@ -344,6 +345,11 @@ function after(state, L, dt, how) {
     s.ly = vy;
     if (s.on) {
       if (s.turn > 0 && s.touch === 0) s.turn = Math.max(0, s.turn - 2 * dt);
+      // A touch moves him, and what he means with it.
+      if (w.rub && s.touch !== 0) {
+        w.ix = vx - s.sx;
+        w.iy = vy - s.sy;
+      }
       if (w.pin > 0) pinned(state, p, s, i, dt, how);
       continue;
     }
@@ -612,6 +618,7 @@ function workFree(state, p, s, dt, how) {
 
 // The velocity he means to have, without the swerve laid over it.
 function intent(p, s, dt) {
+  if (s.w.rub) return rubIntent(p, s);
   if (s.rail) {
     s.w.ix = p.vx;
     s.w.iy = p.vy;
@@ -732,8 +739,244 @@ function scan(state, N, n, how) {
     const i = key >> 6;
     const j = key & 63;
     if (refused(N, key) || wayOf(N, i, j)) continue;
-    if (!plan(state, N, i, j, how)) refuse(N, key);
+    if (!plan(state, N, i, j, how, false)) refuse(N, key);
   }
+  if (pocket && N.ph === "live" && RUB.on) scanRubs(state, N, how);
+}
+
+// ------------------------------------------------------------ rubs
+
+// Where the receiver will be from the defender every STEP_T seconds, and
+// when they come nearest. Scratch for one call only.
+const TRK = 14;
+const STEP_T = 0.1;
+const RX = new Float64Array(TRK + 1), RY = new Float64Array(TRK + 1);
+let trkN = 0, nearT = 0, nearK = 1;
+
+// Crossings of a man defender with a route that two straight courses miss.
+function scanRubs(state, N, how) {
+  const C = state.spacing;
+  if (!C || C.off || !state.receivers) return;
+  const far = 10 * RUB.look;
+  for (let k = 0; k < C.men.length; k++) {
+    const d = C.men[k];
+    const D = d.solid;
+    if (!D || C.recs[k].on === null || (D.on && D.of !== null) || IN[D.i] === 3) continue;
+    for (let m = 0; m < state.receivers.length; m++) {
+      const r = state.receivers[m];
+      const dx = r.x - d.x;
+      const dy = r.y - d.y;
+      if (dx > far || dx < -far || dy > far || dy < -far || !r.solid || IN[r.solid.i] === 3) continue;
+      const wx = r.vx - d.vx;
+      const wy = r.vy - d.vy;
+      const w2 = wx * wx + wy * wy;
+      if (w2 < 4) continue;
+      const tc = clamp(-(dx * wx + dy * wy) / w2, 0, RUB.look);
+      const mx = dx + wx * tc;
+      const my = dy + wy * tc;
+      if (mx * mx + my * my > RUB.wide * RUB.wide || !rubs(state, d, r)) continue;
+      const i = Math.min(D.i, r.solid.i);
+      const j = Math.max(D.i, r.solid.i);
+      if (refused(N, i * CAP + j) || wayOf(N, i, j)) continue;
+      if (!plan(state, N, i, j, how, true)) refuse(N, i * CAP + j);
+      if (D.on && D.of !== null) break;
+    }
+  }
+}
+
+// The receiver on his route, the defender on his way and then with his man.
+function track(state, d, r, vx, vy, T) {
+  trkN = Math.min(TRK, Math.ceil(T / STEP_T));
+  const m = RUB.follow > 0 ? manOf(state, d) : null;
+  RX[0] = r.x - d.x;
+  RY[0] = r.y - d.y;
+  let x = d.x, y = d.y, mx = m ? m.x : 0, my = m ? m.y : 0;
+  for (let k = 1; k <= trkN; k++) {
+    const t = k * STEP_T;
+    let ux = vx, uy = vy;
+    if (m) {
+      const q = aheadOn(state, m, t);
+      const f = RUB.follow * Math.min(1, t / 0.5);
+      ux += ((q.x - mx) / STEP_T - vx) * f;
+      uy += ((q.y - my) / STEP_T - vy) * f;
+      mx = q.x;
+      my = q.y;
+    }
+    x += ux * STEP_T;
+    y += uy * STEP_T;
+    const q = aheadOn(state, r, t);
+    RX[k] = q.x - x;
+    RY[k] = q.y - y;
+  }
+}
+
+// Nearest they come when he steps aside along (ex, ey) at u yd/s, from
+// u0, for `hold` seconds.
+function nearest(ex, ey, u0, u, hold) {
+  let best = 1e9, px = RX[0], py = RY[0], o = 0, v = u0;
+  const dv = RUB.acc * STEP_T;
+  for (let k = 1; k <= trkN; k++) {
+    const v1 = v + clamp((k * STEP_T <= hold + STEP_T ? u : 0) - v, -dv, dv);
+    o += (v + v1) * 0.5 * STEP_T;
+    v = v1;
+    const qx = RX[k] - ex * o, qy = RY[k] - ey * o;
+    const sx = qx - px, sy = qy - py;
+    const s2 = sx * sx + sy * sy;
+    const f = s2 > 1e-9 ? clamp(-(px * sx + py * sy) / s2, 0, 1) : 0;
+    const cx = px + sx * f, cy = py + sy * f;
+    const c2 = cx * cx + cy * cy;
+    if (c2 < best) {
+      best = c2;
+      nearT = (k - 1 + f) * STEP_T;
+      nearK = k;
+    }
+    px = qx;
+    py = qy;
+  }
+  return Math.sqrt(best);
+}
+
+// The least step aside that clears `clear`, or -1 when none does.
+function least(ex, ey, u0, clear, hold) {
+  let lo = 0;
+  for (let k = 1; k <= 5; k++) {
+    let hi = (RUB.bend * k) / 5;
+    if (nearest(ex, ey, u0, hi, hold) >= clear) {
+      for (let n = 0; n < 3; n++) {
+        const mid = (lo + hi) / 2;
+        if (nearest(ex, ey, u0, mid, hold) >= clear) hi = mid;
+        else lo = mid;
+      }
+      return hi;
+    }
+    lo = hi;
+  }
+  return -1;
+}
+
+// Picks the side of the route that costs d least, and starts him round.
+function planRub(state, N, i, j, d, r, gap) {
+  const D = d.solid;
+  const vx = meanX(d), vy = meanY(d);
+  track(state, d, r, vx, vy, RUB.look + 0.3);
+  const miss = nearest(0, 0, 0, 0, 0);
+  const tc = nearT;
+  if (miss > gap + RUB.see || tc > RUB.look || tc < 0.08) return true;
+  const clear = gap + RUB.room;
+  const hold = tc + 0.1;
+  let wx = RX[nearK] - RX[nearK - 1], wy = RY[nearK] - RY[nearK - 1];
+  const w = len(wx, wy);
+  if (w < 1e-3) return true;
+  wx /= w;
+  wy /= w;
+  const v = len(vx, vy);
+  let low = 1e9, bx = 0, by = 0;
+  for (let sg = -1; sg <= 1; sg += 2) {
+    const ex = -wy * sg, ey = wx * sg;
+    let u = least(ex, ey, 0, clear, hold);
+    let cost = u;
+    if (u < 0) {
+      u = RUB.bend;
+      cost = u + 2 + (clear - nearest(ex, ey, 0, u, hold)) * RUB.short;
+    }
+    if (v > 1) cost += RUB.back * Math.max(0, -(ex * vx + ey * vy) / v) * u;
+    const o = u * Math.max(0, tc - u / RUB.acc / 2);
+    cost += crowd(D.i, r.solid.i, d.x + vx * tc + ex * o, d.y + vy * tc + ey * o, tc);
+    if (cost < low) {
+      low = cost;
+      bx = ex;
+      by = ey;
+    }
+  }
+  const first = D.i === i;
+  const side = -vx * by + vy * bx > 0 ? -1 : 1;
+  N.ways.push({ i, j, nx: first ? -bx : bx, ny: first ? -by : by, g: first ? 1 : 0, clear, t0: state.t, at: state.t + tc, end: state.t + Math.min(RUB.long, tc + 0.3), look: RUB.look, clear0: 0,
+    ax: first ? bx : 0, ay: first ? by : 0, ak: 1, sa: first ? side : 0, bx: first ? 0 : bx, by: first ? 0 : by, bk: 1, sb: first ? 0 : side,
+    ra: -1, rb: -1, ma: 0, mb: 0, ka: sigOf(state, i), kb: sigOf(state, j), till: N.n + 32, t: state.t, rub: true });
+  if (D.on) finish(D);
+  begin(N, d, r, side, 1);
+  D.still = false;
+  D.w.ix = d.vx;
+  D.w.iy = d.vy;
+  D.w.rub = true;
+  return true;
+}
+
+// True when the way round is over.
+function rubWay(state, E, d, r, dt) {
+  const D = d.solid;
+  if (!D.on || D.w === null || !rubs(state, d, r)) return true;
+  const left = E.at - state.t;
+  const first = E.g === 1;
+  const ex = first ? E.ax : E.bx, ey = first ? E.ay : E.by;
+  track(state, d, r, D.w.ix, D.w.iy, Math.max(0.3, left + 0.3));
+  const u0 = Math.max(0, D.sx * ex + D.sy * ey);
+  const hold = Math.max(0.1, left + 0.1);
+  const miss = nearest(ex, ey, u0, 0, hold);
+  if (left < 0.05 && nearT < 0.05) return true;
+  let u = 0;
+  if (miss < E.clear) {
+    u = least(ex, ey, u0, E.clear, hold);
+    if (u < 0) u = RUB.bend;
+  }
+  D.w.tx = ex * u;
+  D.w.ty = ey * u;
+  D.w.busy++;
+  if (first) {
+    E.ma += u0 * dt;
+    E.ra = noteWay(state, E, E.ra, d, r, E.sa, E.ma, E.ma + u * Math.max(0, left));
+  } else {
+    E.mb += u0 * dt;
+    E.rb = noteWay(state, E, E.rb, d, r, E.sb, E.mb, E.mb + u * Math.max(0, left));
+  }
+  return false;
+}
+
+// His own steering goes on under the step aside.
+function rubIntent(p, s) {
+  let cx = p.vx - s.lx, cy = p.vy - s.ly;
+  const m = len(s.sx, s.sy);
+  if (m > 0.05) {
+    // What his legs take back out of the step aside is no change of mind.
+    const ux = s.sx / m, uy = s.sy / m;
+    const c = cx * ux + cy * uy;
+    if (c < 0) {
+      cx -= ux * c;
+      cy -= uy * c;
+    }
+  }
+  s.w.ix += cx;
+  s.w.iy += cy;
+}
+
+function rubDrive(p, s, dt) {
+  const w = s.w;
+  // Past him, his legs carry on from where they are.
+  if (w.busy === 0) return finish(s);
+  toward(s, w.tx, w.ty, RUB.acc * dt);
+  let cx = w.ix + s.sx - p.vx;
+  let cy = w.iy + s.sy - p.vy;
+  const c = len(cx, cy);
+  // Enough to build the step and undo what his legs took out of it.
+  const lim = RUB.acc * 3 * dt;
+  if (c > lim) {
+    cx *= lim / c;
+    cy *= lim / c;
+  }
+  p.vx += cx;
+  p.vy += cy;
+  // No faster than he can run, or than he meant to.
+  const v = len(p.vx, p.vy);
+  const top = p.attrs ? p.attrs.speed : 0;
+  if (top > 0 && v > top) {
+    const most = Math.max(top, len(w.ix, w.iy));
+    if (v > most) {
+      p.vx *= most / v;
+      p.vy *= most / v;
+    }
+  }
+  s.ox += s.sx * dt;
+  s.oy += s.sy * dt;
 }
 const inRush = (p) => !!p.rush && p.rush.phase !== "dropped";
 
@@ -843,7 +1086,8 @@ function moveFor(p, dx, dy, D, tc, M, keep) {
   return M;
 }
 
-function plan(state, N, i, j, how) {
+// `onlyRub`: asked only whether a man defender has a route to get round.
+function plan(state, N, i, j, how, onlyRub) {
   const a = MEN[i];
   const b = MEN[j];
   const A = a.solid;
@@ -856,6 +1100,11 @@ function plan(state, N, i, j, how) {
   const g0 = shares(state, a, b, R.give);
   if (g0 < 0) return false;
   const g1 = R.give >= 0 ? wayShare(a, b, g0) : g0;
+  if (RUB.on && how === "play" && a.side !== b.side && R.look !== 0) {
+    if (g1 === 1 && A.look !== 0 && rubs(state, a, b)) return planRub(state, N, i, j, a, b, R.gap);
+    if (g1 === 0 && B.look !== 0 && rubs(state, b, a)) return planRub(state, N, i, j, b, a, R.gap);
+  }
+  if (onlyRub) return true;
   const rx = b.x - a.x;
   const ry = b.y - a.y;
   const aix = meanX(a), aiy = meanY(a), bix = meanX(b), biy = meanY(b);
@@ -952,6 +1201,7 @@ function begin(N, p, o, side, keep) {
     s.ox = s.oy = 0;
     s.lead = false;
     s.w.own = homes(p);
+    s.w.rub = false;
   }
   s.w.keep = keep;
   s.w.busy = 0;
@@ -984,7 +1234,7 @@ function swerve(state, N, dt0, how, full) {
     const B = b.solid;
     const dt = Math.max(dt0, t - E.t);
     E.t = t;
-    let done = t > E.end || !finite(a.x + a.y + a.vx + a.vy + b.x + b.y + b.vx + b.vy) || (E.g > 0.02 && !canSteer(a)) || (E.g < 0.98 && !canSteer(b)) || turned(a) || turned(b);
+    let done = t > E.end || !finite(a.x + a.y + a.vx + a.vy + b.x + b.y + b.vx + b.vy) || (E.g > 0.02 && !canSteer(a)) || (E.g < 0.98 && !canSteer(b)) || (!E.rub && (turned(a) || turned(b)));
     if (!done && full) {
       const ka = sigOf(state, E.i);
       const kb = sigOf(state, E.j);
@@ -995,6 +1245,14 @@ function swerve(state, N, dt0, how, full) {
         const R = askFor(state, E.i, E.j, how);
         if (!(R.gap > 0) || !R.avoid) done = true;
       }
+    }
+    if (E.rub) {
+      if (done || (E.g === 1 ? rubWay(state, E, a, b, dt) : rubWay(state, E, b, a, dt))) {
+        endWay(state, E);
+        W.splice(k, 1);
+        if (t > E.end) refuse(N, E.i * CAP + E.j);
+      }
+      continue;
     }
     const rx = b.x - a.x;
     const ry = b.y - a.y;

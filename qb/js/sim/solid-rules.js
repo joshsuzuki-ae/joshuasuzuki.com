@@ -2,14 +2,14 @@
 // bodies. solid.js asks these for each pair near each other.
 
 import { coverStep, coverRule } from "./solid-cover.js";
-import { keepsOff } from "./cover-space.js";
+import { keepsOff, JOB } from "./cover-space.js";
 import { backfieldStep, backfieldRule } from "./solid-backfield.js";
 import { screensStep, screensRule } from "./solid-screens.js";
 import { scrambleStep, scrambleRule } from "./solid-scramble.js";
 import { carryStep, carryRule } from "./solid-carry.js";
 import { fightStep, fightRule } from "./solid-fight.js";
 import { shaped } from "./pocket.js";
-import { GIVE } from "./route-run.js";
+import { GIVE, routeAhead } from "./route-run.js";
 import { catchStep, catchRule } from "./solid-catch.js";
 import { routesRule } from "./solid-routes.js";
 
@@ -543,6 +543,40 @@ export function wayShare(a, b, g) {
   if (g <= most) return a.solid.role !== ROLE.target && homes(a) ? 0 : g;
   if (1 - g <= most) return b.solid.role !== ROLE.target && homes(b) ? 1 : g;
   return g;
+}
+
+// A man defender whose way crosses another receiver's route before the
+// throw. He reads where that route is about to go and steps round it
+// while he goes on following his own man. The receiver keeps his route.
+export const RUB = {
+  on: true,
+  look: 0.9, // seconds ahead he reads the route
+  wide: 2.5, // yards within which two straight courses must pass for him to read it
+  see: 0.1, // yards beyond touching at which he starts round
+  room: 0.15, // yards of daylight he aims for
+  bend: 2.6, // most yd/s he steps aside at
+  acc: 10, // yd/s^2 that builds and lets go at
+  follow: 0.6, // how far he is taken to follow his own man's route
+  back: 1.5, // extra cost of stepping against his own way
+  short: 8, // cost of each yard he can't clear
+  long: 1.3, // seconds a way round lasts at most
+};
+
+// Whether `d` is a man defender and `r` another receiver running his route.
+export function rubs(state, d, r) {
+  if (!RUB.on || !RULES.on || state.phase !== "live" || state.scramble || state.screen) return false;
+  const R = d.legs ? d.legs.room : null;
+  if (!R || (R.job !== JOB.man && R.job !== JOB.square) || R.on === null || R.on === r.id || state.t - R.t > 0.05) return false;
+  return r.solid.role === ROLE.free && d.solid.role === ROLE.free && !d.solid.rail && homes(r) && Math.abs(state.t - r.route.run.seen.t) < 1e-6;
+}
+
+// Where `r` will be on his route T seconds from now.
+export const aheadOn = (state, r, T) => routeAhead(state, r, T);
+
+// The man d covers, when his route can be read ahead.
+export function manOf(state, d) {
+  const m = state.byId[d.legs.room.on];
+  return m && homes(m) ? m : null;
 }
 
 // Whether `p` keeps the share of a touch he was given when the other man

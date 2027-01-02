@@ -4,10 +4,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DT, createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { FIELD_WIDTH, HASH_RIGHT } from "../qb/js/sim/field.js";
 import { createPlayer, steer, brake, integrate } from "../qb/js/sim/players.js";
 import { SOLID, startSolid, bodiesStep, ruleFor, endSolid } from "../qb/js/sim/solid.js";
-import { RULES, noteTies, grounded, createPair, clearPair, settlePair, rulesNow } from "../qb/js/sim/solid-rules.js";
+import { RULES, RUB, noteTies, grounded, createPair, clearPair, settlePair, rulesNow } from "../qb/js/sim/solid-rules.js";
 import { gapOf, bumpAt, swerveAt } from "../qb/js/sim/solid-read.js";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -418,3 +418,31 @@ test("a receiver who runs into a defender takes no more than his share of the to
     assert.ok(kept > 0.5 && kept < given - 1, `${kept} ${given}`);
   }
 }));
+
+test("a man defender gets round the route another receiver is about to run", () => {
+  // gunTrips slantFlat: the flat defender has to cross the bending slant.
+  const play = () => {
+    let sum = 0, held = 0, went = 0;
+    for (const seed of [11, 100, 101, 102, 103, 104, 105, 106]) {
+      const s = createSnap({ seed, knobs: { ...KNOBS, rushTime: 50 }, los: 35, ballX: HASH_RIGHT, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" });
+      command(s, { type: "snap" });
+      const r = s.receivers.find((p) => p.route && p.route.key === "flat");
+      const d = s.defense.find((p) => p.ai.assign && p.ai.assign.t === "man" && p.ai.assign.targetId === r.id);
+      const o = s.byId.o_Z;
+      let most = 0;
+      while (s.t < 3 && s.phase === "live") {
+        step(s);
+        if (s.t > 1.5) most = Math.max(most, dist(d, r));
+        if (o.solid.of === d.id) held++;
+        if (d.solid.on && d.solid.w.rub) went++;
+      }
+      sum += most;
+    }
+    return { gap: sum / 8, held, went };
+  };
+  const now = play();
+  const was = without(RUB, "on", play);
+  assert.ok(now.went > 0 && was.went === 0);
+  assert.equal(now.held, 0, "the slant runner keeps his route");
+  assert.ok(now.gap < 5.5 && now.gap < was.gap - 2, `${now.gap} yd off, was ${was.gap}`);
+});
