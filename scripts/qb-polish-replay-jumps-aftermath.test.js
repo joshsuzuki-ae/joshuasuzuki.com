@@ -91,10 +91,10 @@ function runOff(R, G) {
   R.step();
   assert.ok(R.d.loose && !R.d.cut, "runs on into the aftermath without a cut");
   assert.ok(!R.under().avoid, "the detour underneath is gone");
-  const first = far(was, R.hips());
+  const first = far(was, R.hips()), dt = R.d.dt;
   let worst = 0;
   for (let i = 0; i < 40; i++) { was = R.hips(); R.step(); worst = Math.max(worst, far(was, R.hips())); }
-  return { detour, off, first, worst };
+  return { detour, off, first, worst, dt };
 }
 
 const G = unsolid(() => crossing());
@@ -116,6 +116,7 @@ test("with solid bodies a receiver kept off the quarterback does not jump as the
     const r = runOff(R, P);
     assert.equal(r.detour, 0, "he takes no detour");
     assert.ok(r.off > 0.1, `he is kept off him at the whistle (${r.off})`);
+    assert.ok(Math.abs(r.dt - DT) < 1e-6, `loop ${loop}: the first frame steps ${r.dt} s`);
     assert.ok(r.first < 0.2, `loop ${loop}: moves ${r.first} yd on the first frame`);
     assert.ok(r.worst < 0.25, `loop ${loop}: moves ${r.worst} yd in a later frame`);
   }
@@ -148,4 +149,21 @@ test("only an aftermath come to from the tape asks for the ease", () => {
   A.tell({ state: s, id: 2, dt: DT, last: 9, onward: true });
   const g = A.frame(f);
   assert.ok(!g.contactReplay && !g.handover, "carrying on from live play needs none");
+});
+
+test("the first aftermath a core shows steps on from the tape's last frame", () => {
+  const s = G.s, at = (now, step, more) => ({ state: { ...s, result: null }, now, replay: true, tape: { step, holding: step === 9 }, ...more });
+  for (const dt of [1 / 144, DT, 0.05]) {
+    const A = createAftermath({ contact: null });
+    A.frame(at(5, 8));
+    A.tell({ state: s, id: 1, dt, last: 9 });
+    const g = A.frame(at(5 + dt, 9));
+    assert.ok(Math.abs(g.now - 5 - dt) < 1e-9 && Math.abs(g.deadFor - dt) < 1e-9, `steps ${g.now - 5} s for ${dt}`);
+  }
+  // Cut to, it opens at the time given.
+  const A = createAftermath({ contact: null });
+  A.frame(at(5, 8));
+  A.tell({ state: s, id: 1, dt: DT, last: 9 });
+  const g = A.frame(at(6, 9, { cut: true }));
+  assert.ok(g.now === 6 && g.deadFor === 0);
 });

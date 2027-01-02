@@ -17,7 +17,7 @@
 import { clamp } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { createRng } from "./rng.js";
-import { steer, brake } from "./players.js";
+import { steer, brake, accelAt } from "./players.js";
 import { LINE_SPLIT } from "./field.js";
 import { FIGHT_RULES, wayOn } from "./solid-fight.js";
 import { lineWear } from "./line-engine.js";
@@ -1877,6 +1877,21 @@ function freeStep(state, r, b, dt) {
     }
     if (c < 0.85) speed = Math.min(speed, 2.2 + 6 * Math.max(0, c - 0.2));
     steer(r, ax, ay, dt, { arrive: false, speed, turn: 1.4, drive });
+    return;
+  }
+  if (free && state.t >= rs.wait && !state.moveUntil && !(r.down > 0) && wayOn(state) && state.t < rs.due + FIGHT_RULES.pacedLate) {
+    // With solid bodies he turns back onto his line as firmly as a winner
+    // does, so that bending round a pair neither holds him up nor carries
+    // him by. He gathers pace no faster than his legs allow.
+    const l = hypot(ax - r.x, ay - r.y) || 1;
+    const v = speed * (r.fatigue ?? 1) * (r.held ?? 1);
+    const most = sp + Math.max(0.3, accelAt(r.attrs, sp)) * dt;
+    ease(r, ((ax - r.x) / l) * v, ((ay - r.y) / l) * v, POCKET.square, dt);
+    const w = hypot(r.vx, r.vy);
+    if (w > most) {
+      r.vx *= most / w;
+      r.vy *= most / w;
+    }
     return;
   }
   steer(r, ax, ay, dt, { arrive: false, speed, turn: away ? 1.1 : 1.3, drive });
