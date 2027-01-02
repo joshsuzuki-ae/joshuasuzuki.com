@@ -864,14 +864,11 @@ export function keepApart(state, b, dt) {
     px += nx * add;
     py += ny * add;
   }
-  if (px || py) {
-    const want = b.kin ? b.kin.want : 0;
-    const asked = b.kin ? b.kin.asked : false;
-    ease(b, b.vx + px, b.vy + py, APART.acc, dt);
-    if (b.kin) {
-      b.kin.want = want;
-      b.kin.asked = asked;
-    }
+  const add = hypot(px, py);
+  if (add > 0) {
+    const k = Math.min(1, (APART.acc * dt) / add);
+    b.vx += px * k;
+    b.vy += py * k;
   }
 }
 
