@@ -1,0 +1,341 @@
+// Screens on solid bodies (qb/js/sim/screen-space.js, solid-screens.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { step, command } from "../qb/js/sim/engine.js";
+import { ballHeightAt } from "../qb/js/sim/ball.js";
+import { copySnap } from "../qb/js/sim/oracle-replay.js";
+import { gapOf } from "../qb/js/sim/solid-read.js";
+import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
+import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine, loftFlip, heldPast } from "../qb/js/sim/screen-space.js";
+import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
+import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
+
+const plain = (setup) => {
+  const su = { ...setup };
+  for (const k of [...Object.keys(SNAP_OPTIONS), "playerEyes"]) delete su[k];
+  return su;
+};
+const onTime = (s) => Math.max(s.screen.rules ? s.screen.rules.readyAt : 0, s.drop.setTime, 0.8) + 0.1;
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const BIG = new Set(["OL", "DL", "EDGE"]);
+
+function play(i, fp) {
+  const { setup } = screenSetup(i);
+  const s = screenSnap(fp ? setup : plain(setup), { extra: { throwSeed: 700 + i } });
+  const man = s.byId[s.screen.targetId];
+  const sc = s.screen;
+  const men = [...sc.ol, ...sc.stalk].map((id) => s.byId[id]);
+  const skill = [...s.offense, ...s.defense].filter((p) => !BIG.has(p.pos));
+  const backs = s.offense.filter((p) => p.passWay || (p.screenBlock && p.screenBlock.passWay));
+  const row = { s, man, kind: sc.kind, qb: 99, shared: 0, looks: 0, close: 0, stack: 0, pile: 0, backs: backs.length, split: 0, spread: null };
+  const run = new Map();
+  const cuts = { at: null, way: 0, t: -9, back: 0, walk: 0, slow: 0 };
+  row.cuts = cuts;
+  row.lurch = 0;
+  const paces = sc.ol.map((id) => ({ p: s.byId[id], v: [] }));
+  playScreen(s, onTime, {
+    each: (q) => {
+      if (q.tackle) return;
+      const post = q.phase === "yac";
+      for (const { p, v } of paces) {
+        v.push(Math.hypot(p.vx, p.vy));
+        if (v.length > 12) row.lurch = Math.max(row.lurch, Math.abs(v.at(-1) - v.at(-13)) / 0.2);
+      }
+      if (!post) row.qb = Math.min(row.qb, apart(man, q.qb));
+      if (backs.length === 2 && q.t > 1 && q.t < 1.5) row.split = Math.max(row.split, Math.abs(backs[0].x - backs[1].x));
+      if (q.phase === "live" || post) {
+        const after = men.filter((b) => b.screenBlock.released && !b.screenBlock.engaged && b.screenBlock.after).map((b) => b.screenBlock.after);
+        row.looks++;
+        if (new Set(after).size < after.length) row.shared++;
+      }
+      if (post && row.spread === null) {
+        row.caught = true;
+        const xs = sc.ol.map((id) => q.byId[id].x);
+        row.spread = xs.length > 1 ? Math.max(...xs) - Math.min(...xs) : -1;
+      }
+      if (post && man.carry && man.carry.lane != null) {
+        const k = man.carry;
+        if (cuts.at !== null && Math.abs(k.lane - cuts.at) > 0.2) {
+          const way = Math.sign(k.lane - cuts.at);
+          if (way === -cuts.way && q.t - cuts.t < 1.2 && k.lane * way > 0.4) cuts.back++;
+          cuts.way = way;
+          cuts.t = q.t;
+        }
+        cuts.at = k.lane;
+        cuts.slow = q.t - k.t0 > 0.6 && Math.hypot(man.vx, man.vy) < 2 ? cuts.slow + 1 / 60 : 0;
+        cuts.walk = Math.max(cuts.walk, cuts.slow);
+      }
+      if (post) {
+        let n = 0;
+        for (const p of [...q.offense, ...q.defense]) {
+          if (p === man) continue;
+          const g = apart(p, man);
+          if (g < 3) n++;
+          if (g < 0.55 && (p.side === "O" || p.heldBy)) row.close++;
+        }
+        row.pile = Math.max(row.pile, n);
+      }
+      for (let a = 0; a < skill.length; a++) for (let b = a + 1; b < skill.length; b++) {
+        const x = skill[a], y = skill[b];
+        if (x.side !== y.side) continue;
+        const k = a * 100 + b;
+        const v = apart(x, y) < 1 ? (run.get(k) || 0) + 1 : 0;
+        run.set(k, v);
+        row.stack = Math.max(row.stack, v / 60);
+      }
+    },
+  });
+  return row;
+}
+
+const PLAYED = [];
+for (let i = 0; i < 12; i++) for (const fp of [true, false]) PLAYED.push(play(i, fp));
+const CAUGHT = PLAYED.filter((r) => r.caught);
+
+test("called screens make room only on solid bodies", () => {
+  for (const { s } of PLAYED) {
+    assert.equal(s.solid, 1);
+    assert.ok(spaced(s));
+  }
+  SCREEN_SPACE.on = false;
+  try {
+    const s = screenSnap(screenSetup(2).setup);
+    assert.ok(!s.screen.space && !spaced(s));
+    assert.ok(!s.byId[s.screen.targetId].route.clear);
+  } finally {
+    SCREEN_SPACE.on = true;
+  }
+  const o = optionSnap(optionSetup(0).setup);
+  assert.ok(!spaced(o));
+});
+
+test("the back clears the quarterback and two backs in file split round him", () => {
+  for (const r of PLAYED) if (r.kind === "rb") assert.ok(r.qb > 1, `${r.qb} yd from the quarterback`);
+  const pairs = PLAYED.filter((r) => r.backs === 2);
+  assert.ok(pairs.length >= 2);
+  for (const r of pairs) {
+    const ways = r.s.offense.map((p) => p.passWay || (p.screenBlock && p.screenBlock.passWay)).filter(Boolean);
+    assert.equal(ways[0], -ways[1]);
+    assert.ok(r.split > 1.5, `${r.split} yd apart`);
+  }
+});
+
+test("each blocker has a man of his own and the convoy spreads", () => {
+  const shared = PLAYED.reduce((n, r) => n + r.shared, 0);
+  const looks = PLAYED.reduce((n, r) => n + r.looks, 0);
+  assert.ok(shared <= looks * 0.02, `${shared} of ${looks} steps with two blockers after one man`);
+  const spread = CAUGHT.filter((r) => r.spread >= 0).map((r) => r.spread);
+  assert.ok(spread.length >= 6);
+  assert.ok(mean(spread) > 3, `convoy ${mean(spread)} yd wide`);
+});
+
+test("the carrier picks his way through traffic and keeps off his own men", () => {
+  assert.ok(CAUGHT.length > PLAYED.length * 0.6, `${CAUGHT.length} of ${PLAYED.length} caught`);
+  for (const r of CAUGHT) {
+    const lanes = r.s.carryLanes.filter((l) => l.id === r.man.id);
+    assert.ok(lanes.length > 0);
+    for (const l of lanes) {
+      assert.ok(["press", "cut", "bounce", "bend"].includes(l.kind));
+      assert.ok(Number.isFinite(l.x) && Number.isFinite(l.y) && typeof l.closed === "boolean");
+    }
+  }
+  assert.ok(CAUGHT.filter((r) => r.close > 3).length <= 2);
+  assert.ok(mean(CAUGHT.map((r) => r.pile)) < 4.2, `${mean(CAUGHT.map((r) => r.pile))} men round the carrier`);
+  const long = PLAYED.filter((r) => r.stack > 1.5).length;
+  assert.ok(long <= 3, `${long} screens with teammates stacked over 1.5 s`);
+});
+
+test("the carrier commits to the lane he cuts to", () => {
+  assert.ok(CAUGHT.filter((r) => r.cuts.back > 0).length <= 2);
+  assert.ok(CAUGHT.filter((r) => r.cuts.walk > 0.6).length <= 1);
+  const s = screenSnap(screenSetup(2).setup);
+  s.offense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 90, vx: 0, vy: 0 }));
+  s.defense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 100, vx: 0, vy: 0, down: 0, blockedUntil: 0 }));
+  const c = s.byId[s.screen.targetId];
+  const [d, e, f] = s.defense;
+  Object.assign(c, { x: 26, y: 50, vx: 0, vy: 5, carry: { t0: s.t - 2, screen: true } });
+  const look = (n) => { for (let i = 0; i < n; i++) { s.t += 1 / 60; carryWay(s, c, 0, 1, s.defense, 1 / 60, 0); } };
+  look(10);
+  Object.assign(d, { x: 26.3, y: 53.5, blockedUntil: s.t + 9 });
+  Object.assign(f, { x: 27.5, y: 53.5, blockedUntil: s.t + 9 });
+  look(20);
+  const lane = c.carry.lane;
+  assert.ok(lane < -0.2, `cut to ${lane}`);
+  // A body now shows up in that lane: he does not cut back across the field.
+  Object.assign(f, { x: 45, y: 100 });
+  const x = 26 + Math.sin(lane) * 3.5, y = 50 + Math.cos(lane) * 3.5;
+  Object.assign(d, { x: x - 1.2, y });
+  Object.assign(e, { x, y, blockedUntil: s.t + 9 });
+  look(50);
+  assert.ok(c.carry.lane < 0.15, `cut back to ${c.carry.lane}`);
+});
+
+test("a free blocker aims round a teammate in his way", () => {
+  const s = screenSnap(screenSetup(2).setup);
+  const [b, o] = s.screen.stalk.map((id) => s.byId[id]);
+  s.offense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 90, vx: 0, vy: 0 }));
+  s.defense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 100, vx: 0, vy: 0 }));
+  Object.assign(b, { x: 20, y: 50 });
+  assert.equal(roundAim(s, b, 20, 60, null).bent, false);
+  Object.assign(o, { x: 20.3, y: 52.5 });
+  const to = roundAim(s, b, 20, 60, null);
+  assert.ok(to.bent);
+  assert.ok(to.x < 20, "by the nearer side");
+  o.x = 19.9;
+  assert.ok(roundAim(s, b, 20, 60, null).x < 20, "and keeps that side");
+});
+
+test("pair rules keep free bodies apart and let a blocker meet his man", () => {
+  const s = screenSnap(screenSetup(2).setup);
+  while (s.t < 0.5) step(s);
+  const b = s.byId[s.screen.stalk[0]];
+  const [d, e] = s.defense.filter((p) => !p.rush);
+  const ask = (x, y) => {
+    const out = clearPair(createPair(), gapOf(x, y));
+    return screensRule(s, x, y, "play", out) ? out : null;
+  };
+  b.screenBlock.after = d.id;
+  const meet = ask(b, d);
+  assert.ok(meet && !meet.avoid && meet.kind === "");
+  const by = ask(b, e);
+  assert.ok(by && by.avoid && by.gap * by.squeeze >= SCREENS_RULES.least - 1e-9);
+  const other = s.byId[s.screen.stalk[1]];
+  const mates = ask(b, other);
+  assert.ok(mates && mates.gap * mates.squeeze >= SCREENS_RULES.least - 1e-9);
+  const man = s.byId[s.screen.targetId];
+  assert.equal(ask(man, other).give, SCREENS_RULES.manGive);
+  assert.equal(ask(other, man).give, 1 - SCREENS_RULES.manGive);
+  SCREENS_RULES.on = false;
+  try {
+    assert.equal(ask(b, e), null);
+  } finally {
+    SCREENS_RULES.on = true;
+  }
+});
+
+test("released linemen ease past bodies without a jolt", () => {
+  const jolted = PLAYED.filter((r) => r.lurch > 15).length;
+  assert.ok(jolted <= 1, `${jolted} screens with a lineman jolted`);
+  let s;
+  for (let i = 0; !s || !s.screen.ol.length; i++) s = screenSnap(screenSetup(i).setup);
+  while (s.screen.releasedAt == null) step(s);
+  const all = [...s.offense, ...s.defense];
+  all.forEach((p, i) => {
+    Object.assign(p, { x: 3 + i * 2, y: 100, vx: 0, vy: 0 });
+    Object.assign(p.solid, { tie: null, was: null });
+  });
+  const b = s.byId[s.screen.ol[0]];
+  const o = s.byId[s.screen.stalk[0]];
+  Object.assign(b.screenBlock, { released: true, engaged: null, after: null, by: null });
+  Object.assign(o.screenBlock, { engaged: null });
+  Object.assign(b, { x: 20, y: 50, vx: 0, vy: 5 });
+  Object.assign(o, { x: 20.2, y: 53.5, vx: 0, vy: -2 });
+  const dt = 1 / 60;
+  let near = 99;
+  for (let i = 0; i < 50; i++) {
+    s.t += dt;
+    const v0 = Math.hypot(b.vx, b.vy);
+    easeLine(s, dt);
+    assert.ok(Math.abs(Math.hypot(b.vx, b.vy) - v0) / dt <= SCREEN_SPACE.ease.most + 1e-6);
+    for (const p of [b, o]) { p.x += p.vx * dt; p.y += p.vy * dt; }
+    near = Math.min(near, apart(b, o));
+  }
+  assert.ok(near > b.solid.r + o.solid.r, `passed ${near} yd apart`);
+  assert.ok(b.x < o.x, "by the nearer side");
+  Object.assign(b, { x: 20, y: 50, vx: 0, vy: 5 });
+  Object.assign(o, { x: 20, y: 51, vx: 0, vy: -2 });
+  const out = clearPair(createPair(), gapOf(b, o));
+  assert.ok(screensRule(s, b, o, "play", out));
+  assert.ok(!out.avoid && out.kind === "" && out.gap * out.squeeze >= SCREENS_RULES.least - 1e-9);
+  assert.ok(out.give * 7 <= SCREENS_RULES.lineMost + 1e-9, `takes ${out.give}`);
+});
+
+test("a snap copied mid-play goes on the same", () => {
+  const { setup } = screenSetup(4);
+  const s = screenSnap(setup, { extra: { throwSeed: 704 } });
+  while (s.t < 1.2) step(s);
+  const c = copySnap(s, s.setup);
+  playScreen(s, onTime);
+  playScreen(c, onTime);
+  assert.equal(c.result.kind, s.result.kind);
+  assert.equal(c.result.yards, s.result.yards);
+});
+
+test("a spare back picks up a rusher the line lets through", () => {
+  let held = 0, n = 0;
+  for (let i = 0; i < 40 && n < 6; i++) {
+    const s = screenSnap(screenSetup(i).setup);
+    const b = s.offense.find((p) => p.pos !== "OL" && p.block && p.block.help && !p.block.rusherId);
+    if (s.screen.kind !== "te" || !b) continue;
+    n++;
+    while (s.phase === "live" && s.t < 2.6) {
+      step(s);
+      const r = b.block && b.block.rusherId && s.byId[b.block.rusherId];
+      if (r && r.rush.letGo !== undefined && r.rush.phase === "engaged") {
+        assert.equal(r.rush.blockerId, b.id);
+        held++;
+        break;
+      }
+    }
+  }
+  assert.ok(n >= 3 && held >= n / 2, `${held} of ${n} picked up`);
+});
+
+test("a back left in protection keeps his own lane after the catch", () => {
+  let n = 0;
+  for (const { s, man } of CAUGHT) for (const b of s.offense) {
+    if (b === man || b.pos === "OL" || b.pos === "QB" || b.screenBlock || !man.carry || !man.carry.screen) continue;
+    n++;
+    assert.ok(b.escortT > s.yacStart, `${b.id} not steered`);
+    assert.ok(!b.afterCatch, `${b.id} also steered by after-catch.js`);
+  }
+  assert.ok(n > 0);
+});
+
+test("a shovel flip held past the line is lofted over a rusher under it", () => {
+  const s = optionSnap(optionSetup(1).setup, { extra: { throwSeed: 201 } });
+  const R = s.screen.rules;
+  let pressed = false;
+  while (s.phase === "live" && s.t < 5) {
+    if (!pressed && s.t >= R.turnAt + 0.6) pressed = command(s, { type: "throw", id: R.id, throwType: "bullet" });
+    step(s);
+  }
+  assert.equal(s.phase, "air");
+  assert.ok(s.ball.lane.flip && !s.ball.lane.screen, "a flip, which lane clearance for called screens leaves alone");
+  assert.ok(!R.safe && s.ball.target.y > s.los);
+  const r = s.defense.find((d) => d.rush && d.rush.phase !== "dropped");
+  s.defense.forEach((d, i) => Object.assign(d, { x: 3 + i * 4, y: s.los + 30, vx: 0, vy: 0, down: 0 }));
+  const ball = () => ({ targetId: R.id, from: { x: 26, y: s.los - 6 }, target: { x: 26, y: s.los + 3 }, T: 0.5, releaseZ: 1, catchZ: 1.3, vz0: 0, apex: 0 });
+  const clear = ball();
+  loftFlip(s, clear);
+  assert.equal(clear.T, 0.5, "nobody under it");
+  Object.assign(r, { x: 26.2, y: s.los - 2 });
+  const b = ball();
+  loftFlip(s, b);
+  assert.ok(b.T > 0.5 && b.T <= 0.5 * SCREEN_SPACE.loft.most + 1e-9, `flight ${b.T} s`);
+  assert.ok(Math.abs(ballHeightAt(b, b.T) - b.catchZ) < 1e-6, "comes down where it was going");
+  R.safe = true;
+  const safe = ball();
+  loftFlip(s, safe);
+  assert.equal(safe.T, 0.5, "an on-time flip keeps its flight");
+});
+
+test("the defense closes faster on a tight end screen held too long", () => {
+  const s = screenSnap(screenSetup(1).setup);
+  const last = s.screen.rules.lastKey;
+  s.throwInfo = { t: last, commandT: last };
+  assert.equal(heldPast(s), 0);
+  s.throwInfo = { t: last + 1, commandT: last + 1 };
+  assert.equal(heldPast(s), 1);
+  const on = CAUGHT.filter((r) => r.kind === "te");
+  assert.ok(on.length && on.every((r) => !r.man.carry.held));
+  let late = 0;
+  for (let i = 1; i < 40 && !late; i += 3) {
+    const q = playScreen(screenSnap(screenSetup(i).setup, { calm: true, extra: { throwSeed: 900 + i } }), (x) => x.screen.rules.turnAt + 0.1);
+    const k = q.byId[q.screen.targetId].carry;
+    if (k && k.screen) late = k.held;
+  }
+  assert.equal(late, SCREEN_SPACE.held.te);
+});
