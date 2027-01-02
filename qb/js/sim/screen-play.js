@@ -21,7 +21,7 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { moveDir, steer, brake, speedOf, accelAt } from "./players.js";
 import { createRng } from "./rng.js";
-import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay } from "./screen-space.js";
+import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay, chaseAim } from "./screen-space.js";
 
 // Seconds a won screen block holds, by the blocker's position. The timer
 // runs only on won blocks, so it takes the looser figures.
@@ -551,10 +551,10 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
   if (spaced(state)) {
     more = G.carry[state.screen.kind];
     if (!k.out && G.way) {
-      const w = carryWay(state, c, ux, uy, chasers, dt);
+      const w = carryWay(state, c, ux, uy, chasers, dt, late);
       ux = w.x;
       uy = w.y;
-      press *= lerp(1, G.dodge, w.open);
+      press *= lerp(1, G.dodge[state.screen.kind], w.open);
     }
   }
   k.gathered += clamp(press - k.gathered, -2.5 * dt, 6 * dt);
@@ -733,7 +733,7 @@ export function heldStep(state, d, carrier, dt) {
     wx = sb.lean.x * v;
     wy = sb.lean.y * v;
     if (spaced(state)) {
-      sealAim(state, b, d, carrier, wx, wy, SEAL);
+      sealAim(state, b, d, carrier, wx, wy, SEAL, heldFor(state));
       wx = SEAL.x;
       wy = SEAL.y;
     }
@@ -1157,8 +1157,19 @@ export function screenChase(state, d, c, dt) {
     if (t <= 0) t = 1;
   }
   t = clamp(t, 0, 2);
-  const tx = c.x + c.vx * t;
-  const ty = c.y + c.vy * t;
+  let tx = c.x + c.vx * t;
+  let ty = c.y + c.vy * t;
+  if (spaced(state)) {
+    const aim = chaseAim(state, d, c, tx, ty, g, dt);
+    tx = aim.x;
+    ty = aim.y;
+    if (aim.slip) {
+      d.control = false;
+      d.faceTarget = null;
+      feetTo(d, tx, ty, G.slip, G.slip, dt, K.feet);
+      return true;
+    }
+  }
   const late = heldFor(state);
   const kind = state.screen.kind;
   const a = d.attrs;

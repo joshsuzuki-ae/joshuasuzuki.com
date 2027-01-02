@@ -20,6 +20,7 @@ export const SCREENS_RULES = {
   heldGive: 0.5, // share the carrier takes from a held defender
   round: true, // whether blockers steer round defenders they aren't taking
   roundGive: 0.7, // the blocker's share of that
+  slow: 3, // yd/s under which the carrier and chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
   idleRate: 4,
 };
@@ -38,9 +39,18 @@ const share = (a, x, g) => (a === x ? g : 1 - g);
 // Once a step, before any pair is looked at.
 export function screensStep(state, dt, how) {
   const sc = state.screen;
-  if (!R.on || !sc || how !== "play" || !sc.space || state.phase !== "yac" || state.tackle || !(R.idle > 0)) return;
+  if (!R.on || !sc || how !== "play" || !sc.space || state.phase !== "yac" || state.tackle) return;
   const c = state.byId[state.carrier];
   if (!c || c.side !== "O") return;
+  // The carrier or a chaser just getting going, or working round a body,
+  // isn't held to the pace he had when a swerve began.
+  if (c.solid && c.carry && c.carry.screen) c.solid.blind = c.vx * c.vx + c.vy * c.vy < R.slow * R.slow;
+  const D = state.defense;
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    if (d.solid) d.solid.blind = d.slipUntil > state.t || d.vx * d.vx + d.vy * d.vy < R.slow * R.slow;
+  }
+  if (!(R.idle > 0)) return;
   const O = state.offense;
   for (let i = 0; i < O.length; i++) {
     const b = O[i];
