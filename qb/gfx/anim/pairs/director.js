@@ -17,6 +17,7 @@
 // argument.
 import { createContact, DT } from "./index.js";
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { fightSways } from "../solid-read.js";
 import { Pose, blankPose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
@@ -158,14 +159,16 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // block recorded there jumps. { from, left }: the last tick seen, and
   // the share of that way still ahead.
   let bridge = null;
+  // The push and give of a held block, drawn on top of where he stands.
+  const sways = new Map(), STILL = { x: 0, y: 0, vx: 0, vy: 0 }, swayOf = (id) => (sways.size && sways.get(id)) || STILL;
   const back = (id, ticks = 0) => {
     const o = bridge && last.get(id), p = o && s.byId[id];
     if (!p) return null;
-    const k = bridge.left + ticks / (due - bridge.from);
-    return [(o.x - p.x / scale) * k, (o.y - p.y / scale) * k];
+    const k = bridge.left + ticks / (due - bridge.from), w = swayOf(id);
+    return [(o.x - (p.x + w.x) / scale) * k, (o.y - (p.y + w.y) / scale) * k];
   };
   const man = (p) => {
-    const m = { x: p.x / scale, y: p.y / scale, vx: (p.vx || 0) / scale, vy: (p.vy || 0) / scale, yaw: p.facing }, d = back(p.id);
+    const w = swayOf(p.id), m = { x: (p.x + w.x) / scale, y: (p.y + w.y) / scale, vx: ((p.vx || 0) + w.vx) / scale, vy: ((p.vy || 0) + w.vy) / scale, yaw: p.facing }, d = back(p.id);
     if (d) { m.x += d[0]; m.y += d[1]; }
     return m;
   };
@@ -230,7 +233,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (p === a || p === b || gapOf(p, a) > 3.2 * scale || fitted(b, p.id)) continue;
       const P = shown.get(p.id);
       if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
-      const d = back(p.id), x = p.x / scale + (d ? d[0] : 0), y = p.y / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
+      const d = back(p.id), w = swayOf(p.id), x = (p.x + w.x) / scale + (d ? d[0] : 0), y = (p.y + w.y) / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
       if (!U) list.push({ x, y, r: 0.35, span: spotSpan(x, y, 0.28), gain: 0.8 });
       // Downed men outside a pair lie under the ones standing.
       else if (p.down > 0 && p.side === "D") continue;
@@ -426,7 +429,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     for (const [id, e] of edits) {
       const w = anticipate(e.a, e.goal, DT), j = sat(spring(e.j, e.join, e.join > e.j.x ? 11 : 7, DT));
       const O = e.best < 0 && s.phase !== "dead" && s.byId[e.on];
-      if (O) { e.gx = O.x / scale; e.gy = O.y / scale; }
+      if (O) { const W = swayOf(O.id); e.gx = (O.x + W.x) / scale; e.gy = (O.y + W.y) / scale; }
       if (e.gx !== undefined) { e.tx += (e.gx - e.tx) * 0.3; e.ty += (e.gy - e.ty) * 0.3; e.tz += (e.gz - e.tz) * 0.2; }
       const [gx, gy] = clampLen([e.ox, e.oy, 0], e.aside ? 1 : 2);
       const ws = e.aside && (gx || gy) ? 11 : e.meta.kind === "space" || e.meta.kind === "help" ? (gx || gy ? 12 : 6) : 8;
@@ -727,6 +730,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       else if (tick >= 0 && !(dt > 0)) return out;
       s = state; get = poseOf || null; look = o.look || null; showing = o.showing || null; frame.clear(); blind = !!o.blind;
       if (s.physics === 2) recording.layer = true;
+      fightSways(s, clock && s.phase !== "dead" ? s.t + Math.min(0.05, Math.max(0, t - s.t)) : s.t, sways);
       due = o.onTime && clock && !tackled && s.phase === "dead" && findTackle(s) ? whistleTick(s) : -1;
       if (due >= 0 && t < s.t) t = s.t;
       if (due >= 0 && tick >= 0 && s.t - time > BEHIND) {
