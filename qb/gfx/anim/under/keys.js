@@ -15,7 +15,7 @@ export { GRIP };
 const DOWN = [[0.55, -0.8, -0.2], [-0.35, -0.9, -0.2]];
 // Parted hands, left then right: how far the fingers tip away, how far
 // the palm stands off in arm lengths, how far it slides on in palms.
-const OPEN = [[0.4, 0.14, -0.2], [0.1, 0.09, -0.5]];
+const OPEN = [[0.4, 0.12, -0.2], [0.1, 0.06, -0.4]];
 
 // `over` is roughly where the throwing hand sits from the ball's middle.
 export function key(k, G = k.grip || GRIP) {
@@ -28,14 +28,14 @@ export function key(k, G = k.grip || GRIP) {
 // under it, the long axis mostly across.
 export const MEET = key({
   at: [0.06, -0.8, 1.0], grip: TAKING,
-  nose: [-0.68, -0.47, 0.55], over: [-0.6, 0.34, 0.68],
+  nose: [-0.68, -0.47, 0.55], over: [-0.72, 0.66, 0.28],
   hang: [[0.5, -0.8, -0.3], [-0.25, -0.95, -0.15]], curl: [0.1, 0.15], lean: 0.2,
 });
 
 // Pulled in toward the belly.
 export const PULL = key({
   at: [0.16, -0.93, 0.9], grip: DRAWING,
-  nose: [-0.45, -0.75, 0.45], over: [-0.8, 0.2, 0.5],
+  nose: [-0.45, -0.75, 0.45], over: [-0.88, 0.35, 0.15],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
 
@@ -43,7 +43,7 @@ export const PULL = key({
 // attitude, turned a little with his shoulders as on the drop.
 const carried = (k) => key({ ...k, curl: CARRY.curl }, { r: CARRY.r, l: CARRY.l });
 export const GATHER = carried({
-  at: [0.33, -0.915, 1.0],
+  at: [0.33, -0.905, 1.02],
   nose: [-0.21, -0.96, 0.14], over: [-0.92, 0, -0.38],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });

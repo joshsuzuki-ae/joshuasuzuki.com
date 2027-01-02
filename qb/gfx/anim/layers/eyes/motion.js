@@ -9,18 +9,18 @@ import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
-import { depthFor, fullness, thrownFor } from "./ball-size-frame.js";
+import { depthFor, fullness, thrownFor, tallDepth } from "./ball-size-frame.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
 // The picture the layout is framed in. `tall` runs to 1 on an upright phone.
 export function createFrame() {
-  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], edge: [0, 1, 0], L: 0.6, size: 0.18, tall: 0, f: null, far: 1, thrown: 1, full: 0 };
+  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], edge: [0, 1, 0], L: 0.6, size: 0.18, tall: 0, f: null, far: 1, thrown: 1, full: 0, near: 1 };
 }
 export function frameFor(K, V, f, size) {
   K.tall = smooth(0.95, 0.55, V.aspect);
   K.tv = V.tv; K.wide = across(V); K.L = f.L; K.f = f; K.size = size;
-  K.far = depthFor(size, f.L); K.thrown = depthFor(size, f.L, 1); K.full = Math.min(1, fullness(size, f.L));
+  K.far = depthFor(size, f.L); K.thrown = depthFor(size, f.L, 1); K.full = Math.min(1, fullness(size, f.L)); K.near = tallDepth(size, f.L, K.tall);
   K.tilt = qa(LEFT, -V.tilt); K.up = qv(K.tilt, UP);
   // The lower edge of the picture itself.
   const a = V.pitch - Math.atan(Math.tan((V.fov * Math.PI) / 360));
@@ -31,7 +31,7 @@ export function frameFor(K, V, f, size) {
 
 // A larger ball is carried further off, and further still through a
 // throw (`thrown` 0..1), so it covers little more.
-const depth = (K, d, thrown = 0) => d * K.L * lerp(K.far, K.thrown, thrown) * lerp(1, 0.85, K.tall);
+const depth = (K, d, thrown = 0) => d * K.L * lerp(K.far, K.thrown, thrown) * K.near;
 // A framed place in view space.
 export function spot(K, s, o = [0, 0, 0], dx = 0, dy = 0, dd = 0, thrown = 0) {
   const d = depth(K, s[2] + dd, thrown);
@@ -303,6 +303,12 @@ function drawn(K, T, a, w, o) {
   const dip = Math.sin(Math.PI * w);
   const c = mix(a.c, Bk.c, upOf(w));
   c[0] = lerp(a.c[0], Bk.c[0], outOf(w, ramp));
+  // A true-size ball goes out to its throwing depth early, so it grows
+  // little on screen as it is drawn back.
+  if (K.full > 0) {
+    const k = lerp(upOf(w), outOf(w, ramp), K.full);
+    c[2] = lerp(a.c[2], Bk.c[2], k); c[1] = lerp(a.c[1], Bk.c[1], lerp(upOf(w), k, 0.5));
+  }
   c[2] += 0.03 * K.L * dip;
   set(o.c, mad(c, K.up, -T.dip * K.L * dip));
   return o;
@@ -410,7 +416,8 @@ function turnHold(o, q) {
 }
 
 function cockOf(K, T, o) {
-  keyed(K, T.cock, o, -0.35 * K.tall + 0.05 * K.full * (1 - K.tall), -0.04 * K.full, 0, thrownFor(T.let.at[1]));
+  keyed(K, T.cock, o, -0.35 * K.tall + 0.05 * K.full * (1 - K.tall), -0.04 * K.full, 0, Math.max(thrownFor(T.let.at[1], K.tall), 0.85 - 0.85 * K.tall));
+  o.body[2] += 0.14 * K.full; o.body[0] -= 0.1 * K.full;
   const H = o.hands[0];
   take(H, CARRY.l, ballFrame(o.nose, o.lace));
   H.at[1] += lift(K) * K.tv * K.L * 0.5;
@@ -444,7 +451,7 @@ export const throwLength = (T) => T.after[T.after.length - 1][0];
 function released(K, T, o, aim) {
   const R = T.let;
   set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(R.lace, o.nose), UP));
-  spot(K, R.at, o.c, -0.2 * K.tall + 0.05 * K.full * (1 - K.tall), -0.25 * K.tall * R.at[1], 0, thrownFor(R.at[1]));
+  spot(K, R.at, o.c, -0.2 * K.tall + 0.05 * K.full * (1 - K.tall), -0.25 * K.tall * R.at[1], 0, thrownFor(R.at[1], K.tall));
   hold(o.hands[1], R.r, norm(R.pole), R.curl, ballFrame(o.nose, o.lace));
   loose(K, o.hands[0], T.off, REST.pole[0], T.stroke ? 0.8 : 0.4, 0);
   trunk(o, R);
@@ -494,7 +501,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     // The grip holds until the swing is at its fastest.
     regrip(o, from, R0, smooth(0.35, 1, u));
     // Round the outside and over, less so from a full cock.
-    const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall, thrownFor(T.let.at[1])), mid = mix(from.c, R0.c, 0.5);
+    const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall, thrownFor(T.let.at[1], K.tall)), mid = mix(from.c, R0.c, 0.5);
     const ctl = T.stroke ? mix(via, [from.c[0] + (via[0] - from.c[0]) * 0.5, lerp(from.c[1], R0.c[1], 0.8), lerp(from.c[2], R0.c[2], 0.3)], cock) : mix(via, mad(mid, sub(via, mid), 0.6), cock);
     set(o.c, bez(from.c, ctl, R0.c, e));
     // The off hand pulls down out of the way.

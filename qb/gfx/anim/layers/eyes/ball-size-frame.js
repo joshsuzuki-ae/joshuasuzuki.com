@@ -13,7 +13,7 @@ export const fullness = (size, L) => clamp((size / L - LAID) / (TRUE - LAID), 0,
 
 // What each share of the way to true size adds to the depth. Carried,
 // over half the growth shows; drawn back and thrown, about a third.
-const CARRIED = 0.12, THROWN = 0.22;
+const CARRIED = 0.12, THROWN = 0.24;
 
 // Factor on every framed depth. `thrown` runs 0..1 from the carry to
 // full cock.
@@ -24,6 +24,13 @@ export function depthFor(size, L, thrown = 0) {
   return BASE * (1 + (CARRIED + (THROWN - CARRIED) * thrown) * k);
 }
 
-// Share of that extra depth a throw takes: less the higher it is let go,
-// where the arm has least to spare.
-export const thrownFor = (up) => 1 - 0.6 * clamp((up - 0.2) / 0.3, 0, 1);
+// Share of that extra depth a throw takes: less the higher it is let go
+// and on an upright phone (`tall` 1), where the arm has least to spare.
+export function thrownFor(up, tall = 0) {
+  const high = clamp((up - 0.2) / 0.3, 0, 1);
+  return (1 - 0.6 * high) * (1 - 0.5 * tall) - 0.9 * high * tall;
+}
+
+// Factor on depth for an upright phone, whose narrow picture a true-size
+// ball would otherwise fill.
+export const tallDepth = (size, L, tall) => 1 - (0.15 - 0.04 * Math.min(1, fullness(size, L))) * tall;

@@ -24,7 +24,7 @@ export { GRIP };
 // a little back and the laces turned away under the fingers. Both thumbs
 // lie on the near side.
 export const CARRY = {
-  at: [0.33, -0.91, 1.0],
+  at: [0.33, -0.9, 1.0],
   ...facing([-0.2, -0.975, 0.1], GRIP, [-0.88, 0, -0.47]),
   r: GRIP, l: STEADY,
   pole: [n([0.45, -0.9, -0.1]), n([-0.55, -0.8, -0.25])], curl: [0.25, 0.25],
@@ -72,7 +72,7 @@ export const MESH_LEFT = {
 // the forearm up the outside and the nose down toward the elbow.
 const tucked = attitude([-0.3, -0.92, -0.23], [-0.6, 0.3, 0.75]);
 export const TUCK = {
-  at: [0.68, -0.95, 0.9], ...tucked,
+  at: [0.68, -0.935, 0.92], ...tucked,
   r: tuckGrip(tucked),
   l: STEADY,
   free: free([-0.85, -1.22, 0.85], [-0.15, 0.55, 0.8], [-0.95, -0.2, 0.1]),
