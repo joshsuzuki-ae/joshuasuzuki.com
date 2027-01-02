@@ -26,6 +26,8 @@ export const PASS = {
   give: 0.08, // seconds a cut of his own takes to make way for it
   roll: 0.1, // seconds after the catch a spin out of it is keyed from
   room: 0.45, // seconds of room a recorded spin needs in live play
+  trust: 0.75, // share kept of a long wait foreseen after the catch, which tends to run long
+  spinWait: 0.5, // most seconds of that wait a spin is held for
   runRoom: 0.65, // least room credited to an escape on a run, which is laid out with yards to spare
 };
 export const passing = (s) => PASS.on && isSolid(s) && measured(s);
@@ -55,6 +57,26 @@ export function swamped(s, r) {
 }
 // The man a move is meant to beat, where its record names him.
 export const namedBy = (r) => (r && r.on != null ? r.on.id ?? r.on : null);
+// Whether a move's record says when it expects to beat him.
+export const told = (r) => !!r && r.on != null && Number.isFinite(r.at);
+// Seconds from such a move's start to its miss.
+export function toldLead(s, r) {
+  const lead = clamp(r.at - r.t0, 0, 1);
+  if (onRun(s) || lead <= 0.25) return lead;
+  const wait = 0.25 + (lead - 0.25) * PASS.trust;
+  return r.kind === "spin" ? Math.min(wait, PASS.spinWait) : wait;
+}
+// Whether miss `q` is the one move `r` was recorded for.
+export const answers = (r, q) => !!q && r.on != null && q.id === namedBy(r) && q.t0 >= r.t0 - 0.05 && q.t0 <= r.t0 + 1.25;
+// The move recorded to beat the man of miss `q`, if any.
+export function moveFor(moves, q, who) {
+  let best = null;
+  if (moves) for (let i = 0; i < moves.length; i++) {
+    const r = moves[i];
+    if (r && r.id === who && answers(r, q) && (!best || r.t0 >= best.t0)) best = r;
+  }
+  return best;
+}
 
 // In live play, the defender a run's escape is most likely meant for.
 // (x, y, vx, vy) is the carrier; `lead` seconds remain to the miss.
