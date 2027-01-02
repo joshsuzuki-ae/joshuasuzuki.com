@@ -5,7 +5,7 @@
 // the picture and seems to leap away once he has the ball. Here he is
 // drawn further out: he bends away from the camera as he sets off, takes
 // the ball where his belly shows above the lower edge of the picture, and
-// finds his own path again slowly on the way upfield. On a screen he goes
+// finds his own path again before he reaches the bodies ahead (home.js). On a screen he goes
 // round the camera on the side the screen is thrown to.
 // Only the live helmet view of First Person moves him. Replays keep him
 // where they always had him.
@@ -13,6 +13,7 @@ import { aheadX, aheadY } from "../../../js/gameday/motion.js";
 import { snapDuration, SNAP_TIME } from "../../../js/gameday/ball.js";
 import { clamp, smooth, damp } from "../locomotion/math.js";
 import { meshOf, tackleAt } from "../sim-read.js";
+import { HOME, createHome, timeToBody, shareClear, startHome, stepHome } from "./home.js";
 import { hasExchange, mateOf, planFor, givenAt, keptAt } from "../layers/handoff/plan.js";
 
 // Yards from the camera to his middle through the exchange (`meet`), as
@@ -24,7 +25,7 @@ export const MESH_ROOM = Object.freeze({
   lead: 0.2, // how far on along his way one beside the quarterback takes it
   aside: 0.9, // how far he carries on across once the ball is pulled on a shovel
   out: 3.2, home: 1.1, hurry: 3.5, grip: 16,
-  hold: 0.25, leave: 1.3, // seconds the room is kept after the exchange, and let go over
+  hold: 0.25, leave: 1.3, // seconds the room is kept and let go over where home.js does not take him back
 });
 
 const num = Number.isFinite;
@@ -114,7 +115,7 @@ export function withMeshRoom(lanes) {
 
   const reset = () => {
     o.x = o.y = o.vx = o.vy = 0; cam[0] = cam[1] = 0;
-    of = id = X = null; kind = ""; side = 0; fresh = true; took = false; top = 0; gone = -1; quit = false; away = 0; mem.kept = -1;
+    H.on = H.cut = false; of = id = X = null; kind = ""; side = 0; fresh = true; took = false; top = 0; gone = -1; quit = false; away = 0; mem.kept = -1;
   };
 
   function begin(s) {
@@ -202,7 +203,26 @@ export function withMeshRoom(lanes) {
     G.x = side * far;
   }
 
-  const G = { x: 0, y: 0, hurry: false };
+  const G = { x: 0, y: 0, hurry: false }, H = createHome();
+
+  function goHome(list, it, q, t, k, dt, rx, ry, rvx, rvy) {
+    if (H.cut) { G.x = G.y = 0; return false; }
+    const rpo = X.kind === "rpo", hx = H.on ? H.x : o.x, hy = H.on ? H.y : o.y;
+    let floor = 0;
+    if (t < gone + 0.6 && (hx || hy)) for (let i = 0; i <= 3; i++) {
+      const u = (i / 3) * HOME.look;
+      floor = Math.max(floor, shareClear(rx + rvx * u, ry + rvy * u, hx, hy, HOME.clear * k) * (1 - i / 6));
+    }
+    // Still coming across the camera, he is carried on out first.
+    if (!H.on && !rpo && floor > 0.8) return false;
+    if (!H.on) startHome(H, o.x, o.y, t, rpo ? HOME.most : HOME.other);
+    if (dt <= 0) return true;
+    const eta = H.u > 0 ? timeToBody(list, it, q, H.x, H.y, (rpo ? HOME.reach : HOME.near) * k, HOME.ahead) : 0;
+    const u = stepHome(H, t, eta, floor, k, dt);
+    o.vx = (H.x * u - o.x) / dt; o.vy = (H.y * u - o.y) / dt;
+    o.x = H.x * u; o.y = H.y * u;
+    return true;
+  }
 
   function update(list, s, opt) {
     const f = opt.frame;
@@ -227,8 +247,13 @@ export function withMeshRoom(lanes) {
       meshGoal(s, it, t, k, rx, ry, rvx, rvy, G);
     } else screenGoal(s, it, t, k, rx, ry, rvx, rvy, G);
     if (s.phase === "dead") { G.x = G.y = 0; }
+    // Once the exchange is settled he heads home in time for the bodies ahead.
+    // On a shovel that is thrown he carries on across as before.
+    const settled = kind === "mesh" && gone >= 0 && !fresh && !(X.kind === "shovel" && givenAt(s) < 0);
+    const homing = settled && !G.hurry && s.phase !== "dead" && goHome(list, it, q, t, k, dt, rx, ry, rvx, rvy);
+    if (settled && !homing && (G.hurry || s.phase === "dead")) H.on = H.cut = true;
     if (fresh) { o.x = G.x; o.y = G.y; o.vx = o.vy = 0; }
-    else if (dt > 0) {
+    else if (dt > 0 && !homing) {
       const R = MESH_ROOM, now = Math.hypot(o.x, o.y), out = Math.hypot(G.x, G.y) > now;
       let most = G.hurry ? R.hurry : out ? (kind === "screen" ? 4 : R.out) : kind === "screen" ? 1.8 : R.home;
       if (G.hurry && s.throwInfo && s.throwInfo.targetId === id && s.ball && s.ball.T > 0) most = Math.max(most, Math.min(8, now / Math.max(0.08, s.throwInfo.t + s.ball.T * 0.7 - t)));
@@ -240,7 +265,7 @@ export function withMeshRoom(lanes) {
     if (!took) return;
     it.x += o.x; it.y += o.y;
     // His legs run the way he is drawn going.
-    if (s.phase === "dead" || it.v) return;
+    if (s.phase === "dead" || it.v || (H.on && !o.x && !o.y && !o.vx && !o.vy)) return;
     const v = it.joltV;
     it.joltV = [(v ? v[0] : pvx) + o.vx, (v ? v[1] : pvy) + o.vy];
   }

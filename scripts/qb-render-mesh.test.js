@@ -19,7 +19,7 @@ let M, E, make;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", film: "js/sim/run-film.js",
-    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js", sk: "gfx/anim/skeleton.js" };
+    options: "fp/js/options.js", room: "gfx/anim/mesh/room.js", by: "gfx/anim/mesh/bystanders.js", keep: "fp/js/camera/mesh-keep.js", sk: "gfx/anim/skeleton.js", home: "gfx/anim/mesh/home.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   E = M.engine;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -37,9 +37,9 @@ function snap(concept, formation, more = {}) {
 }
 
 // Watches the back from the quarterback's eyes until `until`.
-function watch(s, until, { fps = 60, act = null, each = null } = {}) {
+function watch(s, until, { fps = 60, act = null, each = null, mates = false } = {}) {
   const { core, theme } = make(), dt = 1 / fps, rb = s.byRole.rb;
-  const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== rb).map((p) => p.id));
+  const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb && p !== rb && !(mates && p.side === rb.side)).map((p) => p.id));
   const o = { near: 9, sim: 9, step: 0, held: 0, posed: false };
   let now = 1, acc = 0, film = null, last = null, given = -1;
   const draw = (cut = false) => {
@@ -112,6 +112,27 @@ test("the back takes the ball out of the quarterback's hands with his hips along
   assert.ok(gap < 0.15, `ball jumps ${gap}`);
   assert.ok(off < 0.6, `hips ${off} off his path`);
   assert.ok(step < 0.25, `ball moves ${step} in a frame`);
+});
+
+test("after an RPO exchange the back is home before he reaches his linemen", () => {
+  const { timeToBody, shareClear } = M.home;
+  const qb = { id: "q" }, it = { p: { id: "b", vx: 0, vy: 5 }, x: 0, y: 0 }, mate = { p: { id: "g", vx: 0, vy: 0 }, x: 0, y: 3 };
+  assert.ok(Math.abs(timeToBody([it, mate], it, qb, 0, 0.5, 1, 1.2) - 0.3) < 1e-9);
+  assert.equal(timeToBody([it, { ...mate, x: 4 }], it, qb, 0, 0.5, 1, 1.2), 1.2);
+  assert.ok(Math.abs(shareClear(0, 0.6, 0, 1, 1.2) - 0.6) < 1e-9);
+  for (const act of ["give", "pull"]) {
+    const s = snap("rpoSlants", "gunTrips"), rb = s.byRole.rb;
+    let most = 0, late = 9;
+    const o = watch(s, s.drop.mesh + 0.8, { act, mates: true, each({ b }) {
+      const off = Math.hypot(b.it.x - rb.x, b.it.y - rb.y);
+      most = Math.max(most, off);
+      // Later the usual spacing between bodies may nudge him again.
+      if (s.t > s.drop.mesh + 0.3) late = Math.min(late, off);
+    } });
+    assert.ok(most > 0.2, `${act}: moved ${most}`);
+    assert.ok(late < 0.1, `${act}: still ${late} off his path`);
+    assert.ok(o.step < 5, `${act}: moved at ${o.step} yd/s`);
+  }
 });
 
 test("a held frame stays still", () => {
