@@ -116,7 +116,7 @@ export function createTrunks() {
     const fresh = cut || m.cut || M.tick !== tick - 1 || M.m !== m;
     const f = m.frame, g = m.fk.gp, I = m.intent, p = m.it.p, q = m.it.pose, K = DRAWN;
     const c = Math.cos(f.face), sn = Math.sin(f.face), k = f.k, ck = c * k, sk = sn * k;
-    M.m = m; M.id = m.id; M.jx = M.jy = 0; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
+    M.m = m; M.id = m.id; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
     M.rx = f.x; M.ry = f.y;
     let ax = f.x + g[HIP + 2] * ck - g[HIP] * sk, ay = f.y + g[HIP + 2] * sk + g[HIP] * ck;
     const az = g[HIP + 1] * k;
@@ -139,13 +139,13 @@ export function createTrunks() {
       M.vx = I.vx || 0; M.vy = I.vy || 0;
     } else if (dt > 1e-4) {
       // How the drawn trunk moves, which a pose may carry off his run.
-      let vx = (cx - M.cx) / dt, vy = (cy - M.cy) / dt;
+      let vx = (cx - M.cx + M.jx) / dt, vy = (cy - M.cy + M.jy) / dt;
       const sp = hyp(vx, vy), top = 12 * Math.max(1, k);
       if (sp > top) { vx *= top / sp; vy *= top / sp; }
       const e = 1 - Math.exp(-dt / 0.04);
       M.vx += (vx - M.vx) * e; M.vy += (vy - M.vy) * e;
     }
-    M.cx = cx; M.cy = cy;
+    M.cx = cx; M.cy = cy; M.jx = M.jy = 0;
     M.mass = bulkOf(p).mass;
     M.eyes = !!I.eyes; M.qb = !!s.qb && s.qb.id === m.id;
     M.pile = false; M.duel = null; M.held = 0;
@@ -314,11 +314,16 @@ export function createTrunks() {
 
         // The way out, judged where the poses have them.
         const bare = sx || sy ? between(A, B2, 0, 0) : d;
-        const bx = D3[0], by = D3[1];
-        let ex = B2.rx - A.rx, ey = B2.ry - A.ry;
+        // Round anyone but the quarterback, a man bent in jet motion keeps
+        // to the side his own line takes.
+        const bent = (A.jx || A.jy || B2.jx || B2.jy) && !A.qb && !B2.qb;
+        const ux = bent ? A.jx - B2.jx : 0, uy = bent ? A.jy - B2.jy : 0;
+        if (bent) between(A, B2, ux, uy);
+        const bx = D3[0], by = D3[1], ox = rx + ux, oy = ry + uy;
+        let ex = B2.rx - A.rx + ux, ey = B2.ry - A.ry + uy;
         const el = hyp(ex, ey);
         if (el > full) { ex *= full / el; ey *= full / el; }
-        let nx = bx + rx * 0.5 + ex * K.home, ny = by + ry * 0.5 + ey * K.home;
+        let nx = bx + ox * 0.5 + ex * K.home, ny = by + oy * 0.5 + ey * K.home;
         let l = hyp(nx, ny);
         if (l > 1e-4) { nx /= l; ny /= l; } else { nx = A.id < B2.id ? 1 : -1; ny = 0; }
 
@@ -329,7 +334,8 @@ export function createTrunks() {
             const w = Math.sqrt(w2), fx = wx / w, fy = wy / w;
             // Across the way they close, on the side they will pass.
             if (!P.side) {
-              const lat = -(D3[0] + qx + ex * K.home) * fy + (D3[1] + qy + ey * K.home) * fx;
+              if (bent) between(A, B2, fx0 + ux, fy0 + uy);
+              const lat = -(D3[0] + qx + ux + ex * K.home) * fy + (D3[1] + qy + uy + ey * K.home) * fx;
               P.side = Math.abs(lat) > 1e-3 ? Math.sign(lat) : A.id < B2.id ? 1 : -1;
             }
             const kk = smooth(1.5, 5, w / scale) * K.aside;
