@@ -53,15 +53,15 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
   let then = null, rockAt = -9, rockBy = 0, rockFrom = 0, w = 0, i0 = Math.floor(D.R() * 6);
   let tradeFrom = 0, tradeBy = 0, tradeAt = 0, tradeT = 0.36;
 
-  // Each exchange works the defender out across the blocker or hauls him
-  // back. A beat that names its way sends him that way, and the trade
-  // reaches further toward the side the fight leans.
+  // Each exchange works the defender out across the blocker and the next
+  // hauls him back. The trade reaches further the way a beat names and
+  // toward the side the fight leans.
   function trade(dir, told, k, len) {
     const L = lev() || 1, way = -L * dir, was = Math.sign(tradeBy);
-    const sg = told || !was ? way : -was;
-    const lean = 1 + 0.25 * -L * sg * D.side;
-    tradeFrom = X.trade; tradeAt = t; tradeT = clamp(len, 0.24, 0.42);
-    tradeBy = sg * Math.min(1.15, k) * (0.85 + 0.25 * D.R()) * lean * DRIVE.trade;
+    const sg = was ? -was : way;
+    const lean = 1 + 0.2 * -L * sg * D.side + (told ? 0.2 * sg * way : 0);
+    tradeFrom = X.trade; tradeAt = t; tradeT = clamp(len, 0.28, 0.4);
+    tradeBy = sg * clamp(k, 0.85, 1.15) * (0.9 + 0.2 * D.R()) * lean * DRIVE.trade;
   }
 
   function hands(h0, h1) {
@@ -176,7 +176,7 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
     else if (!X.breaking && held && (t - start > 0.16 || !X.count)) { held = false; play(); }
     else if (then && t >= then.at) { aim(then.M, then.dir, then.k, then.M.hit || 0.13, 1, 1, 1); then = null; }
     // Between long exchanges they trade on.
-    else if (X.count && t - tradeAt > tradeT + 0.08) trade(D.ex.dir, false, gain * D.ex.k * DRIVE.run, 0.36);
+    else if (X.count && t - tradeAt > tradeT + 0.04) trade(D.ex.dir, false, gain * D.ex.k * DRIVE.run, 0.36);
     X.age = t - start;
     const tw = clamp((t - tradeAt) / tradeT, 0, 1);
     X.trade = tradeFrom + (tradeBy - tradeFrom) * smooth(tw * (1.4 - 0.4 * tw));

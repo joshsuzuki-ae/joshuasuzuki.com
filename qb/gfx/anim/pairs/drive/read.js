@@ -31,15 +31,13 @@ export const DRIVE = {
   // Size of every exchange in pass protection and on runs.
   pass: 1, run: 1.05,
   // Size of the trade across a held run block, and of a double team's turns.
-  trade: 1, tandem: 1,
+  trade: 1.2, tandem: 1,
   // Seconds a pair waits for its fight to be recorded, and holds on to
   // one that has ended.
   wait: 0.12, after: 0.1,
   // Share of invented displacement kept (space.js).
   way: 0.6, wayMost: 0.45, wayTurn: 0.75,
   helper: { given: 1.15, found: 0.9, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
-  // Share of the time a pair is held on for the picture alone.
-  cover: { linger: 0.7 },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.

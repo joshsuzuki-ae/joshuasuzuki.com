@@ -30,7 +30,6 @@ import { createWatch } from "./fight/watch.js";
 import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { createCover, letGo } from "./cover/hold.js";
-import { driveCover } from "./drive/space.js";
 import { createRoom } from "./drive/room.js";
 import { FILL, stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
@@ -357,7 +356,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   }) : null;
   let look = null, showing = null;
   const room = extras ? createRoom({ scale, pairs, live, edits, recording, watch, raw, own, taken, man }) : null;
-  const covers = cover && runBlocks && extras ? driveCover(createCover) : null;
+  const covers = cover && runBlocks && extras ? createCover() : null;
   const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; } };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);

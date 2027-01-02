@@ -10,11 +10,12 @@ const { pathToFileURL } = require("node:url");
 const root = path.join(__dirname, "..", "qb", "gfx/anim/pairs");
 const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 const DT = 1 / 60, UP = Math.PI / 2;
-let M;
+let M, dice;
 test.before(async () => {
   const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-b.js", room: "drive/room.js", sway: "drive/sway.js", reader: "fight/rep/read.js", rec: "replay.js",
-    ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", hold: "cover/hold.js", math: "math.js" };
+    ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", math: "math.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
+  ({ rng: dice } = M.math);
 });
 
 // A fight of 0.6 s beats: [who, kind, dir] each, who +1 the blocker.
@@ -44,11 +45,11 @@ function stage(f, kind = "pass") {
 function passOf(spec) {
   const { CH, EXCHANGES, createBeats } = M.beats;
   let n = 0;
-  const o = M.b.driveBeats(spec, () => 1, CH, EXCHANGES, createBeats, M.math.rng(5), "power", 0.2, () => n++, null, 1);
+  const o = M.b.driveBeats(spec, () => 1, CH, EXCHANGES, createBeats, dice(5), "power", 0.2, () => n++, null, 1);
   return { o, step: () => { const x = o.step(1); return { surge: x[CH.surge], sway: x[CH.sway], lean: x[CH.apitch] - x[CH.bpitch], pad: x[CH.brise] - x[CH.arise], n }; } };
 }
 function runOf(spec) {
-  const o = M.run.driveExchange(spec, () => 1, M.ex.createExchange, "drive", M.math.rng(5), { hit: 1, gain: 1 });
+  const o = M.run.driveExchange(spec, () => 1, M.ex.createExchange, "drive", dice(5), { hit: 1, gain: 1 });
   return { o, step: () => { const x = o.step(0, 0, false); return { surge: x[0], sway: x[1], trade: o.trade, lean: x[5] - x[9], pad: x[6] - x[10], n: o.hands[0].n }; } };
 }
 function play(make, f, secs = 4.6) {
@@ -100,7 +101,7 @@ test("the helper shoves with the blockers and gives with the rusher", () => {
   const f = fightOf(), s = { t: 0, fights: [f] };
   const J = M.dbl.driveJob(s, { id: "c" }, { id: "b", mode: "help", given: true, far: 1.7, mate: { side: 1 } });
   assert.ok(J.far < 1.7);
-  const o = M.dbl.driveRhythm(M.rhythm.createRhythm, M.math.rng(3), () => J);
+  const o = M.dbl.driveRhythm(M.rhythm.createRhythm, dice(3), () => J);
   o.start();
   const rows = [];
   for (let i = 0; i < 280; i++) { s.t += DT; o.step(0, 1); if (s.t > 0.6) rows.push({ who: TRADE[Math.floor(s.t / 0.6)][0], pitch: o.pitch, beat: o.beat }); }
@@ -161,28 +162,6 @@ test("less ground is invented", () => {
   const W = M.space.driveWay(g.spec, () => ({ at: [0.8, 0, 0, 0.8], vel: [1, 0, 0, 1], taken: [], turn: 0.4, on: 1, calm: 0.5, step() {}, drop() {} }), 1);
   W.step();
   assert.ok(W.at[0] > 0.1 && W.at[0] <= M.read.DRIVE.wayMost && W.turn < 0.4);
-
-  // A pair held on for the picture after the throw lets go sooner.
-  const held = (fights) => {
-    const man = (id, pos, x, y, o) => ({ id, label: id, pos, side: pos === "DL" ? "D" : "O", x, y, vx: 0, vy: 0, facing: UP, home: { x, y }, ...o });
-    const q = man("q", "QB", 25, 34), a = man("a", "OL", 24, 39, { block: { rusherId: "b", engaged: true } });
-    const b = man("b", "DL", 24, 39.9, { rush: { phase: "engaged", blockerId: "a", move: "power", winT: 5, engagedT: 1, shedAt: 6 } });
-    const s = { physics: 2, phase: "live", t: 2, los: 40, ballX: 25, togo: 10, drop: {}, setup: { seed: 7 }, offense: [q, a], defense: [b], qb: q, ball: { state: "held" }, byId: { q, a, b }, blocks: [{ by: "a", on: "b", t0: 0.6, t1: null, kind: "pass" }] };
-    if (fights) s.fights = [];
-    const C = M.space.driveCover(M.hold.createCover), host = { age: () => 1 };
-    C.step(s, [{ a, b }], host);
-    Object.assign(s, { phase: "air", throwInfo: { t: 2 } });
-    s.ball.target = { x: 30, y: 70 };
-    let end = 0;
-    for (let i = 0; i < 300; i++) {
-      s.t += DT;
-      if (s.t >= 2.7) b.rush.phase = "free";
-      if (C.step(s, b.rush.phase === "engaged" ? [{ a, b }] : [], host).length) end = s.t;
-    }
-    return end;
-  };
-  const plain = held(false), driven = held(true);
-  assert.ok(plain > 2.75 && driven < plain, `${driven} < ${plain}`);
 });
 
 test("the solvers draw the driven fight with bodies apart and leave the record alone", () => {
