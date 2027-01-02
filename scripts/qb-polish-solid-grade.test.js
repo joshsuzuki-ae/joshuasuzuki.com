@@ -8,7 +8,7 @@ import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { gradeSnap, FILM_BANDS } from "../qb/js/sim/grading.js";
 import { keyView } from "../qb/js/sim/read-ladder.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
-import { markStudied } from "../qb/js/sim/unseen.js";
+import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
 import { CHECK_TRACK, checkSpan, checkShut, trackCheck, awaitCheckKey } from "../qb/js/sim/check-track.js";
 
 const read = (id, route, idealT, more) => ({ id, route, idealT, value: 1, comp: 0.875, succ: 0.875, conv: 0.875, int: 0, ypa: 12, air: 12, window: 5, grade: "B", type: "bullet", ...more });
@@ -105,8 +105,8 @@ test("a spared checkdown never reads tight or covered in the film room", () => {
 
 test("a key that lands late gives the same verdict", () => {
   const k = snap(), span = spanIn(k), view = keyView(k.s, k.key);
-  const was = CHECK_TRACK.heat;
-  CHECK_TRACK.heat = 9;
+  const was = CHECK_TRACK.cut;
+  CHECK_TRACK.cut = 9;
   try {
     const end = span.to;
     until(k.s, end);
@@ -121,11 +121,11 @@ test("a key that lands late gives the same verdict", () => {
       assert.ok(w.s.checkTrack.men[0].seen.length >= 3);
     }
   } finally {
-    CHECK_TRACK.heat = was;
+    CHECK_TRACK.cut = was;
   }
 });
 
-test("noting it changes no outcome, survives a copy and is skipped on studied snaps", () => {
+test("noting it changes no outcome, survives a copy and is skipped on unwatched snaps", () => {
   const k = played(), t = k.span.from + 0.5;
   CHECK_TRACK.on = false;
   let off;
@@ -142,8 +142,10 @@ test("noting it changes no outcome, survives a copy and is skipped on studied sn
   until(c.s, k.span.from + 0.25);
   const twin = thrown(until(copySnap(c.s), t), c.rd.id);
   assert.deepEqual(twin.checkTrack, k.s.checkTrack);
-  const h = snap();
-  markStudied(h.s, 20);
-  until(h.s, t);
-  assert.equal(h.s.checkTrack, undefined);
+  for (const mark of [markStudied, markUnwatched]) {
+    const h = snap();
+    mark(h.s, 20);
+    until(h.s, t);
+    assert.equal(h.s.checkTrack, undefined);
+  }
 });

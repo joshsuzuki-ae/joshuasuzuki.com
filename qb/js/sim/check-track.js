@@ -1,19 +1,20 @@
 // Whether a low-risk checkdown (read-ladder.js safeCheckdown) is still there
 // while the ball is held past his own window. Over the stretch where only
 // that rule keeps a late throw to him from being a danger play, the engine
-// notes how open he is (engine.js readSnapshot) at a fixed cadence, in
-// `state.checkTrack`. The first time the picture says a defender has him,
-// the lighter charge ends for good: a press from then on is graded as any
-// late throw is, also if he comes open again. Only looks taken at or before
-// the press count, and every press on one snap shares them, so a later
-// press never grades higher. Nothing in the play or the keys reads this.
+// notes how open he is (engine.js readSnapshot, the lane's risk included) at
+// a fixed cadence, in `state.checkTrack`. The first time the picture says a
+// defender has him, the lighter charge ends for good: a press from then on
+// is graded as any late throw is, also if he comes open again. Only looks
+// taken at or before the press count, and every press on one snap shares
+// them, so a later press never grades higher. Nothing in the play or the
+// keys reads this.
 import { SAFE_CHECK, LATE_DANGER, safeCheckdown, dangerLateBy, keyView } from "./read-ladder.js";
-import { studiedUntil } from "./unseen.js";
+import { unwatched } from "./unseen.js";
 
 export const CHECK_TRACK = {
   on: true, // off: nothing is noted and every safe checkdown keeps the lighter charge
   every: 0.1, // seconds between looks
-  heat: 0.7, // under this a defender reaches the catch before the ball (engine.js OPEN_AT_HEAT)
+  cut: 0.8, // under this a defender is about as near the catch as the ball (a dead heat is 0.7, engine.js OPEN_AT_HEAT)
   tight: 0.55, // under this the film room calls a short throw tight (grading.js FILM_BANDS)
   ahead: 0.25, // seconds from a look to when the ball leaves: up to `every` before the press, then the windup
   back: 0.1, // seconds over which the fall of the picture is measured
@@ -41,7 +42,7 @@ const firstLook = (from) => Math.floor(from / CHECK_TRACK.every + EPS);
 function shutAt(seen, i, start) {
   const K = CHECK_TRACK;
   const open = seen[i + 2];
-  if (open < K.heat) return true;
+  if (open < K.cut) return true;
   let j = i;
   while (j > start && seen[i + 1] - seen[j + 1] < K.back - EPS) j -= 3;
   const fall = seen[j + 2] - open;
@@ -124,7 +125,7 @@ export function trackCheck(state, look) {
   if (!K.on || state.physics !== 2) return;
   let track = state.checkTrack;
   if (track && !track.wait && track.beat === state.lastBeat && state.t < track.next * K.every - EPS) return;
-  if (studiedUntil(state) !== undefined) return;
+  if (unwatched(state)) return;
   if (!track) track = state.checkTrack = blank(false);
   const key = track.wait || track.key === null ? keyMark(state) : track.key;
   if (key !== track.key || track.beat !== state.lastBeat) plan(state, track, key);
