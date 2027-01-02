@@ -113,6 +113,19 @@ export const ROOM = {
     sell: 1.2, // yards further he carries on before he pulls up
     turn: 0.3, // share of the way upfield he bends while he does
   },
+  // The shovel held under screen rules, where the man it goes to crosses
+  // behind the line: the end who sat stays upfield of him until he is by.
+  letBy: {
+    on: true,
+    most: 0.9, // seconds past the flip at most
+    by: 0.3, // yards past the end that man has to be
+    pace: 1.5, // yd/s across below which he is no longer coming
+    clear: 1.3, // yards upfield of that man's path the end keeps
+    look: 0.3, // seconds ahead he reads that path
+    speed: 3, // yd/s he gives ground at
+    climb: 1, // yd/s upfield at which the quarterback is coming
+    climbIn: 0.5, // or the share of his steering upfield
+  },
   // A man snapped in jet motion on one of those under center: the
   // quarterback lets him cross behind him before going back to the mesh.
   jet: {

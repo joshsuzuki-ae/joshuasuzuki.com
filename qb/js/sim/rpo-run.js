@@ -1346,6 +1346,7 @@ function defend(state, d, dt) {
     }
     if (state.scramble) return false;
     if (t >= state.drop.shovel + (d.ai.rpoBite ? S.hold : 0)) {
+      if (live && !d.ai.rpoBite && ROOM.letBy.on && roomy(state) && letsBy(state, d, side, dt)) return true;
       // The ball still held, he goes on after the fake before he turns back.
       // (No longer for the moment the flip waited.)
       const sold = P.back && P.back.drive ? S.sold - ROOM.flip.wait : S.sold;
@@ -1537,6 +1538,24 @@ export function rpoRallies(state, d) {
 export function rpoRally(state, d, x, y, dt) {
   to(d, x, y, d.attrs.speed * RPO.screen.rallyPace, dt, d.attrs.speed);
   if (d.legs && d.cover) noteGait(state, d);
+}
+
+// The shovel held where the man it goes to crosses behind the line (screen
+// rules): the end who sat lets him by in front before he rushes.
+function letsBy(state, d, side, dt) {
+  const K = ROOM.letBy;
+  const id = state.rpoRun.flip;
+  const sc = state.screen;
+  if (!sc || !sc.men || !sc.men[id] || state.t >= state.drop.shovel + K.most) return false;
+  // (A quarterback coming upfield is gone after at once.)
+  const mv = state.moveInput;
+  if (state.rpoRun.ran != null || state.qbRunner || state.qb.vy > K.climb || (mv && mv.y > K.climbIn)) return false;
+  const r = state.byId[id];
+  if (!r || (d.x - r.x) * side < -K.by || r.vx * side < K.pace) return false;
+  const S = RPO.shovel;
+  eyes(state, d);
+  to(d, boxX(state, side * S.sitX), Math.max(state.los + S.sitY, r.y + Math.max(0, r.vy) * K.look + K.clear), K.speed, dt);
+  return true;
 }
 
 // One step of the shovel's end after the catch. False leaves him to engine.js.

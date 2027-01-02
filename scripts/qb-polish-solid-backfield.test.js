@@ -341,6 +341,42 @@ test("the shovel flip goes by behind the faking back, a moment later", () => {
   assert.equal(snap("zoneRead", "gunDoubles", 0).rpoRun.back.drive, undefined);
 });
 
+// The shovel held under screen rules: hard knocks between the end who sat
+// and the man it would go to.
+function heldShovels(extra) {
+  let sat = 0;
+  let hard = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = snap("shovel", "gunTrey", i, { runCredibility: 0.3, ...extra });
+    if (s.rpoBite) continue;
+    sat++;
+    assert.ok(command(s, { type: "pull" }));
+    until(s, 2.6);
+    const pair = [s.rpoRun.flip, s.conflictId];
+    if ((s.bumps || []).some((b) => pair.includes(b.a) && pair.includes(b.b) && b.close > 5)) hard++;
+  }
+  return { sat, hard };
+}
+
+test("the shovel held, the end who sat lets the man it goes to cross in front of him", () => {
+  const rules = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true };
+  const on = heldShovels(rules);
+  const plainOn = heldShovels({});
+  ROOM.letBy.on = false;
+  let off;
+  let plainOff;
+  try {
+    off = heldShovels(rules);
+    plainOff = heldShovels({});
+  } finally {
+    ROOM.letBy.on = true;
+  }
+  assert.ok(on.sat >= 4 && on.sat === off.sat, `${on.sat} ends sat`);
+  assert.ok(off.hard >= on.sat / 2, `${off.hard} of ${off.sat} knocked before`);
+  assert.ok(on.hard <= 1, `${on.hard} of ${on.sat} knocked`);
+  assert.deepEqual(plainOn, plainOff, "left alone without screen rules");
+});
+
 test("a snap copied mid-play, or studied unseen, ends the same", () => {
   const s = until(snap("paCrossers", "iPro", 3), 1.2);
   const a = copySnap(s);
