@@ -14,17 +14,21 @@ export const RUN_ON = {
   out: 1.3, // seconds shown after a man is run out of bounds
   score: 1.4, // and after a touchdown
   over: 0.6, // yards past the sideline the carrier pulls up
-  furthest: 1.6, // and at most, when he crosses it at speed
+  furthest: 1.1, // and at most, when he crosses it at speed
   short: 0.4, // yards inside it the man who ran him out stops
   pace: 5.5, // yards a second across the field at most, about
   quick: 0.6, slow: 1.1, // seconds the way out takes
   along: 1.1, // yards downfield he carries on at most, to stay by the mark
   brake: 9, // yards a second each second he sheds downfield
   hardest: 24, // and at most, to stay near the mark
+  clear: 0.35, // yards of room left beside a man standing in his way out
+  bends: [0.5, -0.5, 1, -1, 1.5, -1.5], // yards along the sideline he may bend to pass him
 };
 
 const KINDS = new Set(["complete", "run", "scramble", "sack"]);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const carrierOf = (s, r) => (r.kind === "sack" || r.kind === "scramble" ? s.qb : downedWith(s));
 
 // Seconds of aftermath for a finished play that ends with nobody brought
 // down, or 0.
@@ -32,7 +36,7 @@ export function runsOn(s) {
   if (!RUN_ON.on || !isSolid(s) || s.phase !== "dead" || s.incompleteTail || !s.byId || !s.qb || !s.offense || !s.defense) return 0;
   const r = asPlayed(s.result);
   if (!r || !KINDS.has(r.kind) || r.fumble || !(r.oob || r.td)) return 0;
-  if (!downedWith(s) && !sidelineTaker(s)) return 0;
+  if (!carrierOf(s, r) && !sidelineTaker(s)) return 0;
   if (whoFalls(s).size) return 0;
   return r.td ? RUN_ON.score : RUN_ON.out;
 }
@@ -65,11 +69,49 @@ function across(v, far, most, T) {
   return way(v, far, T);
 }
 
+// How far into the men near him the way (x, y) of `c` goes. They are
+// taken to pull up as the aftermath has them do.
+function crowding(c, x, y, edge, near) {
+  const o = [0, 0, 0, 0];
+  let worst = 0;
+  for (let t = 0.1; t <= RUN_ON.slow + 1e-6; t += 0.1) {
+    along(x, t, o, 0); along(y, t, o, 1);
+    for (const n of near) {
+      const u = Math.min(t, n.sp / 7), k = n.sp > 0 ? (u - (3.5 * u * u) / n.sp) : 0;
+      const gap = Math.hypot(c.x + o[0] * edge - n.p.x - n.vx * k, c.y + o[1] - n.p.y - n.vy * k);
+      worst = Math.max(worst, n.room - gap);
+    }
+  }
+  return worst;
+}
+
+// Bends the carrier's way along the sideline round a man in it.
+function clearWay(s, c, d, x, y, edge) {
+  const R = RUN_ON, near = [];
+  for (const list of [s.offense, s.defense]) for (const p of list) {
+    if (p === c || p === d || p.down > 0) continue;
+    const gap = Math.hypot(p.x - c.x, p.y - c.y);
+    // Those inside him pull up short of him by themselves.
+    if (gap > 6 || (p.x - c.x) * edge < -0.3) continue;
+    const vx = p.vx || 0, vy = p.vy || 0;
+    near.push({ p, vx, vy, sp: Math.hypot(vx, vy), room: Math.min(gap, gapOf(c, p) + R.clear) });
+  }
+  if (!near.length) return y;
+  let best = y, least = crowding(c, x, y, edge, near);
+  if (least <= 0) return y;
+  for (const b of R.bends) {
+    const w = way(y.v, y.far + b, Math.max(y.T, x.T));
+    const cost = crowding(c, x, w, edge, near) + 0.05 * Math.abs(b);
+    if (cost < least) { least = cost; best = w; }
+  }
+  return best;
+}
+
 // The way out of bounds for the carrier and the man who ran him out,
 // starting from the pace each had. Returns what shoveEase() returns.
 function runOut(s) {
   const R = RUN_ON, r = asPlayed(s.result);
-  const c = downedWith(s);
+  const c = carrierOf(s, r);
   if (!c) return null;
   const by = r.by ? s.byId[r.by] : null;
   const d = by && by !== c && by.side !== c.side && !(by.down > 0) ? by : null;
@@ -78,7 +120,7 @@ function runOut(s) {
   const far = Math.max(0, inside + R.over);
   const T = clamp((1.5 * far) / R.pace, R.quick, R.slow);
   const cx = across((c.vx || 0) * edge, far, Math.max(0, inside + R.furthest), T);
-  const cy = braking(c.vy || 0, R.along);
+  const cy = clearWay(s, c, d, cx, braking(c.vy || 0, R.along), edge);
   const men = [{ id: c.id, x: cx, y: cy }];
   if (d) {
     const gap = (c.x - d.x) * edge;
