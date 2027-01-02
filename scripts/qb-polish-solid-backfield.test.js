@@ -1,7 +1,7 @@
-// Room in the backfield on solid bodies (qb/js/sim/solid-backfield.js, fake-lane.js, backfield-keep.js, backfield-release.js).
+// Room in the backfield on solid bodies (qb/js/sim/solid-backfield.js, fake-lane.js, backfield-keep.js, backfield-release.js, backfield-watch.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step, DT } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, DT, autoThrowType } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
@@ -12,6 +12,7 @@ import { createPair, clearPair, pairRule } from "../qb/js/sim/solid-rules.js";
 import { ROOM } from "../qb/js/sim/backfield-room.js";
 import { keepStep, stepRoom } from "../qb/js/sim/backfield-keep.js";
 import { releaseStep } from "../qb/js/sim/backfield-release.js";
+import { angleDiff } from "../qb/js/sim/geom.js";
 import { BACKFIELD_RULES, backfieldRule } from "../qb/js/sim/solid-backfield.js";
 
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover1Blitz", "cover6", "cover3Match", "fireZone"];
@@ -375,6 +376,53 @@ test("the shovel held, the end who sat lets the man it goes to cross in front of
   assert.ok(off.hard >= on.sat / 2, `${off.hard} of ${off.sat} knocked before`);
   assert.ok(on.hard <= 1, `${on.hard} of ${on.sat} knocked`);
   assert.deepEqual(plainOn, plainOff, "left alone without screen rules");
+});
+
+// How far a back who sits down while a deep throw to someone else is in the
+// air turns one way, from then until 0.8 s after the catch.
+function lateSit(s, rb, to) {
+  assert.ok(command(s, { type: "throw", id: to.id, throwType: autoThrowType(s, to) }));
+  while ((s.phase === "live" || s.phase === "air") && rb.status !== "settled") step(s);
+  if (s.phase !== "air") return null;
+  let last = rb.facing;
+  let sum = 0;
+  let most = 0;
+  const end = s.ball.releaseT + s.ball.T + 0.8;
+  while (s.t < end && (s.phase === "air" || (s.phase === "yac" && s.catchKind === "complete"))) {
+    step(s);
+    sum += angleDiff(last, rb.facing);
+    last = rb.facing;
+    most = Math.max(most, Math.abs(sum));
+  }
+  return most;
+}
+
+test("a back who sits down after a deep throw has gone does not spin round", () => {
+  let seen = 0;
+  for (let i = 0; i < 4; i++) {
+    const [c, f] = FAKES[i];
+    const s = snap(c, f, i, { protection: "check" });
+    const id = s.byRole.rb.id;
+    const probe = copySnap(s);
+    while (probe.phase === "live" && probe.t < 5 && probe.byId[id].status !== "settled") step(probe);
+    if (probe.byId[id].status !== "settled") continue;
+    until(s, probe.t - 0.9);
+    const to = s.receivers.filter((r) => r.id !== id && r.status !== "blocking").sort((a, b) => b.y - a.y)[0];
+    const q = copySnap(s);
+    const on = lateSit(s, s.byId[id], to);
+    let off;
+    ROOM.watch.on = false;
+    try {
+      off = lateSit(q, q.byId[id], q.byId[to.id]);
+    } finally {
+      ROOM.watch.on = true;
+    }
+    if (on === null || off === null) continue;
+    seen++;
+    assert.ok(off > 2.4, `${c}: ${off} rad before`);
+    assert.ok(on < 2, `${c}: ${on} rad`);
+  }
+  assert.ok(seen >= 3, `${seen} late sits`);
 });
 
 test("a snap copied mid-play, or studied unseen, ends the same", () => {
