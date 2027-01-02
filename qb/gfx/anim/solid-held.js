@@ -7,8 +7,8 @@
 // is shifted whole, so the hands on it stay where they hold. Whoever is
 // drawn further off his own spot toward the other gives more, and may be
 // brought back toward that spot. A free man about to be swept through
-// steps round. The two men of one block keep apart once they let go, in
-// play and after the whistle.
+// steps round, across his path when he is running past. The two men of
+// one block keep apart once they let go, in play and after the whistle.
 import { B } from "./skeleton.js";
 import { fightHelpAt } from "./solid-read.js";
 
@@ -47,6 +47,16 @@ export const HELD = {
   effort: 0.5, // what moving off costs
   travel: 0.4, // what changing the way out costs
   stay: 0.15, // what another way out must save to be taken
+  pass: 1, // how much the room left where a runner passes a block counts; 0 turns all below off
+  passAhead: 0.4, // seconds ahead such a pass is looked for
+  passFrom: 2.5, // yards a second he runs and closes at before it counts as a pass
+  passFull: 4.5, // and where it counts in full
+  passNear: 0.3, // yards before the two draw level by which it has faded out
+  passAge: 0.3, // seconds a block has held before a runner is sent round it this way
+  passAlong: 0.5, // how closely the two must close along the way he runs (cosine)
+  bend: 1, // share of how his path is bending carried ahead
+  lag: 6, // what holding a runner back along his path costs
+  wrong: 15, // what passing on the other side from the one his path takes costs
   every: 0.1, // seconds between full searches
   budget: 2, // full searches a frame, unless one has waited three times that
   gain: 24, // how quickly the offset closes on what is wanted, per second
@@ -105,7 +115,7 @@ function needOf(A, C, sx, sy, nx, ny, R) {
 
 const makeMan = (slot) => ({
   slot, M: null, id: "", tick: -9, kind: FREE, big: 0, k: 1, ax: 0, ay: 0, az: 0, ux: 0, uy: 0, uz: 0, cx: 0, cy: 0, rx: 0, ry: 0,
-  lx: 0, ly: 0, mx: 0, my: 0, vx: 0, vy: 0, sx: 0, sy: 0, ex: 0, ey: 0,
+  lx: 0, ly: 0, mx: 0, my: 0, vx: 0, vy: 0, bx: 0, by: 0, sx: 0, sy: 0, ex: 0, ey: 0,
   mix: 0, top: 0, fall: 0, going: false, mate: null, with: null, U: null, cap: 0, give: 1, gone: false,
   gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0,
   px: 0, py: 0, qx: 0, qy: 0, qwx: 0, qwy: 0,
@@ -116,10 +126,10 @@ const QX = new Float64Array(16), QY = new Float64Array(16);
 for (let i = 0; i < 16; i++) { QX[i] = Math.cos((i * Math.PI) / 8); QY[i] = Math.sin((i * Math.PI) / 8); }
 // Two men of neighbouring groups.
 const makeLink = () => ({ A: null, C: null, E: null, key: 0, R: 0, span: 0, room: 0, c0: 9, dx: 0, dy: 0, f: new Float64Array(8), moving: false,
-  wx: 0, wy: 0, wz: 0, ux: 0, uy: 0, uz: 0, vx: 0, vy: 0, vz: 0, a: 0, b: 0, c: 0, den: 0 });
+  pass: 0, h: 0, rx: 0, ry: 0, rr: 0, wx: 0, wy: 0, wz: 0, ux: 0, uy: 0, uz: 0, vx: 0, vy: 0, vz: 0, a: 0, b: 0, c: 0, den: 0 });
 // Two groups near each other.
 const makeMeet = () => ({ U: null, V: null, links: [], n: 0, near: [], nn: 0, live: false, low: 0, worst: null, W: null, fresh: false, cu: false, cv: false,
-  bux: 0, buy: 0, bvx: 0, bvy: 0, bu: 0, bv: 0, cx: 0, cy: 0, px: 0, py: 0, best: 0, bx: 0, by: 0, span: 0, flat: 1,
+  bux: 0, buy: 0, bvx: 0, bvy: 0, bu: 0, bv: 0, cx: 0, cy: 0, px: 0, py: 0, best: 0, bx: 0, by: 0, span: 0, flat: 1, pass: 0, fx: 0, fy: 0, side: 0,
   ca: new Float64Array(16), cc: new Float64Array(16), sa: new Float64Array(16) });
 // What is remembered of two men who blocked each other.
 const makeBond = () => ({ A: null, C: null, tick: -9, going: false, seen: -9, R: 0, nx: 0, ny: 0, live: false, mix: 0, over: false });
@@ -155,12 +165,15 @@ export function createHeld() {
     if (fresh) {
       H.gx = H.gy = H.ox = H.oy = H.wx = H.wy = H.px = H.py = H.qx = H.qy = H.qwx = H.qwy = 0;
       H.top = H.fall = H.mix = 0; H.going = false; H.with = null;
-      H.vx = I.vx || 0; H.vy = I.vy || 0; H.sx = H.sy = 0; H.since = 9; H.jolt = 0; H.jolted = false;
+      H.vx = I.vx || 0; H.vy = I.vy || 0; H.sx = H.sy = H.bx = H.by = 0; H.since = 9; H.jolt = 0; H.jolted = false;
     } else if (dt > 1e-4) {
       // How his spot travels, and how his pose travels over it.
       const e = ease, top = 12 * scale, sway = 7 * scale;
       let vx = (H.rx - H.lx) / dt, vy = (H.ry - H.ly) / dt, sp = hyp(vx, vy);
       if (sp > top) { vx *= top / sp; vy *= top / sp; }
+      // How his path is bending.
+      const eb = 1 - Math.exp(-dt / 0.1);
+      H.bx += ((vx - H.vx) / 0.04 - H.bx) * eb; H.by += ((vy - H.vy) / 0.04 - H.by) * eb;
       H.vx += (vx - H.vx) * e; H.vy += (vy - H.vy) * e;
       const jx = vx, jy = vy;
       vx = (mx - H.mx) / dt; vy = (my - H.my) / dt; sp = hyp(vx, vy);
@@ -453,6 +466,22 @@ export function createHeld() {
         // The nearest their middles come.
         const fl = f[6] * f[6] + f[7] * f[7], u = fl > 1e-9 ? clamp(-(dx * f[6] + dy * f[7]) / fl, 0, 1) : 0;
         L.room = hyp(dx + f[6] * u, dy + f[7] * u) - span;
+        // A runner about to pass a block.
+        L.pass = 0;
+        if (free && blocky && !dead && K.pass > 0) {
+          const H = A.kind === FREE ? A : C, g = A.kind === FREE ? -1 : 1, w2 = wx * wx + wy * wy;
+          const sp = Math.min(hyp(H.vx, H.vy), Math.sqrt(w2)) / scale;
+          const O = g < 0 ? C : A;
+          if (sp > K.passFrom && O.since >= K.passAge && (g * (H.vx * wx + H.vy * wy)) / (hyp(H.vx, H.vy) * Math.sqrt(w2)) > K.passAlong) {
+            const h0 = clamp(-(dx * wx + dy * wy) / w2, 0, 0.4) * 0.5 * K.bend * g, qx = wx + H.bx * h0, qy = wy + H.by * h0, rr = qx * qx + qy * qy;
+            const h = rr > 1 ? -(dx * qx + dy * qy) / rr : 0;
+            if (h > 0 && h < K.passAhead * 1.5) {
+              L.h = h; L.rx = qx; L.ry = qy; L.rr = rr;
+              L.pass = clamp((sp - K.passFrom) / (K.passFull - K.passFrom), 0, 1) * clamp(3 - (2 * h) / K.passAhead, 0, 1)
+                * clamp((h * Math.sqrt(rr)) / scale / K.passNear - 1, 0, 1);
+            }
+          }
+        }
         let E = null;
         for (let q = 0; q < nm; q++) if (meets[q].U === A.G && meets[q].V === C.G) { E = meets[q]; break; }
         if (!E) {
@@ -483,6 +512,19 @@ export function createHeld() {
     if (d >= R) return 0;
     const p = R - d;
     return (p + (deepK * p * p) / R) * WW[q];
+  }
+  // The overlap where the two pass each other, whenever that comes.
+  function passing(L, sx, sy) {
+    const h = clamp(-((L.dx + sx) * L.rx + (L.dy + sy) * L.ry) / L.rr, 0, HELD.passAhead * 2);
+    const R = L.R * 0.95, e = (0.5 * R) / Math.sqrt(L.rr);
+    let worst = 0;
+    for (let i = -1; i <= 1; i++) {
+      const q = h + i * e;
+      if (q < 0) continue;
+      const d = gapAt(L, sx + L.rx * q, sy + L.ry * q);
+      if (d < R && R - d > worst) worst = R - d;
+    }
+    return (worst + (deepK * worst * worst) / R) * L.pass * HELD.pass;
   }
   function still(L, sx, sy) {
     let c = bite(L, sx, sy, 0);
@@ -540,6 +582,13 @@ export function createHeld() {
     const tx = rx - E.cx, ty = ry - E.cy, tl = hyp(tx, ty), lu = hyp(ux, uy), lv = hyp(vx, vy);
     let c = K.effort * (lu + lv + (lu * lu + lv * lv) / scale);
     if (!E.fresh) c += K.travel * (tl + 0.5 * hyp(rx - E.px, ry - E.py));
+    if (E.pass > 0) {
+      // Holding him back only puts the meeting off.
+      const lag = -(rx * E.fx + ry * E.fy);
+      if (lag > 0) c += K.lag * E.pass * (lag + (2 * lag * lag) / scale);
+      const lat = (ry * E.fx - rx * E.fy) * E.side;
+      if (lat < 0) c -= K.wrong * E.pass * lat;
+    }
     if (c >= stop) return c;
     const v = E.fresh ? 1e9 : (K.pace * scale) / (tl || 1);
     const r1 = Math.min(1, v * TT[1]), r2 = Math.min(1, v * TT[2]), r3 = Math.min(1, v * TT[3]);
@@ -552,6 +601,7 @@ export function createHeld() {
         p += bite(L, E.cx + tx * r1, E.cy + ty * r1, 1) + bite(L, E.cx + tx * r2, E.cy + ty * r2, 2) + bite(L, E.cx + tx * r3, E.cy + ty * r3, 3);
         if (K.settle > 0) p += K.settle * (r1 < 1 ? bite(L, rx, ry, 1) + bite(L, rx, ry, 2) + bite(L, rx, ry, 3) : p - bite(L, rx, ry, 0));
       } else p *= E.flat;
+      if (L.pass > 0) p += passing(L, rx, ry);
       c += penK * p;
       if (crosses) {
         // Never straight through him.
@@ -626,6 +676,17 @@ export function createHeld() {
       E.span = R0 + Math.max(hyp(bx, by), hyp(E.cx, E.cy), hyp(E.px, E.py));
       E.flat = 1 + (1 + K.settle) * (WW[1] + WW[2] + WW[3]);
       table(E);
+      // The first man of the block in his way settles the side.
+      let P = E.worst;
+      if (K.pass > 0) for (let i = 0; i < E.n; i++) {
+        const L = E.links[i];
+        if (L.pass > 0 && L.room < 0 && (P.pass <= 0 || L.h < P.h)) P = L;
+      }
+      E.pass = P.pass;
+      if (E.pass > 0) {
+        const w = Math.sqrt(P.rr); E.fx = P.rx / w; E.fy = P.ry / w;
+        E.side = clamp(((P.C.ry - P.A.ry) * E.fx - (P.C.rx - P.A.rx) * E.fy) / (0.4 * scale), -1, 1);
+      }
       for (let i = 0; i < E.n; i++) E.links[i].c0 = gapAt(E.links[i], E.cx, E.cy);
       if (K.crowd > 0) for (let i = 0; i < nl; i++) {
         const L = links[i];
@@ -643,6 +704,11 @@ export function createHeld() {
         if (W) E.best -= K.stay * scale;
         tryAt(E, bx, by);
         tryAt(E, E.cx, E.cy);
+        if (E.pass > 0) for (let r = 1; r <= 4; r++) {
+          const l = (R0 * r) / 4;
+          tryAt(E, bx - E.fy * l, by + E.fx * l);
+          tryAt(E, bx + E.fy * l, by - E.fx * l);
+        }
         for (let r = 1; r <= 4; r++) {
           const l = (R0 * r) / 4;
           for (let q = r & 1; q < 16; q += 2) tryAt(E, bx + QX[q] * l, by + QY[q] * l);

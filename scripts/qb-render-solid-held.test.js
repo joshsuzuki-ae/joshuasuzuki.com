@@ -141,6 +141,34 @@ test("a man running into a block goes round it, and a block gives way to a tackl
   assert.equal(size(S.moved(2)), 0, "the tackle stays put");
 });
 
+test("a runner heading straight at a block steps across his path", () => {
+  const run = (pass, fps) => {
+    const was = M.held.HELD.pass, dt = 1 / fps;
+    M.held.HELD.pass = pass;
+    try {
+      const S = stage();
+      S.hold(0, 1);
+      S.at[0] = [0, 0]; S.at[1] = [0.8, 0.3]; S.at[2] = [-3, -0.05];
+      S.step(dt, true);
+      let back = 0, across = 0, least = 9;
+      for (let t = 0; t < 1; t += dt) {
+        S.at[2] = [-3 + t * 5, -0.05]; S.step(dt);
+        const a = S.moved(2), b = S.moved(0);
+        back = Math.max(back, b[0] - a[0]); across = Math.max(across, Math.abs(b[1] - a[1]));
+        least = Math.min(least, S.gap(0, 2));
+      }
+      return { back, across, least };
+    } finally { M.held.HELD.pass = was; }
+  };
+  const off = run(0, 60);
+  for (const fps of [30, 60, 120]) {
+    const on = run(M.held.HELD.pass, fps);
+    assert.ok(on.across > 0.25 && on.back < on.across / 2, `across his path at ${fps} fps (${on.across}, held back ${on.back})`);
+    assert.ok(on.back < off.back, `held back less (${off.back} to ${on.back})`);
+    assert.ok(on.least > 0.33, `clear of the block (${on.least})`);
+  }
+});
+
 test("switched off, or without solid bodies, nobody is moved", () => {
   const close = (S) => {
     S.hold(0, 1); S.hold(2, 3);
