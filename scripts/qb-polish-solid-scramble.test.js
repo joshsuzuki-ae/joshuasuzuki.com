@@ -6,7 +6,7 @@ import { FREE, freeReady } from "../qb/js/sim/free-scramble.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
-import { SCRAMBLE_RULES } from "../qb/js/sim/solid-scramble.js";
+import { SCRAMBLE_RULES, openLane } from "../qb/js/sim/solid-scramble.js";
 
 const FP = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
 const PLAYS = [["gunDoubles", "dagger"], ["gunTrips", "verts"], ["ucDoubles", "drive"], ["gunDoubles", "smash"]];
@@ -189,4 +189,76 @@ test("a defender long down beside his way is no missed tackle", () => {
     assert.equal(s.qbBody.feel, null);
   }
   assert.ok(d.y < s.qb.y);
+});
+
+// Runs him at the nearest blocker holding a rusher. When that block was
+// due to come loose and when the rusher came off it.
+function intoBlock(i, id, pressed = false) {
+  const s = snap(i);
+  const r = id ? s.byId[id] : s.rushers.filter((d) => d.rush.phase === "engaged" && d.rush.blockerId).sort((a, b) => apart(a, s.qb) - apart(b, s.qb))[0];
+  if (!r) return null;
+  const b = s.byId[r.rush.blockerId];
+  let due = null;
+  for (let n = 0; n < 150 && live(s); n++) {
+    move(s, b.x - s.qb.x, Math.max(0.5, b.y - s.qb.y));
+    if (pressed) for (const go of [s.free?.go, s.free?.left]) if (go) go.ttc = 0.5;
+    step(s);
+    if (due === null && s.qbBody?.jar?.[r.id] !== undefined) due = s.qbBody.jar[r.id];
+    if (r.rush.phase !== "engaged") return { id: r.id, due, off: s.t };
+  }
+  return { id: r.id, due, off: Infinity };
+}
+
+test("running up into one of his own blocks knocks the rusher loose", () => {
+  let n = 0;
+  let sooner = 0;
+  for (let i = 0; i < 16 && n < 4; i++) {
+    const hit = intoBlock(i);
+    if (!hit || hit.due === null) continue;
+    n++;
+    assert.ok(hit.off <= hit.due + 0.1, `due ${hit.due}, off ${hit.off}`);
+    assert.equal(intoBlock(i, hit.id, true).due, null, "escaping pressure leaves the block alone");
+    SCRAMBLE_RULES.jar = false;
+    try {
+      const was = intoBlock(i, hit.id);
+      assert.equal(was.due, null);
+      if (was.off > hit.off + 0.05) sooner++;
+    } finally {
+      SCRAMBLE_RULES.jar = true;
+    }
+  }
+  assert.ok(n >= 3, `${n} blocks knocked loose`);
+  assert.ok(sooner >= n / 2, `${sooner} of ${n} sooner`);
+});
+
+test("having taken a lane to one side, he doesn't cross back for little", () => {
+  // How far toward the other side his next pick goes, having gone `side`.
+  const pick = (s, side, cost) => {
+    const c = copySnap(s, s.setup);
+    Object.assign(c.qbBody.lane, { side, sideAt: c.t, look: -9 });
+    const was = SCRAMBLE_RULES.laneBack;
+    SCRAMBLE_RULES.laneBack = cost;
+    try {
+      openLane(c);
+    } finally {
+      SCRAMBLE_RULES.laneBack = was;
+    }
+    return c.runLaneDx;
+  };
+  let held = 0;
+  for (let i = 0; i < 16 && held < 4; i++) {
+    const s = snap(i);
+    assert.ok(command(s, { type: "run" }));
+    for (let n = 0; n < 60 && live(s) && s.qb.y < s.los - 2; n++) {
+      step(s);
+      if (n % 15 !== 5 || s.qbBody?.lane?.kind !== "up") continue;
+      const free = pick(s, 1, 0);
+      if (Math.abs(free) < 1) continue;
+      const side = free > 0 ? -1 : 1;
+      const kept = pick(s, side, SCRAMBLE_RULES.laneBack);
+      assert.ok((kept - free) * side >= 0, `${free} to ${kept}`);
+      if (kept !== free) held++;
+    }
+  }
+  assert.ok(held >= 2, `${held} picks held`);
 });

@@ -2444,6 +2444,15 @@ const KIT = {
     }
     run.legs = layout(r, route, run, r.x, r.y, 0);
   },
+  // Out of his stop he settles at x.
+  drift(r, x) {
+    const route = r.route;
+    const run = route.run;
+    const last = route.pts.length - 1;
+    route.pts = route.pts.map((p, i) => (i === last ? { ...p, x } : p));
+    run.idle = { ...run.idle, x };
+    run.legs = layout(r, route, run, r.x, r.y, 0);
+  },
   around(r, B) {
     const run = r.route.run;
     const was = run.around;

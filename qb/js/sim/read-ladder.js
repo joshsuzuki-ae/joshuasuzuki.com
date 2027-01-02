@@ -224,7 +224,8 @@ export function keepsWorthFree(state, an, rd, t, off) {
 // found safe. Its moment often comes well before the answer's, so a
 // quarterback who works through his reads reaches it late. Late, it costs
 // half a point at most until the progression is well over (grading.js
-// throwGrade). Read by the grade alone: keepsWorth and the keys don't use it.
+// throwGrade), or until a defender gets to him (check-track.js). Read by the
+// grade alone: keepsWorth and the keys don't use it.
 export const SAFE_CHECK = {
   routes: new Set(["checkdown", "swing", "flat", "angle", "shallow", "arrow"]),
   air: 8, // air yards under which it is a short throw
@@ -243,6 +244,8 @@ export function safeCheckdown(state, rd) {
   const after = rd.other && rd.other.t > rd.idealT ? rd.other : rd.later;
   return safe(rd) && (!after || safe(after));
 }
+// A throw this far past the end of its window is a danger play.
+export const LATE_DANGER = 0.8;
 // How late a press at `t` is for the danger charge: seconds past the end of
 // the window it is timed from. For a safe checkdown that window is never
 // earlier than the end of the progression, the later of the last answer's
