@@ -443,20 +443,25 @@ test("the second blocker of a double team stays on his man when the pair is shov
   const f = fightOf(TRADE, { kind: "run" }), s = { t: 1, fights: [f] }, mate = M.mate.createMate();
   f.help = "c";
   M.mate.mateTurn(mate, "b", 1, s);
+  assert.equal(mate.hold.hit, 0, "left alone until the group is hit");
+  s.bumps = [{ ...pile, t0: 0.9 }];
+  M.mate.mateTurn(mate, "b", 1, s);
+  assert.equal(mate.hold.hit, 1);
   // A spot that runs off is kept up with.
-  const lag = (on, who = mate) => {
+  const lag = (on, who = mate, tx = 2) => {
     const ox = { x: 0, v: 0 }, oy = { x: 0, v: 0 };
     let gx = 0, most = 0;
     M.mate.mateKeep(who, ox, oy, 0, 0, DT, 1, false);
     for (let i = 0; i < 40; i++) {
       if (i > 5 && i < 25) gx += 3 * DT;
-      M.mate.mateKeep(who, ox, oy, gx, 0, DT, 1, on);
+      M.mate.mateKeep(who, ox, oy, gx, 0, DT, 1, on, tx, 0);
       ox.x += (gx - ox.x) * 0.1;
       most = Math.max(most, gx - ox.x);
     }
     return most;
   };
   assert.ok(lag(true) < 0.6 * lag(false));
+  assert.equal(lag(true, mate, -2), lag(false), "never hurried off his man");
   // And the pair is followed where it was drawn.
   const gp = new Float64Array(90), q = { fk: { gp }, frame: { x: 10.3, y: 20, face: 0, k: 1 }, owned: 1, over: false, took: { body: { pelvis: [10, 20, 1] } } };
   for (let i = 0; i < 30; i++) M.mate.mateMoved(mate, q, s, DT, true);

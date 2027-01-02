@@ -99,9 +99,10 @@ export function createSteady() {
 }
 
 // Carries the second blocker's offset (springs ox, oy) along with a goal
-// (gx, gy) that runs off from him, so that he stays on his man. `H` is
-// his own memory of it. Returns how much quicker to close, 0..1.
-export const createHold = () => ({ x: 0, y: 0, vx: 0, vy: 0, on: false, w: 0, sx: 0, sy: 0, cx: 0, cy: 0 });
+// (gx, gy) that runs off from him while his group is thrown about, so
+// that he stays on his man. `H` is his own memory of it. Returns how
+// much quicker to close, 0..1.
+export const createHold = () => ({ x: 0, y: 0, vx: 0, vy: 0, on: false, w: 0, sx: 0, sy: 0, cx: 0, cy: 0, hit: 0 });
 
 // How far the held man `q` was drawn off the spot contact gave him, to
 // make room for others. Eased into H.sx, H.sy.
@@ -119,7 +120,9 @@ export function movedBy(H, q, dt, on) {
   H.sx += (x - H.sx) * e; H.sy += (y - H.sy) * e;
   return H;
 }
-export function holdOn(H, ox, oy, gx, gy, dt, k, on) {
+// `tx`, `ty`: the way from his own spot to the defender. He is carried
+// toward him only.
+export function holdOn(H, ox, oy, gx, gy, dt, k, on, tx = 0, ty = 0) {
   const K = DRIVE.steady;
   H.cx = H.cy = 0;
   if (!on || !K.on || !(dt > 0)) { H.on = false; H.vx = H.vy = 0; H.w = Math.max(0, H.w - dt * 3); return H.w; }
@@ -128,13 +131,16 @@ export function holdOn(H, ox, oy, gx, gy, dt, k, on) {
   H.vx += (clamp((gx - H.x) / dt, -6 * k, 6 * k) - H.vx) * e; H.vy += (clamp((gy - H.y) / dt, -6 * k, 6 * k) - H.vy) * e;
   H.x = gx; H.y = gy;
   const ex = gx - ox.x, ey = gy - oy.x, lag = hyp(ex, ey) / k;
-  H.w += clamp(ramp(lag, K.lag[0], K.lag[1]) - H.w, -dt * 3, dt * 16);
+  let dx = tx - ox.x, dy = ty - oy.x;
+  const far = hyp(dx, dy) || 1; dx /= far; dy /= far;
+  const l = lag * k || 1, inn = (ex * dx + ey * dy) / l;
+  H.w += clamp(ramp(lag, K.lag[0], K.lag[1]) * sat(H.hit) * ramp(inn, 0, 0.5) - H.w, -dt * 3, dt * 16);
   if (H.w <= 0) return 0;
   // Only the part that runs away from him.
-  const l = lag * k || 1, away = Math.max(0, (H.vx * ex + H.vy * ey) / l);
-  const c = Math.min(away, K.carry * k) * H.w;
+  const away = Math.max(0, Math.min((H.vx * ex + H.vy * ey) / l, H.vx * dx + H.vy * dy));
+  const c = Math.min(away, K.carry * k, Math.max(0, inn * l) / dt) * H.w;
   // H.cx, H.cy: the pace that carries him at, for his feet.
-  H.cx = (ex / l) * c; H.cy = (ey / l) * c;
+  H.cx = dx * c; H.cy = dy * c;
   ox.x += H.cx * dt; oy.x += H.cy * dt;
   return H.w;
 }

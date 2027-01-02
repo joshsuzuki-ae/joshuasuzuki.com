@@ -8,7 +8,7 @@
 import { fightAt, fightHelpAt } from "../../solid-read.js";
 import { clamp, lerp, sat, smooth, ramp } from "../math.js";
 import { anyRecord, runRecord, calledRun, screening } from "../runblock/read.js";
-import { DRIVE, DT, driven, drivenSpec } from "./read.js";
+import { DRIVE, DT, driven, drivenSpec, drivenBack, fightOf } from "./read.js";
 import { spinOf, comingAt } from "./steady.js";
 
 const SPAN = 1.1; // seconds the whole reaction lasts
@@ -89,6 +89,17 @@ export function pileMate(s, f, on, t, out) {
   // Toward his left, taking the group to face downfield.
   out.across = -W2[0] * k * blow(u - LAG, 0.12, 0.6);
   return out;
+}
+
+// 0..1: whether the double team on defender `on` is being thrown about
+// at `t`, by a ball carrier piling in or about to, or driven back at him.
+export function pileNear(s, on, t) {
+  const f = fightOf(s, null, on, t, true, 0.5);
+  if (!f || !DRIVE.pile.on) return 0;
+  const r = pileAt(s, f.by, on, t);
+  if (r) return 1 - ramp(t - r.t0, 0.7, SPAN);
+  const a = s.byId && s.byId[f.by], c = s.byId && s.byId[f.help];
+  return Math.max(a ? comingAt(s, a) : 0, c ? comingAt(s, c) : 0, drivenBack(s, f, t));
 }
 
 // Lays that over the second blocker's carriage `Z` (mateShape()).

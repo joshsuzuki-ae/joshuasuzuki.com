@@ -2,7 +2,7 @@
 // (pairs/runblock/fight/tandem.js).
 import { TANDEM, createTandem, tandemAt, tandemSeed, tandemTurn } from "../../pairs/runblock/fight/tandem.js";
 import { driveTandem } from "../../pairs/drive/tandem.js";
-import { pileShape } from "../../pairs/drive/pile.js";
+import { pileShape, pileNear } from "../../pairs/drive/pile.js";
 import { driven } from "../../pairs/drive/read.js";
 import { createHold, holdOn, movedBy } from "../../pairs/drive/steady.js";
 import { clamp, lerp } from "../../locomotion/math.js";
@@ -12,7 +12,7 @@ export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: fal
 // Reads this moment's turn for the double on defender `id`.
 export function mateTurn(M, id, t, s) {
   if (M.id !== id) { M.id = id; M.seed = tandemSeed(id); M.hold.on = false; }
-  M.held = driven(s);
+  M.held = driven(s); M.hold.hit = M.held ? pileNear(s, id, t) : 0;
   return driveTandem(tandemAt, M.T, s, id, t, M.seed);
 }
 
@@ -36,8 +36,9 @@ export function mateSpot(T, by, along, sd, k, out) {
 
 // How far the pair he joins was moved after contact posed `q`.
 export const mateMoved = (M, q, s, dt, on) => movedBy(M.hold, q, dt, on && driven(s));
-// Keeps his offset (ox, oy) up with a goal that runs off. 0..1.
-export const mateKeep = (M, ox, oy, gx, gy, dt, k, on) => holdOn(M.hold, ox, oy, gx, gy, dt, k, on && M.held);
+// Keeps his offset (ox, oy) up with a goal that runs off toward the
+// defender, who stands (tx, ty) from his own spot. 0..1.
+export const mateKeep = (M, ox, oy, gx, gy, dt, k, on, tx, ty) => holdOn(M.hold, ox, oy, gx, gy, dt, k, on && M.held, tx, ty);
 
 // Adds his turn to the carriage of his body. `inner`: +1 when his
 // partner is on his left. Fills `out` { lean, low, aim, bank, fwd, side }.

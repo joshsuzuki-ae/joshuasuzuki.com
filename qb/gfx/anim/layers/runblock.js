@@ -284,7 +284,7 @@ export default function create() {
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
     if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; o.M.hold.on = false; o.M.hold.cx = o.M.hold.cy = 0; return; }
-    const keep = mateKeep(o.M, o.ox, o.oy, gx, gy, dt, k, o.M.on && o.age > 0.3);
+    const keep = mateKeep(o.M, o.ox, o.oy, gx, gy, dt, k, o.M.on && o.age > 0.3, o.fx - I.x, o.fy - I.y);
     const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 - 0.03 * keep : 0.12) : o.guessed ? 0.12 : 0.2;
     spring(o.ox, gx, half, dt); spring(o.oy, gy, half, dt);
     const sv = hyp(o.ox.v, o.oy.v), cap = (o.M.on ? 2.4 + 1.2 * keep : 1.8) * k;

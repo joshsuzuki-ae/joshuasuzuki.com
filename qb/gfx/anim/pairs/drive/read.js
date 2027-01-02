@@ -53,7 +53,7 @@ export const DRIVE = {
   // seconds before the ball carrier reaches the blocker at which the
   // pair begins to set itself and is set, and how far off his path (yd).
   // `lag`: how far behind his spot the second blocker of a double team
-  // is carried along, at up to `carry` yd/s.
+  // hit by the ball carrier is carried back to his man, at up to `carry` yd/s.
   steady: { on: true, spin: [1.3, 2.8], jerk: [1.5, 2.8], hold: 0.6, keep: 0.012, rate: 1.8, most: 2.2, least: 1.4, across: 0.35, brace: [0.5, 0.3, 0.5, 0.9], lag: [0.05, 0.2], carry: 3.5 },
   // A block cut short on its way in is replayed from where it was shown (handover.js).
   cut: { on: true },
