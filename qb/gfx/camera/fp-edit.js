@@ -6,6 +6,7 @@ import { aloft, operator, steadyLens } from "./fp-edit-frame.js";
 import { company, everyoneAt } from "./fp-edit-judge.js";
 import { carryRig, catchRig, carryOnRig, releaseRig, runRig, flightOf } from "./fp-edit-rig.js";
 import { sightOf, sightLean, crowding, sideFor, sideLean } from "./fp-edit-sight.js";
+import { SCREEN, inTraffic, screenSight, screenLean, outsideLean, screenRig, holdOn } from "./fp-edit-screen.js";
 import { readTip, tipFrame, tipAfter } from "./fp-edit-tip.js";
 import { FOLLOW, cutAfterThrow, diceOf, passerFrame, pocketFrame, throwRig, throwLean, THROW } from "./fp-edit-throw.js";
 
@@ -199,9 +200,17 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
         if (far) {
           g.rig = carryRig({ K, from: b0, line, C: crowd, flight: flightOf(tape, A, Math.max(t0, A.keyT - 1.3), A.keyT), aspect, steep, G, half, want: both ? 0.28 : 0.38, roomy: both, lift: jammed ? 4 : 0 });
         } else g.rig = catchRig(crowd, G, { lift: clamp((packed - 1.2) * 1.5, 0, 4), half });
+        // A screen among the linemen is seen from clear of them and stays
+        // on the man who has the ball.
+        const V = !tip && inTraffic(tape, A) ? screenSight(tape, A, G, { both, aspect }) : null;
+        if (V) {
+          const how = { ...g.carry.how, push: 0.4, range: 0.42, rate: 0.6, zoom: 0.2, sigma: 0.8, lean: 0.9, centre: 0, hold: 0.6 };
+          Object.assign(g, carry(t0, how, { ...g.carry, how, after: holdOn(tape, A, Math.max(A.keyT, end - 0.4)) }));
+          Object.assign(g, { prefer: SCREEN, rig: screenRig(V), sight: screenLean(V), frame: caught(A.subject, null, 0), scale: 0.8 });
+        }
         // Shots before the catch keep to the side it is best seen from.
-        const by = sideFor(G);
-        const lean = Math.abs(by) > 0.15 ? sideLean(by) : null;
+        const by = V ? 0 : sideFor(G);
+        const lean = V ? outsideLean(V) : Math.abs(by) > 0.15 ? sideLean(by) : null;
         for (const b of beats) {
           b.keepSide = 2;
           const own = b.sight;

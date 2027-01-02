@@ -214,6 +214,20 @@ export function operate(F, view, o) {
     }
   }
 
+  if (o.hold) {
+    // From the catch on the man is kept near the middle, however late the
+    // swing over from the passer began.
+    const DY = new Float64Array(n), DP = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const m = M[i], tv = Math.exp(L[i]), hy = Math.atan(tv * view.h), hx = Math.atan(tv * view.w) / CS[i];
+      const k = smooth(0.5 + (F[i].t - tKey) / o.hold);
+      DY[i] = (within(0, m.l, m.r, hx) - (SY[i] - ref[i])) * k;
+      DP[i] = (within(AP[i], m.t, m.b, hy) - SP[i]) * k;
+    }
+    const EY = ease(DY, 0.12 / du), EP = ease(DP, 0.12 / du);
+    for (let i = 0; i < n; i++) { SY[i] += EY[i]; SP[i] += EP[i]; }
+  }
+
   // Bring back in whatever smoothing let slip.
   for (let pass = 0; pass < 2; pass++) {
     const up = [0, 1, 2, 3].map(() => new Float64Array(n));
