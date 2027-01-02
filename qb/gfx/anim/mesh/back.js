@@ -90,14 +90,14 @@ export default function create() {
       if (arms > 0.3 && !busy) m.layer = "handoff";
 
       // Hips and legs along the way he is drawn going.
-      const w = quit ? 0 : smooth(Math.max(0.05, X.T - 0.85), Math.max(0.25, X.T - 0.45), t) * (done ? 1 - smooth(D + 0.3, D + 0.8, t) : 1);
-      steerW = first ? w : steerW + clamp(w - steerW, -dt / 0.35, dt / 0.25);
+      const w = quit ? 0 : smooth(Math.max(0.05, X.T - 0.9), Math.max(0.3, X.T - 0.5), t) * (done ? 1 - smooth(D + 0.3, D + 0.8, t) : 1);
+      steerW = first ? w : steerW + clamp(w - steerW, -dt / 0.35, dt / 0.35);
       if (steerW > 0 && !hit) {
         const v = I.speed / (F.scale || 1);
         let goal = bearing(X.dx, X.dy);
         goal = lerp(goal, near(bearing(I.vx, I.vy), goal), smooth(0.8, 2, v));
         goal = DOWNFIELD + clamp(goal, -1.75, 1.75);
-        steer = first || steerW <= dt / 0.25 + 1e-9 ? goal : steer + clamp(wrap(goal - steer) * damp(0.03, dt), -9 * dt, 9 * dt);
+        steer = first || steerW <= dt / 0.35 + 1e-9 ? goal : steer + clamp(wrap(goal - steer) * damp(0.04, dt), -7 * dt, 7 * dt);
         I.face += wrap(steer - I.face) * smooth(0, 1, steerW);
       } else if (hit) steerW = 0;
     },
@@ -151,7 +151,7 @@ export default function create() {
     // Only the shoulders open toward the quarterback, measured off his path.
     const beside = X.style !== "cross", lim = (beside ? OPEN.beside : OPEN.chest) * (kept >= 0 ? 0.6 : 1);
     const tw = clamp(way + clamp(side * (beside ? 0.6 : 0.4), -lim, lim) - c0, -0.75, 0.75) * (done ? 1 - smooth(D + 0.05, D + 0.45, t) : 1);
-    twist = first ? tw : twist + clamp((tw - twist) * damp(0.08, dt), -3.5 * dt, 3.5 * dt);
+    twist = first ? tw : twist + clamp((tw - twist) * damp(0.1, dt), -3 * dt, 3 * dt);
     bendTrunk(sk, B, fk, twist * w, (0.04 + 0.06 * shut) * w, 0);
     const look = done ? 1 - smooth(D, D + 0.3, t) : 1, ly = clamp(wrap(side + way - c0 - twist) * 0.3, -OPEN.head, OPEN.head) * look, lp = 0.1 + 0.15 * look;
     if (first) { head.yaw = ly; head.pitch = lp; }

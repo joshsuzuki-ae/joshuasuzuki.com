@@ -154,9 +154,9 @@ export function withMeshRoom(lanes) {
     if (G.hurry) { G.x = G.y = 0; return; }
     // What the camera's own place asks for, now and a moment on.
     let need = 0;
-    // Once he has it he is carried no further off.
-    if (t > go && (gone < 0 || (given < 0 && t < gone + 0.6))) {
-      const r = (gone < 0 ? R.meet : R.by) * k, w = smooth(go, Math.max(go + 0.3, X.T - 0.25), t);
+    // With the ball he is carried further off only to stay clear.
+    if (t > go && (gone < 0 || t < gone + 0.6)) {
+      const r = (gone < 0 ? R.meet : given >= 0 ? R.meet - 0.05 : R.by) * k, w = smooth(go, Math.max(go + 0.3, X.T - 0.25), t);
       for (let i = 0; i <= (gone < 0 ? 1 : 3); i++) {
         const u = i * 0.1;
         need = Math.max(need, clearBy(rx + L.lx * come + rvx * u, ry + L.ly * come + rvy * u, L.nx, L.ny, r));
