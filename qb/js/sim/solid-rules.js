@@ -192,7 +192,7 @@ export function defaultRule(state, a, b, how, out) {
     const d = a.side === "D" ? a : b;
     const o = d === a ? b : a;
     if (d.heldBy === o.id && d.blockedUntil > t) return set(out, Math.min(free, RULES.hold), -1, false, "");
-    if (A.was !== null && A.was === B.was) return set(out, free * RULES.shedGap, share(a, o, RULES.shedGive), true, "");
+    if (A.was !== null && A.was === B.was) return set(out, free * RULES.shedGap, share(a, o, RULES.shedGive), false, "");
   }
 
   // The exchange.
@@ -217,7 +217,7 @@ export function defaultRule(state, a, b, how, out) {
     if (up === c && opp) return set(out, Math.min(gap, RULES.chase), share(a, up, how === "carry" ? 0 : RULES.missGive), false, "");
     if (how === "carry" && up === c) return set(out, gap, share(a, up, 0), false, out.kind);
     // A beaten blocker only staggers.
-    if (low.side === "O" && opp && low.block) return set(out, gap, share(a, up, 0.3), true, "");
+    if (low.side === "O" && opp && low.block) return set(out, gap, share(a, up, 0.2), false, "");
     return set(out, gap, share(a, up, RULES.downGive), true, out.kind);
   }
 
@@ -252,10 +252,11 @@ export function defaultRule(state, a, b, how, out) {
   if (state.phase === "live" && !state.runFit && !state.tackle) {
     const fa = loose(a);
     const fb = loose(b);
+    if (fa && fb) return set(out, free * RULES.shedGap, -1, false, out.kind);
     if (fa !== fb && !has) {
       const r = fa ? a : b;
       const q = fa ? b : a;
-      if (q.solid.tie !== null) return set(out, free * RULES.shedGap, share(a, r, RULES.rushGive), false, out.kind);
+      if (q.solid.tie !== null || (opp && isBlocker(q))) return set(out, free * RULES.shedGap, share(a, r, RULES.rushGive), false, out.kind);
       return set(out, free, share(a, r, RULES.rushGive), true, out.kind);
     }
   }
