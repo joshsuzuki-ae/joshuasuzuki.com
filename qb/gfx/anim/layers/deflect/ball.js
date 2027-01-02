@@ -113,7 +113,8 @@ function laneSize(c, shot, F, at, size) {
   if (A && A.D && !A.gone && F.since < A.show + 0.1) {
     const span = Math.max(0.05, A.show - shot.lag), tt = Math.min(F.tt, span);
     const G = { ...F, tt, span, left: span - tt, end: A.D.at }, s1 = heldLength(c.scale, c.scale);
-    const there = (shot.inside && c.eyesId !== null ? eyesFlight : outsideFlight)(c, shot, G, at, s1, 1);
+    // (What that finds for this shorter flight stays out of the whole one.)
+    const there = (shot.inside && c.eyesId !== null ? eyesFlight : outsideFlight)(c, Object.create(shot), G, at, s1, 1);
     want = Math.min(0, Math.log(there / size));
   }
   // Never faster, all told, than the flight's own curve or that pace.

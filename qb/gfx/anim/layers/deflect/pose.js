@@ -10,7 +10,7 @@ import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layCla
 import { looseRun } from "../../../../js/gameday/solid-loose.js";
 import { ballHeightAt } from "../../../../js/sim/ball.js";
 import { FIELD_WIDTH } from "../../../../js/sim/field.js";
-import { DEFLECT, drawnZ, heldAt, aimOf, thrown, looksRound } from "./read.js";
+import { DEFLECT, drawnZ, heldAt, aimOf, thrown } from "./read.js";
 import { createShape, shapeOf, strike } from "./shape.js";
 import { viewsOf, clearOf } from "./view.js";
 
@@ -121,8 +121,7 @@ export function begin(D, m, F, r, k, now, cut = false) {
 
   D.views = viewsOf(D.pt, D.vel, FIELD_WIDTH / 2);
   D.round = !D.tied && !!(r && r.look); D.aimT = NaN; D.joined = NaN;
-  // A miss by such a man may turn into one at the last: his eyes at least.
-  D.glance = !D.round && !D.tied && looksRound(s, r);
+  D.glance = false;
   choose(D, m, r, k, now);
 }
 
