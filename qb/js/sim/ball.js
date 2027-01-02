@@ -3,6 +3,7 @@ import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos, log, exp } from "./math.js";
 import { createRng } from "./rng.js";
 import { driftShare } from "./play-clock.js";
+import { flightOn, launchBody, flightBody } from "./ball-body.js";
 
 // `time`: flight time as a share of the measured fit (fitTime), every 5 yards
 // from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
@@ -381,6 +382,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     touched: [],
     releaseDef,
   };
+  if (state.solid) launchBody(state, state.ball, opts);
   return state.ball;
 }
 
@@ -601,6 +603,7 @@ function laneContest(state, rng) {
 
 // Could a defender get a hand on the ball as it passes him in flight?
 export function inFlightContest(state, rng) {
+  if (state.solid && flightOn(state) && state.ball.lane) return flightBody(state);
   if (state.physics === 2) return laneContest(state, rng);
   const b = state.ball;
   const s = state.t - b.releaseT;

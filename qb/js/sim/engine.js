@@ -36,6 +36,7 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { nextWindow } from "./route-run.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, runArm, runReach, throwFeel, meetSpot } from "./ball.js";
+import { windUpBody, spillPick } from "./ball-body.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
 import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
@@ -4901,6 +4902,7 @@ function queueThrow(state, cmd) {
 }
 
 function releaseQueuedThrow(state) {
+  if (state.solid && (state.throwQueue || state.reaches.length)) windUpBody(state);
   const q = state.throwQueue;
   if (!q) return;
   if (state.phase !== "live" || state.ball.state !== "held" || crossedLine(state)) return (state.throwQueue = null);
@@ -6002,6 +6004,7 @@ function airStep(state, dt) {
   const contest = inFlightContest(state, state.rng);
   if (contest) {
     if (state.screen && state.screen.rules) judgeScreen(state, false, null);
+    if (contest.kind === "int" && state.ballTouch && rightReadOnTime(state)) spillPick(state);
     if (contest.kind === "int" && !rightReadOnTime(state)) {
       const d = state.byId[contest.by];
       startYac(state, d, { kind: "int", by: d.id, sep: 0 });
@@ -6009,7 +6012,7 @@ function airStep(state, dt) {
       return;
     }
     // A pick on the right read thrown on time (noPickOnRightRead) is a tip instead.
-    endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
+    endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : contest.kind === "mate" ? "uncatchable" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
     return;
   }
   if (ballStep(state, dt) !== "arrived") return;
