@@ -70,7 +70,8 @@ export const FLIGHT_BODY = {
   // Whether a hand gets there.
   sure: 0.97, // square on, set, with time
   core: 0.45, // yards off his middle inside which he needn't stretch
-  stretch: 0.75, // share lost at full stretch
+  stretch: 0.8, // share lost at full stretch
+  snug: 0.6, // share of every other cost spared on a ball right at a man who sees it
   overhead: 0.15, // share lost at full height
   turned: 0.25, // share left with his back to the passer
   hot: [18, 28], // ball speeds (yd/s) over which it gets harder
@@ -86,8 +87,8 @@ export const FLIGHT_BODY = {
   pickHigh: 2.5, // above this it is fingertips
 
   // Rushers.
-  bat: 0.25, // chance a free rusher under the throw gets his hands up
-  batHeld: 0.018, // and one in a block
+  bat: 0.28, // chance a free rusher under the throw gets his hands up
+  batHeld: 0.02, // and one in a block
   batScreen: 0.25, // share of that on a screen, where he is chasing the passer
   batRun: 0.12, // and on a run fake, where he is playing the run
   batWide: 0.75,
@@ -188,7 +189,9 @@ function handChance(d, off, z, avail, see, vh, left = 1, away = 0) {
   const run = Math.min(1, speed2(d) / 64);
   const late = left >= F.last ? 1 : 1 - (1 - F.late) * clamp((F.last - left) / 0.06, 0, 1);
   const chase = 1 - F.chase * clamp((away - F.chaseFrom) / (F.chaseFull - F.chaseFrom), 0, 1);
-  return clamp(F.sure * late * chase * up * (1 - F.stretch * k * Math.sqrt(k)) * (1 - F.overhead * h * h * h) * (F.turned + (1 - F.turned) * see) * (1 - F.hotCost * hotOf(vh)) * (1 - F.moving * run), 0, 1);
+  let cost = 1 - late * chase * (F.turned + (1 - F.turned) * see) * (1 - F.hotCost * hotOf(vh)) * (1 - F.moving * run);
+  if (see >= F.bendFrom) cost *= 1 - F.snug * clamp((F.core - off) / (F.core * 0.5), 0, 1);
+  return clamp(F.sure * (1 - cost) * up * (1 - F.stretch * k * Math.sqrt(k)) * (1 - F.overhead * h * h * h), 0, 1);
 }
 
 // Chance he holds a ball met `off` yards from his middle, `miss` of the way
@@ -413,9 +416,9 @@ export function laneRisk(state, from, to, type = "bullet") {
 // ------------------------------------------------------------ the throw
 
 // Dice for this throw, one stream of their own.
-function diceFor(state, b) {
+function diceFor(state, id, t) {
   const set = state.setup || {};
-  const which = set.throwSeed !== undefined ? set.throwSeed : `${b.targetId}:${Math.round(b.releaseT * 60)}`;
+  const which = set.throwSeed !== undefined ? set.throwSeed : `${id}:${Math.round(t * 60)}`;
   return createRng(`${set.seed ?? 1}:lane:${which}`);
 }
 
@@ -527,7 +530,8 @@ export function launchBody(state, b, opts = {}) {
   }
   const shaped = shapeThrow(state, b, opts);
   const len = hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
-  const g = diceFor(state, b);
+  const I = state.throwInfo;
+  const g = diceFor(state, b.targetId, I && I.commandT !== undefined && I.t === b.releaseT ? I.commandT : b.releaseT);
   const men = [];
   for (const d of state.defense || []) {
     const see = sightOf(d, b.from.x, b.from.y);
@@ -586,12 +590,13 @@ export function windUpBody(state) {
   const vz0 = vzFor(RELEASE_Z, CATCH_Z[type] || 1.5, T);
   const ux = (tx - qb.x) / len;
   const uy = (ty - qb.y) / len;
-  const set = state.setup || {};
-  const g = createRng(`${set.seed ?? 1}:wind:${q.id}:${Math.round(q.t0 * 60)}`);
+  // (The same dice the throw will have, so nobody gets two tries.)
+  const g = diceFor(state, q.id, q.t0 !== undefined ? q.t0 : q.releaseT);
   const screen = batShare(state, q.id);
   for (const d of state.defense) {
-    if (!rushing(d) || down(d)) continue;
     const roll = g.next();
+    g.next(); g.next(); g.next(); g.next();
+    if (!rushing(d) || down(d)) continue;
     const o = passBy(d, qb.x, qb.y, ux, uy, len / T, T, -wait);
     if (o.t < F.first || o.t > T - tailOf(len / T)) continue;
     const z = zAt(RELEASE_Z, vz0, o.t);
@@ -647,6 +652,12 @@ function raise(state, b, m, d, s) {
   let rec = m.rec >= 0 ? R[m.rec] : null;
   if (m.rush) {
     if (L.flip) return void (m.done = true);
+    if (rec && o.t < F.batFrom) {
+      rec.hit = false;
+      rec.t1 = Math.min(rec.t1, state.t + 0.15);
+      m.rec = -1;
+      return void (m.done = true);
+    }
     if (!rec && m.go >= batTry(state, d, off, z, o.t, L.share)) {
       if (t - s < 0.12) m.done = true;
       return;
@@ -1001,7 +1012,7 @@ function touched(state, b, s) {
       kind = "bat";
       res = "batted";
       // Swatted down and off to the side.
-      out = tame({ vx: vx * 0.22 + (cx / cl) * 2.5, vy: vy * 0.22 + (cy / cl) * 2.5, vz: -2 - 2 * (1 - miss) }, p, -5, -1);
+      out = tame({ vx: vx * 0.22 + (cx / cl) * 2.5, vy: vy * 0.22 + (cy / cl) * 2.5, vz: -1.5 - 1.5 * (1 - miss) }, p, -3, -1);
       force = clamp(0.55 + 0.4 * (1 - miss) * pace, 0, 1);
     } else if (part === "hands" && m.keep < holdChance(state, p, off, z, s - m.react, m.see, L.vh, miss) && sees(b, p)) {
       kind = "pick";
