@@ -29,6 +29,7 @@ import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
 import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
 import { liftFights, asSeen } from "./line-fight.js";
+import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from "./line-late.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
@@ -4472,6 +4473,7 @@ export function step(state, dt = DT) {
   }
   if (state.phase === "air") airStep(state, dt);
   if (state.phase === "yac") yacStep(state, dt);
+  if (state.lateHolds) afterThrowStep(state, dt);
   if (state.solid) solidStep(state, dt, state.struggle ? "struggle" : "play");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
@@ -5760,6 +5762,7 @@ function escortBlocks(state, carrier) {
 
 function defenderStep(state, d, dt) {
   if (d.blockedUntil > state.t) {
+    if (state.lateHolds && afterThrowFoe(state, d, dt)) return;
     if (d.heldBy && heldStep(state, d, null, dt)) return;
     // Engaged with a blocker: fighting to get off, barely moving.
     d.vx *= 0.85;
@@ -6136,6 +6139,7 @@ function startYac(state, carrier, res) {
     startCarry(state, carrier);
     trackBlocks(state);
     if (state.rpoRun && state.rpoRun.front) lineCaught(state, res.kind === "complete");
+    if (state.lateHolds) afterThrowCaught(state, res.kind === "complete");
   }
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }
@@ -6182,13 +6186,13 @@ function yacStep(state, dt) {
     }
     if (offenseBall && state.rpoRun && state.rpoRun.front && lineAfter(state, d, c, dt)) continue;
     if (offenseBall && stillBlocked(state, d)) {
-      brake(d, dt);
+      if (!(state.lateHolds && afterThrowFoe(state, d, dt))) brake(d, dt);
       continue;
     }
     if (d.blockedUntil > state.t) {
       // Engaged with a blocker: he fights toward the ball at a crawl, and
       // gets an arm on a carrier who runs right past him.
-      if (!(d.heldBy && heldStep(state, d, c, dt))) steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
+      if (!(d.heldBy && heldStep(state, d, c, dt)) && !(state.lateHolds && afterThrowFoe(state, d, dt))) steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
       if (offenseBall && hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
@@ -6264,6 +6268,10 @@ const ADD_ON_HOLD = 1.6;
 // get off the block.
 const SHED_AFTER_THROW = 0.7;
 function stillBlocked(state, d) {
+  if (state.lateHolds && !state.rpoRun) {
+    const k = afterThrowKeeps(state, d);
+    if (k !== null) return k;
+  }
   if (state.rpoRun && state.rpoRun.front) {
     const k = lineKeeps(state, d);
     if (k !== null) return k;

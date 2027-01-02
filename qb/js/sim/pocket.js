@@ -21,6 +21,7 @@ import { steer, brake } from "./players.js";
 import { LINE_SPLIT } from "./field.js";
 import { FIGHT_RULES, wayOn } from "./solid-fight.js";
 import { lineWear } from "./line-engine.js";
+import { afterThrowOpen } from "./line-late.js";
 
 export const POCKET = {
   // How long a block holds.
@@ -756,6 +757,7 @@ export function trackBlocks(state) {
     const mv = state.moveInput;
     if (state.climbs || state.steered || (mv && mv.y > 0 && !mv.boot)) P.up = moved(state) ? 0 : clamp(state.qb.y - (state.los - P.depth) - POCKET.climbFrom, 0, 3);
   }
+  if (state.solid && state.phase !== "live" && !state.lateHolds) afterThrowOpen(state);
   for (const r of state.rushers) {
     const rs = r.rush;
     if (!rs) continue;

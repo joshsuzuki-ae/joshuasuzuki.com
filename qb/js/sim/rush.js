@@ -7,6 +7,7 @@ import { letGoStep, squareUp } from "./screen-play.js";
 import { quickRush, quickBlock, fixHold, fixRush } from "./line-engine.js";
 import { isWide, inNarrow, narrow } from "./front.js";
 import { FIGHT_RULES, wayOn, plainHip, offHip } from "./solid-fight.js";
+import { afterThrowMan } from "./line-late.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
@@ -437,6 +438,7 @@ const ENGAGED_TOP = 7;
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
+  if (state.lateHolds && afterThrowMan(state, b, dt)) return;
   if (state.playAction && holdHole(state, b, dt)) return;
   if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;

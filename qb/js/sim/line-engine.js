@@ -14,6 +14,7 @@ import { hypot, sin } from "./math.js";
 import { createRng } from "./rng.js";
 import { steer } from "./players.js";
 import { plainHip, offHip } from "./solid-fight.js";
+import { afterThrowMan } from "./line-late.js";
 
 export const LINE = {
   off: [0.03, 0.1], // seconds before a lineman moves
@@ -459,6 +460,7 @@ export function lineMan(state, b, dt) {
   if ((state.phase !== "live" && state.phase !== "air") || !b.block || b.screenBlock) return false;
   const m = manOf(F, b.id);
   if (!m) return false;
+  if (state.lateHolds && afterThrowMan(state, b, dt)) return true;
   const t = state.t;
   const S = LINE.shovel;
   const shovel = F.lane !== null;
