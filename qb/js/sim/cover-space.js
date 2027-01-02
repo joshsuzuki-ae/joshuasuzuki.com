@@ -3,8 +3,10 @@
 //   spots  two men on one receiver take opposite sides or different levels,
 //          no two men are sent to one spot, and a spot is kept off the
 //          receiver it is for;
-//   room   a defender steps round a receiver or a teammate he would run
-//          through, and out of one he is standing in;
+//   room   a defender stays on the hip of the man he covers, and two
+//          defenders going the same way spread out. Crossings between any
+//          other two are left to solid.js;
+//   jam    press and cut-crosser contact inside five yards (cover-move.js);
 //   hips   a defender going faster than a shuffle or a pedal carries turns
 //          his chest toward the way he is going. Only the way his body
 //          faces changes: his path and what he watches stay put.
@@ -33,28 +35,31 @@ export const SPACE = {
     off: 1.15, // yards a spot keeps off the receiver it is for
     offMan: 1.0, // the same for a man defender
     ease: 3, // yd/s a spot moves over at
+    every: 0.1, // seconds between looks at whose spot is in the way
     keep: 0.6, // seconds he holds to the way he gave
     hip: 2.2, // yards of cushion under which he stays on the hip he is on
     spare: 4.5, // yards apart freed man defenders drop
   },
+  // Room kept by coverage itself. Any other crossing is left to solid.js.
   room: {
     on: true,
-    carry: true, // whether the step aside rides on top of his own steering
-    gap: 0.95, // yards he keeps between his center and a receiver's
-    own: 0.95, // and his own receiver's
-    mate: 1.0, // and a teammate's
-    look: 0.6, // seconds ahead he sees a meeting coming
-    acc: 9, // yd/s per second he steps aside with
-    hard: 12, // and once they are close
-    back: 5, // and comes out of it
-    out: 5, // yd/s apart for each yard inside `gap`
-    most: 3.2, // the most he steps aside at
-    from: 0.15, // seconds after the snap before he does
+    own: 0.95, // yards he keeps between his center and that of the man he covers
+    look: 0.6, // seconds ahead he sees that man coming into him
     keep: 0.5, // seconds he holds to the side he chose
-    flip: 0.3, // unless that would take him this many yards across the other
+    ball: 0.9, // yards he keeps off the man the ball is thrown to until the last moments
+    mate: 1.8, // yards two defenders going the same way keep apart
+    mateBall: 1.4, // and two going for the same ball
+    mateFrom: 0.8, // seconds after the snap before they spread
+    together: 4, // yd/s against each other under which they are going together
+    every: 0.05, // seconds between looks
+    acc: 10, // yd/s per second he steps aside with
+    hard: 13, // and once they are close
+    back: 5, // and comes out of it
+    out: 5, // yd/s apart for each yard inside
+    most: 3.4, // the most he steps aside at
+    from: 0.15, // seconds after the snap before he does
     clear: 4, // yards from the catch point
     last: 0.6, // and seconds before the ball arrives inside which nobody steps aside
-    note: 1.2, // yd/s of a step aside worth recording
   },
   // Contact inside the legal five yards.
   jam: {
@@ -62,18 +67,26 @@ export const SPACE = {
     hands: 0.25, // yards over body distance at which his hands are on
     ride: 0.08, // and at which he rides a man he has hold of
     // Cutting a crosser.
-    reach: 5.5, // yards from which he takes him
+    read: 0.8, // seconds after the snap from which he reads one
+    seen: 2, // yd/s across the crosser has to be going
+    reach: 9, // yards from which he takes him
     front: 1.5, // yards in front of him he has to be
-    quit: 1.6, // seconds he chases before letting it go
+    ahead: 1.5, // seconds ahead he looks for where to meet him
+    slack: 0.15, // seconds late he will still try from
+    into: 0.5, // share of body distance off his path he meets him
+    roll: 0.5, // share of the crosser's pace he takes on as they meet
+    quit: 1.8, // seconds he chases before letting it go
     pace: 0.9,
-    gain: 3,
+    gain: 3.5,
+    feet: 1.15, // share of his braking he changes direction with
     carry: 1.2, // yards off him he carries him afterwards
     // Press.
     press: 2.4, // yards at the snap within which a press man jams
-    step: 2.6, // yd/s he steps up to meet him at
+    step: 2.2, // yd/s he steps up to meet him at
+    floor: 0.2, // yards off the line he comes no nearer than
     side: 0.55, // yards to the side of him he meets him
-    hold: 0.3, // seconds his hands stay on
-    by: 1.5, // seconds after the snap by which he gives it up
+    hold: 0.28, // seconds his hands stay on
+    by: 1.2, // seconds after the snap by which he gives it up
   },
   hips: {
     fast: 5.0, // yd/s from which he turns
@@ -133,20 +146,22 @@ export function spaceFace(state, d, target, dt) {
 
 // ------------------------------------------------------------ spots
 
+const len = (x, y) => Math.sqrt(x * x + y * y);
 const spaced = (state) => state.solid === 1 && SPACE.on && !state.drop.run && !state.screen && !state.scramble && !state.qbRunner && !state.tucked;
 
 // d's record of the spot he was sent to and the room he is making, or null
 // where none of this applies.
 export function roomOf(state, d) {
-  if (!spaced(state) || !d.legs || !d.cover || d.attrs.body !== 2 || d.down > 0 || d.rush) return null;
+  if (!spaced(state)) return null;
   const L = d.legs;
+  if (!L || !d.cover || d.attrs.body !== 2 || d.down > 0 || d.rush) return null;
   return L.room || (L.room = {
-    t: -1, job: 0, on: null, x: d.x, y: d.y, ox: 0, oy: 0,
+    t: -1, job: 0, on: null, x: d.x, y: d.y, ox: 0, oy: 0, gx: 0, gy: 0, next: -1,
     tag: 0, tagOn: null, tagT: -1,
     with: null, side: 0, ux: 0, uy: 0, gives: 0, withT: -1,
     hipOn: null, hip: 0,
-    sx: 0, sy: 0, held: false, by: null, way: 0, byT: -1, sw: -1, swOff: 0,
-    jam: -1, pressed: false, press: 0, pressT: -1, pressSide: 0,
+    sx: 0, sy: 0, wx: 0, wy: 0, held: false, hard: false, look: -1, by: null, way: 0, byT: -1,
+    jam: -1, jamEnd: -1, pressed: false, press: 0, pressT: -1, pressSide: 0,
   });
 }
 
@@ -155,8 +170,8 @@ export const handsOn = (d, r) => gapOf(d, r) + SPACE.jam.hands;
 export const jamming = (state, d) => SPACE.jam.on && !!roomOf(state, d);
 
 const fresh = (state, o) => {
-  const R = o.legs && o.legs.room;
-  return R && state.t - R.t < 0.06 && !(o.down > 0) && !o.rush ? R : null;
+  const R = o.legs ? o.legs.room : null;
+  return R && state.t - R.t < 0.06 && !o.rush && !(o.down > 0) ? R : null;
 };
 
 // Names what the next spot d is steered to is for.
@@ -177,7 +192,8 @@ export function spotHeld(state, d, job, r, x, y) {
   R.on = r ? r.id : null;
   R.x = x;
   R.y = y;
-  R.ox = R.oy = 0;
+  R.ox = R.oy = R.gx = R.gy = 0;
+  R.next = -1;
 }
 
 // Which side of r a defender running with him takes, given the side `want`
@@ -187,12 +203,12 @@ export function hipSide(state, d, r, want) {
   if (!R) return want;
   const gx = d.x - r.x;
   const cush = d.y - r.y;
-  const has = Math.abs(gx) > 0.2 ? Math.sign(gx) : want;
   if (R.hipOn === r.id && R.hip !== want) {
     // He goes back across once he has the room, or the route has come to him.
-    if (cush > SPACE.spots.hip + 1.5 || (gx * want > 0.3)) R.hip = want;
+    if (cush > SPACE.spots.hip + 1.5 || gx * want > 0.3) R.hip = want;
     return R.hip;
   }
+  const has = Math.abs(gx) > 0.2 ? Math.sign(gx) : want;
   R.hipOn = r.id;
   R.hip = has !== want && cush < SPACE.spots.hip && cush > -3 && Math.abs(gx) < 6 ? has : want;
   return R.hip;
@@ -204,11 +220,11 @@ const OUT = { x: 0, y: 0 };
 function offFrom(d, cx, cy, off, lean) {
   let gx = OUT.x - cx;
   let gy = OUT.y - cy;
-  const g = hypot(gx, gy);
-  if (g >= off) return;
+  if (gx * gx + gy * gy >= off * off) return;
+  const g = len(gx, gy);
   let bx = d.x - cx;
   let by = d.y - cy;
-  const b = hypot(bx, by);
+  const b = len(bx, by);
   if (b > 0.1) {
     bx /= b;
     by /= b;
@@ -220,7 +236,7 @@ function offFrom(d, cx, cy, off, lean) {
   const k = g / off;
   gx = (g > 1e-6 ? (gx / g) * k : 0) + bx * (1 - k);
   gy = (g > 1e-6 ? (gy / g) * k : 0) + by * (1 - k);
-  const l = hypot(gx, gy);
+  const l = len(gx, gy);
   if (l < 0.2) {
     gx = bx;
     gy = by;
@@ -241,14 +257,48 @@ export function spotFor(state, d, job, r, x, y, dt) {
   if (!R) return OUT;
   const S = SPACE.spots;
   const t = state.t;
+  const on = r ? r.id : null;
   if (t - R.t > 0.3) R.ox = R.oy = 0;
+  if (job !== R.job || on !== R.on) R.next = -1;
   R.t = t;
   R.job = job;
-  R.on = r ? r.id : null;
+  R.on = on;
   R.x = x;
   R.y = y;
   if (!S.on) return OUT;
+  if (t >= R.next) {
+    R.next = t + S.every;
+    split(state, d, R, job, r, x, y);
+    R.gx = OUT.x - x;
+    R.gy = OUT.y - y;
+    OUT.x = x;
+    OUT.y = y;
+  }
+  if (R.gx === 0 && R.gy === 0 && R.ox === 0 && R.oy === 0) return OUT;
+  let mx = R.gx - R.ox;
+  let my = R.gy - R.oy;
+  const m = len(mx, my);
+  const lim = S.ease * dt;
+  if (m > lim) {
+    mx *= lim / m;
+    my *= lim / m;
+    R.ox += mx;
+    R.oy += my;
+  } else {
+    R.ox = R.gx;
+    R.oy = R.gy;
+  }
+  if (R.ox !== 0 || R.oy !== 0) {
+    OUT.x = clamp(x + R.ox, Math.min(x, 1), Math.max(x, FIELD_W - 1));
+    OUT.y = clamp(y + R.oy, Math.min(y, state.los + 1), Math.max(y, END_LINE_OPP - 1));
+  }
+  return OUT;
+}
 
+// Moves OUT off the receiver it is for and off any teammate's spot.
+function split(state, d, R, job, r, x, y) {
+  const S = SPACE.spots;
+  const t = state.t;
   const ahead = job === JOB.bite || job === JOB.fake;
   const off = job === JOB.man ? S.offMan : S.off;
   // Where the receiver will be as he gets to the spot.
@@ -256,32 +306,30 @@ export function spotFor(state, d, job, r, x, y, dt) {
   let cy = 0;
   const body = !!r && !ahead && (r.status === "route" || r.status === "settled");
   if (body) {
-    const T = clamp(hypot(x - d.x, y - d.y) / 8, 0.1, 0.4);
+    const T = clamp(len(x - d.x, y - d.y) / 8, 0.1, 0.4);
     cx = r.x + r.vx * T;
     cy = r.y + r.vy * T;
     offFrom(d, cx, cy, off, d.legs.inside);
   }
-
   const D = state.defense;
   if (job === JOB.deep && r) bracket(state, d, R, r);
   for (let i = 0; i < D.length; i++) {
     const o = D[i];
     if (o === d) continue;
     const Q = fresh(state, o);
-    if (!Q || Q.job >= JOB.cut) continue;
+    if (!Q || Q.job >= JOB.cut || job > Q.job) continue;
     if (job === JOB.deep && Q.job === JOB.deep && Q.on === R.on) continue;
     // Where he is going, or where he is when he isn't going anywhere.
-    const qx = Q.job === JOB.square ? o.x : Q.x + (Q.job < job ? 0 : Q.ox);
-    const qy = Q.job === JOB.square ? o.y : Q.y + (Q.job < job ? 0 : Q.oy);
+    const qx = Q.job === JOB.square ? o.x : Q.x + Q.ox;
+    const qy = Q.job === JOB.square ? o.y : Q.y + Q.oy;
     const apart = ahead && (Q.job === JOB.bite || Q.job === JOB.fake) ? S.tight : S.apart;
     const gx = OUT.x - qx;
     const gy = OUT.y - qy;
-    if (gx > apart || gx < -apart || gy > apart || gy < -apart) continue;
-    const g = hypot(gx, gy);
-    if (g >= apart || job > Q.job) continue;
+    if (gx * gx + gy * gy >= apart * apart) continue;
+    const g = len(gx, gy);
     // A teammate still far from his spot doesn't hold it yet.
-    const far = hypot(o.x - qx, o.y - qy);
-    if (far > S.near && far > hypot(d.x - x, d.y - y) + 2) continue;
+    const far = len(o.x - qx, o.y - qy);
+    if (far > S.near && far > len(d.x - x, d.y - y) + 2) continue;
     let share = 1;
     const same = R.with === o.id && t - R.withT < S.keep;
     if (job === Q.job) {
@@ -291,7 +339,7 @@ export function spotFor(state, d, job, r, x, y, dt) {
         if (same) gives = R.gives;
         else if (Q.with === d.id && t - Q.withT < S.keep) gives = Q.gives ? 0 : 1;
         else {
-          const mine = hypot(d.x - x, d.y - y);
+          const mine = len(d.x - x, d.y - y);
           gives = mine > far || (mine === far && d.id > o.id) ? 1 : 0;
         }
         if (!same) choose(d, o, R, gx, gy, g, gives);
@@ -311,31 +359,13 @@ export function spotFor(state, d, job, r, x, y, dt) {
     }
   }
   if (body) offFrom(d, cx, cy, off, d.legs.inside);
-
-  let mx = OUT.x - x - R.ox;
-  let my = OUT.y - y - R.oy;
-  const m = hypot(mx, my);
-  const lim = S.ease * dt;
-  if (m > lim) {
-    mx *= lim / m;
-    my *= lim / m;
-  }
-  R.ox += mx;
-  R.oy += my;
-  OUT.x = x + R.ox;
-  OUT.y = y + R.oy;
-  if (R.ox !== 0 || R.oy !== 0) {
-    OUT.x = clamp(OUT.x, Math.min(x, 1), Math.max(x, FIELD_W - 1));
-    OUT.y = clamp(OUT.y, Math.min(y, state.los + 1), Math.max(y, END_LINE_OPP - 1));
-  }
-  return OUT;
 }
 
 // The way d gives to o: toward the side of him that d is on.
 function choose(d, o, R, gx, gy, g, gives) {
   let ux = d.x - o.x;
   let uy = d.y - o.y;
-  const b = hypot(ux, uy);
+  const b = len(ux, uy);
   if (b > 0.15) {
     ux /= b;
     uy /= b;
@@ -347,13 +377,14 @@ function choose(d, o, R, gx, gy, g, gives) {
     const k = g / SPACE.spots.apart;
     const vx = ux * (1 - k) + (gx / g) * k;
     const vy = uy * (1 - k) + (gy / g) * k;
-    const l = hypot(vx, vy);
+    const l = len(vx, vy);
     if (l > 0.3) {
       ux = vx / l;
       uy = vy / l;
     }
   }
   R.with = o.id;
+  R.side = 0;
   R.ux = ux;
   R.uy = uy;
   R.gives = gives;
@@ -372,7 +403,7 @@ function bracket(state, d, R, r) {
     if (m === d) continue;
     const M = fresh(state, m);
     if (!M || M.job !== JOB.deep || M.on !== r.id) continue;
-    if (hypot(M.x - R.x, M.y - R.y) > 5) continue;
+    if (len(M.x - R.x, M.y - R.y) > 5) continue;
     if (m.x < d.x || (m.x === d.x && m.id < d.id)) left++;
     else right++;
     if (!o || Math.abs(m.x - d.x) < Math.abs(o.x - d.x)) {
@@ -424,7 +455,7 @@ export function spareZone(state, d) {
   for (const c of tries) {
     const x = mid.lx + c[0];
     const y = mid.ld + c[1];
-    if (!taken.some((z) => hypot(z.lx - x, z.ld - y) < w * 0.7)) {
+    if (!taken.some((z) => len(z.lx - x, z.ld - y) < w * 0.7)) {
       pick = c;
       break;
     }
@@ -445,24 +476,22 @@ export function unstep(d) {
   d.vy -= R.sy;
 }
 
-const PUSH = { x: 0, y: 0, hard: false, top: 0, of: null };
+// Whether d keeps off the receiver he is covering by himself, where a
+// crossing between any other two is left to solid.js.
+export const keepsHip = (R) => SPACE.room.on && R.job !== JOB.ball && R.job !== JOB.cut && R.job !== JOB.idle;
 
-// Adds to PUSH the change of velocity that takes d round o. (vx, vy) is d's
-// velocity without the step he is already taking.
-function around(state, d, o, R, bvx, bvy, gap, share) {
+const PUSH = { x: 0, y: 0, hard: false };
+
+// Adds to PUSH the change of velocity that keeps d `gap` off o. (vx, vy) is
+// d's velocity against o's, without the step he is already taking.
+function off(state, d, o, R, rx, ry, vx, vy, gap, look, share) {
   const K = SPACE.room;
-  const rx = d.x - o.x;
-  const ry = d.y - o.y;
-  const reach = gap + 14 * K.look;
-  if (rx > reach || rx < -reach || ry > reach || ry < -reach) return;
-  const g = hypot(rx, ry);
-  const vx = bvx - o.vx;
-  const vy = bvy - o.vy;
+  const g = len(rx, ry);
   const vv = vx * vx + vy * vy;
   const tc = vv > 1 ? -(rx * vx + ry * vy) / vv : -1;
   let px = 0;
   let py = 0;
-  if (tc > 0 && tc < K.look) {
+  if (tc > 0 && tc < look) {
     const mx = rx + vx * tc;
     const my = ry + vy * tc;
     if (mx * mx + my * my < gap * gap) {
@@ -471,13 +500,11 @@ function around(state, d, o, R, bvx, bvy, gap, share) {
       const qx = -vy / v;
       const qy = vx / v;
       const s = mx * qx + my * qy;
-      let side = Math.abs(s) > 0.05 ? Math.sign(s) : share < 1 ? 1 : d.legs.inside;
-      if (R.by === o.id && state.t - R.byT < K.keep && s * R.way > -K.flip) side = R.way;
-      else if (g < 4 || tc < 0.35) {
-        R.by = o.id;
-        R.way = side;
-      }
-      if (R.by === o.id) R.byT = state.t;
+      let side = Math.abs(s) > 0.05 ? Math.sign(s) : 1;
+      if (R.by === o.id && state.t - R.byT < K.keep && s * R.way > -0.3) side = R.way;
+      R.by = o.id;
+      R.way = side;
+      R.byT = state.t;
       const need = Math.min(K.most, (gap - s * side) / Math.max(tc, 0.18));
       px = qx * side * need;
       py = qy * side * need;
@@ -485,172 +512,152 @@ function around(state, d, o, R, bvx, bvy, gap, share) {
     }
   }
   if (g < gap) {
-    let nx;
-    let ny;
-    if (g > 0.05) {
-      nx = rx / g;
-      ny = ry / g;
-    } else {
-      nx = o.side === d.side ? (d.id < o.id ? -1 : 1) : d.legs.inside;
-      ny = 0;
-    }
+    const nx = g > 0.05 ? rx / g : d.legs.inside;
+    const ny = g > 0.05 ? ry / g : 0;
     const out = (vx + px) * nx + (vy + py) * ny;
     const want = Math.min(K.most, (gap - g) * K.out);
     if (out < want) {
       px += nx * (want - out);
       py += ny * (want - out);
     }
-    if (g < gap * 0.85) PUSH.hard = true;
+    if (g < gap * 0.9) PUSH.hard = true;
   }
-  if (px === 0 && py === 0) return;
   PUSH.x += px * share;
   PUSH.y += py * share;
-  const m = (px * px + py * py) * share * share;
-  if (m > PUSH.top) {
-    PUSH.top = m;
-    PUSH.of = o;
-  }
 }
 
-// Whether d is in the last moments at the catch point.
+// Whether d is in the last moments at the catch point, which catch-body.js
+// looks after.
 export function atCatch(state, d) {
   const b = state.ball;
   if (b.state !== "air" || !b.target) return false;
+  const M = b.meet;
+  if (M && M.pace && M.pace[d.id]) return true;
   const K = SPACE.room;
-  return b.T - (state.t - b.releaseT) < K.last && hypot(b.target.x - d.x, b.target.y - d.y) < K.clear;
+  return b.T - (state.t - b.releaseT) < K.last && len(b.target.x - d.x, b.target.y - d.y) < K.clear;
 }
 
-// The share of a step aside between two defenders that d takes.
+// The share of the room between two defenders that d makes.
 export function mateShare(state, d, o) {
   const A = fresh(state, d);
   const B = fresh(state, o);
   if (!B) return 1;
   if (!A) return 0;
-  if (A.job === B.job) return 0.5;
+  if (A.job === B.job) {
+    if (A.job !== JOB.ball) return 0.5;
+    // Going for the ball, the man nearer it has it.
+    const a = len(A.x - d.x, A.y - d.y);
+    const b = len(B.x - o.x, B.y - o.y);
+    return a > b ? 0.85 : 0.15;
+  }
   if (B.job >= JOB.square) return 1;
   if (A.job >= JOB.square) return 0;
   return A.job < B.job ? 0.7 : 0.3;
 }
 
-function endSwerve(state, R) {
-  if (R.sw < 0) return;
-  const w = state.swerves[R.sw];
-  if (w) w.t1 = state.t;
-  R.sw = -1;
-  R.swOff = 0;
+// Works out the step aside d wants now.
+function want(state, d, R, air) {
+  const K = SPACE.room;
+  PUSH.x = PUSH.y = 0;
+  PUSH.hard = false;
+  const bvx = d.vx;
+  const bvy = d.vy;
+  const b = state.ball;
+  const ball = R.job === JOB.ball;
+  const id = ball ? (air && K.ball > 0 ? b.targetId : null) : keepsHip(R) && R.press !== 1 && R.press !== 2 ? R.on : null;
+  const r = id != null ? state.byId[id] : null;
+  if (r) {
+    const rx = d.x - r.x;
+    const ry = d.y - r.y;
+    if (rx < 6 && rx > -6 && ry < 6 && ry > -6 && (r.status === "route" || r.status === "settled" || ball) && !(r.contact && r.contact.by === d.id)) {
+      off(state, d, r, R, rx, ry, bvx - r.vx, bvy - r.vy, Math.max(ball ? K.ball : K.own, gapOf(d, r) + 0.2), K.look, 1);
+    }
+  }
+  if (state.t >= K.mateFrom && R.job !== JOB.square) {
+    const D = state.defense;
+    const gap = ball ? K.mateBall : K.mate;
+    if (gap > 0) {
+      for (let j = 0; j < D.length; j++) {
+        const o = D[j];
+        const rx = d.x - o.x;
+        if (rx > gap || rx < -gap || o === d) continue;
+        const ry = d.y - o.y;
+        if (rx * rx + ry * ry >= gap * gap) continue;
+        const Q = fresh(state, o);
+        if (!Q) continue;
+        const vx = bvx - (Q.held ? o.vx - Q.sx : o.vx);
+        const vy = bvy - (Q.held ? o.vy - Q.sy : o.vy);
+        // Crossing at speed is for solid.js; this is for men going together.
+        if (vx * vx + vy * vy > K.together * K.together) continue;
+        const share = mateShare(state, d, o);
+        if (share > 0) off(state, d, o, R, rx, ry, vx, vy, gap, 0, share);
+      }
+    }
+  }
+  let wx = PUSH.x;
+  let wy = PUSH.y;
+  const w = len(wx, wy);
+  if (w > K.most) {
+    wx *= K.most / w;
+    wy *= K.most / w;
+  }
+  if ((d.x < 1 && wx < 0) || (d.x > FIELD_W - 1 && wx > 0)) wx = 0;
+  R.wx = wx;
+  R.wy = wy;
+  R.hard = PUSH.hard;
 }
 
 // Once a step, after every defender has steered.
 export function spaceAll(state, dt) {
   const K = SPACE.room;
+  if (!K.on) return;
   const D = state.defense;
-  const live = spaced(state) && K.on && (state.phase === "live" || state.phase === "air");
+  const live = spaced(state) && (state.phase === "live" || state.phase === "air");
   const b = state.ball;
   const air = b.state === "air";
+  const t = state.t;
   for (let i = 0; i < D.length; i++) {
     const d = D[i];
-    const R = d.legs && d.legs.room;
+    const R = d.legs ? d.legs.room : null;
     if (!R) continue;
     if (R.held) {
       // Something else moved him this step: the step aside stays in his legs.
       R.held = false;
       R.sx = R.sy = 0;
     }
-    if (!live || R.t !== state.t || d.down > 0 || d.rush) {
+    if (!live || R.t !== t || d.down > 0 || d.rush) {
       // Whatever moves him now starts from the speed he had.
-      d.vx += R.sx;
-      d.vy += R.sy;
-      R.sx = R.sy = 0;
-      endSwerve(state, R);
+      const M = air ? b.meet : null;
+      if (!(M && M.pace && M.pace[d.id])) {
+        d.vx += R.sx;
+        d.vy += R.sy;
+      }
+      R.sx = R.sy = R.wx = R.wy = 0;
       continue;
     }
-    PUSH.x = PUSH.y = PUSH.top = 0;
-    PUSH.hard = false;
-    PUSH.of = null;
-    const bvx = d.vx;
-    const bvy = d.vy;
-    const free = state.t >= K.from && R.job !== JOB.cut && !(air && (!b.target || atCatch(state, d)));
-    if (free) {
-      const rs = state.receivers;
-      for (let j = 0; j < rs.length; j++) {
-        const r = rs[j];
-        if (r.status !== "route" && r.status !== "settled") continue;
-        if (r.contact && r.contact.by === d.id) continue;
-        if (r.id === R.on && (R.press === 1 || R.press === 2)) continue;
-        if (air && r.id === b.targetId && R.job === JOB.ball && atCatch(state, r)) continue;
-        around(state, d, r, R, bvx, bvy, Math.max(r.id === R.on ? K.own : K.gap, gapOf(d, r) + 0.15), 1);
-      }
-      for (let j = 0; j < D.length; j++) {
-        const o = D[j];
-        if (o === d || o.rush || !o.legs || o.down > 0) continue;
-        const dx = d.x - o.x;
-        if (dx > 10 || dx < -10) continue;
-        const share = mateShare(state, d, o);
-        if (share <= 0) continue;
-        const Q = o.legs.room;
-        // His teammate's own steering, without the step that one is taking.
-        if (Q && Q.held) {
-          const ox = o.vx;
-          const oy = o.vy;
-          o.vx -= Q.sx;
-          o.vy -= Q.sy;
-          around(state, d, o, R, bvx, bvy, K.mate, share);
-          o.vx = ox;
-          o.vy = oy;
-        } else around(state, d, o, R, bvx, bvy, K.mate, share);
-      }
+    if (t >= R.look) {
+      R.look = t + K.every + (R.look < 0 ? (i % 3) * 0.017 : 0);
+      if (t >= K.from && R.job !== JOB.cut && !(air && (!b.target || atCatch(state, d)))) want(state, d, R, air);
+      else R.wx = R.wy = 0;
     }
-    let wx = PUSH.x;
-    let wy = PUSH.y;
-    const w = hypot(wx, wy);
-    if (w > K.most) {
-      wx *= K.most / w;
-      wy *= K.most / w;
-    }
-    if ((d.x < 1 && wx < 0) || (d.x > FIELD_W - 1 && wx > 0)) wx = 0;
-    if (!K.carry) {
-      if (w > 1e-6) {
-        const k = Math.min(1, ((PUSH.hard ? K.hard : K.acc) * dt) / hypot(wx, wy));
-        d.vx += wx * k;
-        d.vy += wy * k;
-      }
-      continue;
-    }
-    if (w < 1e-6 && R.sx === 0 && R.sy === 0) {
-      endSwerve(state, R);
-      continue;
-    }
-    let cx = wx - R.sx;
-    let cy = wy - R.sy;
-    const c = hypot(cx, cy);
-    const lim = (w > 1e-6 ? (PUSH.hard ? K.hard : K.acc) : K.back) * dt;
+    const idle = R.wx === 0 && R.wy === 0;
+    if (idle && R.sx === 0 && R.sy === 0) continue;
+    let cx = R.wx - R.sx;
+    let cy = R.wy - R.sy;
+    const c = len(cx, cy);
+    const lim = (idle ? K.back : R.hard ? K.hard : K.acc) * dt;
     if (c > lim) {
       cx *= lim / c;
       cy *= lim / c;
+      R.sx += cx;
+      R.sy += cy;
+    } else {
+      R.sx = R.wx;
+      R.sy = R.wy;
     }
-    R.sx += cx;
-    R.sy += cy;
-    const s = hypot(R.sx, R.sy);
-    if (w < 1e-6 && s < 0.05) {
-      R.sx = R.sy = 0;
-      endSwerve(state, R);
-      continue;
-    }
+    if (R.sx === 0 && R.sy === 0) continue;
     d.vx += R.sx;
     d.vy += R.sy;
     R.held = true;
-    // A noticeable detour goes on record.
-    R.swOff = Math.min(1.5, R.swOff + s * dt);
-    if (R.sw < 0 && PUSH.of && s > K.note && state.swerves) {
-      const sp = hypot(bvx, bvy);
-      const hx = sp > 0.5 ? bvx / sp : 0;
-      const hy = sp > 0.5 ? bvy / sp : 1;
-      R.sw = state.swerves.length;
-      state.swerves.push({ id: d.id, of: PUSH.of.id, t0: state.t, t1: null, side: hx * R.sy - hy * R.sx >= 0 ? 1 : -1, off: R.swOff });
-    } else if (R.sw >= 0) {
-      const rec = state.swerves[R.sw];
-      rec.off = Math.max(rec.off, R.swOff);
-      if (s < K.note * 0.4) endSwerve(state, R);
-    }
   }
 }

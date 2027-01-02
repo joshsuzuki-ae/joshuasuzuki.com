@@ -424,15 +424,28 @@ function square(d, x, share) {
   d.faceTarget = { x: d.x + dx, y: d.y - 8 };
 }
 
-const FIRM = { speed: 0, cruise: 0, drive: 1, brake: 1, turn: 1, free: true };
-
-// Moves d at (wx, wy), no faster than `top`, with all his legs have.
-function firm(d, wx, wy, top, dt) {
+// Works d's velocity toward (wx, wy) on his feet, as in close quarters.
+function close(d, wx, wy, top, dt) {
+  const a = d.attrs;
   const w = hypot(wx, wy);
-  if (w < 0.2) return brake(d, dt, 1);
-  FIRM.speed = Math.min(w, top);
-  FIRM.cruise = Math.max(FIRM.speed, top);
-  moveDir(d, wx, wy, 1, dt, FIRM);
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+  }
+  let ex = wx - d.vx;
+  let ey = wy - d.vy;
+  const e = hypot(ex, ey);
+  const lim = Math.min(a.decel, a.lat) * SPACE.jam.feet * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  d.vx += ex;
+  d.vy += ey;
+  if (d.kin) {
+    d.kin.want = Math.min(w, top);
+    d.kin.asked = true;
+  }
 }
 
 // The jam in press: he steps up to meet his man on the shoulder, gets his
@@ -466,12 +479,13 @@ function pressStep(state, d, r, dt) {
   const sx = Math.min(J.side, body * 0.9);
   const sy = Math.sqrt(Math.max(0, body * body - sx * sx));
   const tx = r.x + R.pressSide * sx;
-  const ty = Math.max(state.los - 0.2, r.y + sy);
+  const ty = r.y + sy;
   let wx = r.vx + (tx - d.x) * 4;
-  let wy = r.vy + (ty - d.y) * 4;
+  let wy = r.vy + (ty - d.y) * 5;
   if (R.press === 1) {
-    // He gives no ground until his hands are on.
-    wy = clamp((ty - d.y) * 3, -J.step, 0);
+    // He holds his ground until his hands are on, then gives with him.
+    wy = clamp((Math.max(state.los + J.floor, ty) - d.y) * 3, -J.step, 0);
+    wy += Math.max(0, r.vy) * clamp(1 - (g - handsOn(d, r)) / 0.4, 0, 1) * 0.5;
     wx = clamp(wx, -sideOf(d), sideOf(d));
   }
   spotHeld(state, d, JOB.square, r, d.x, d.y);
@@ -479,8 +493,54 @@ function pressStep(state, d, r, dt) {
   L.t = -1;
   const w = hypot(wx, wy);
   note(d, t, w < 0.4 ? "still" : wy > Math.abs(wx) ? "pedal" : "shuffle");
-  firm(d, wx, wy, d.attrs.speed * 0.8, dt);
+  close(d, wx, wy, d.attrs.speed * 0.8, dt);
   return true;
+}
+
+const crossAt = (state, r, T) => (r.route && r.route.run ? routeAhead(state, r, T) : { x: r.x + r.vx * T, y: r.y + r.vy * T });
+const MEET = { T: 0, x: 0, y: 0, late: 0 };
+
+// The first place on r's path that d can step into ahead of him without
+// running back at him. `late` is how many seconds short of it he is.
+function meetAt(state, d, r, dir, up, body, top) {
+  const J = SPACE.jam;
+  MEET.late = 9;
+  const v = d.vx * dir;
+  for (let T = 0.1; T <= J.ahead + 1e-6; T += 0.1) {
+    const q = crossAt(state, r, T);
+    const x = q.x;
+    const y = q.y + up * body * J.into;
+    // He won't come back toward him further than his momentum takes him.
+    const back = (d.x + (v < 0 ? d.vx * 0.3 : 0) - x) * dir;
+    if (back > 0.6 && T < J.ahead - 0.05) continue;
+    const D = hypot(x - d.x, y - d.y) || 1e-6;
+    const late = closeTime(d, Math.max(0, D - J.hands), (d.vx * (x - d.x) + d.vy * (y - d.y)) / D, top) - T;
+    if (late < MEET.late) {
+      MEET.T = T;
+      MEET.x = x;
+      MEET.y = y;
+      MEET.late = late;
+    }
+    if (late <= 0) break;
+  }
+  return MEET;
+}
+
+// Seconds until d can cut crosser r, or -1 when he can't get to him inside
+// the five yards where contact is legal.
+export function cutChance(state, d, r) {
+  const J = SPACE.jam;
+  if (state.t < J.read || r.status !== "route" || !r.route || !r.route.run) return -1;
+  const dir = r.home ? -Math.sign(r.home.x - state.ballX) : Math.sign(r.vx);
+  const ahead = (d.x - r.x) * dir;
+  if (ahead < J.front || ahead > J.reach || Math.abs(d.y - r.y) > 5 || r.vx * dir < J.seen) return -1;
+  // Only a route that runs flat across inside those five yards.
+  const q = crossAt(state, r, 0.8);
+  const across = (q.x - r.x) * dir;
+  const depth = q.y - state.los;
+  if (across < 2.5 || across < 1.5 * Math.abs(q.y - r.y) || depth < 0.5 || depth > 5) return -1;
+  const m = meetAt(state, d, r, dir, d.y >= r.y - 0.3 ? 1 : -1, gapOf(d, r) + J.ride, d.attrs.speed * J.pace);
+  return m.late <= J.slack && m.y - state.los < 5.6 ? m.T : -1;
 }
 
 // Cutting a crosser: into his path to meet him on the shoulder, with him
@@ -502,31 +562,22 @@ export function cutStep(state, d, r, cut, dt) {
   const top = paceWith(d, J.pace, sp);
   if (!cut.collided) {
     if (t - cut.t0 > J.quit || r.status !== "route") return false;
-    // The first place along his path that d can get to.
-    let T = 0.1;
-    let q = r;
-    for (; T < 1.2; T += 0.1) {
-      q = r.route && r.route.run ? routeAhead(state, r, T) : { x: r.x + r.vx * T, y: r.y + r.vy * T };
-      const D = hypot(q.x - d.x, q.y + cut.up * body - d.y) || 1e-6;
-      const v = (d.vx * (q.x - d.x) + d.vy * (q.y - d.y)) / D;
-      if (closeTime(d, D, v, top) <= T) break;
-    }
-    const tx = q.x + dir * body * 0.5;
-    const ty = q.y + cut.up * body * 0.85;
-    spotHeld(state, d, JOB.cut, r, tx, ty);
-    const ex = tx - d.x;
-    const ey = ty - d.y;
+    const m = meetAt(state, d, r, dir, cut.up, body, top);
+    if (m.late > J.slack + 0.5 && t - cut.t0 > 0.4) return false;
+    spotHeld(state, d, JOB.cut, r, m.x, m.y);
+    const ex = m.x - d.x;
+    const ey = m.y - d.y;
     const e = hypot(ex, ey) || 1e-6;
-    const near = clamp(1 - (e - 0.5) / 2, 0, 1);
-    const c = Math.min(top, Math.max(e / Math.max(T, 0.25), e * J.gain));
-    const wx = lerp((ex / e) * c, r.vx + ex * J.gain, near * 0.6);
-    const wy = lerp((ey / e) * c, r.vy + ey * J.gain, near * 0.6);
+    // Down into his path, and across with him as he comes.
+    const T = Math.max(m.T, 0.25);
+    const wy = clamp(ey / T + r.vy * 0.3, -top, top);
+    const wx = (ex * dir > 0 ? ex / T : ex * 1.5) + r.vx * J.roll * clamp(1 - (m.T - 0.1) / 0.8, 0, 1);
     L.t = -1;
     L.sq = false;
     d.faceTarget = e < 2.5 ? { x: r.x, y: r.y } : null;
     if (!L.open && e >= 2.5) openHips(d, t);
     note(d, t, "run");
-    firm(d, wx, wy, top, dt);
+    close(d, wx, wy, top, dt);
     return true;
   }
   if (state.ball.state !== "held" || r.status !== "route") return false;
@@ -542,7 +593,7 @@ export function cutStep(state, d, r, cut, dt) {
   if (!L.open && sp > 3) openHips(d, t);
   d.faceTarget = L.open ? null : { x: r.x, y: r.y };
   note(d, t, sp < 0.5 ? "still" : "run");
-  firm(d, r.vx + (tx - d.x) * J.gain, r.vy + (ty - d.y) * J.gain, top, dt);
+  close(d, r.vx + (tx - d.x) * J.gain, r.vy + (ty - d.y) * J.gain, top, dt);
   return true;
 }
 
@@ -983,12 +1034,9 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
       const tagged = R.tagT === t;
       const job = tagged ? R.tag : JOB.idle;
       const r = tagged && R.tagOn ? state.byId[R.tagOn] : null;
-      if (job === JOB.cut) spotHeld(state, d, job, r, tx, ty);
-      else {
-        const q = spotFor(state, d, job, r, tx, ty, dt);
-        tx = q.x;
-        ty = q.y;
-      }
+      const q = spotFor(state, d, job, r, tx, ty, dt);
+      tx = q.x;
+      ty = q.y;
     }
   }
   const sv = hypot(L.vx, L.vy);

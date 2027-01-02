@@ -9,7 +9,7 @@ import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 import { isDrag, dropback } from "./cover-move.js";
 import { spotIs, hipSide, spareZone, handsOn, jamming, JOB, SPACE } from "./cover-space.js";
-import { cutStep } from "./cover-move.js";
+import { cutStep, cutChance } from "./cover-move.js";
 
 const EDGE_PAD = 0.6;
 const EDGE_FLOOR = 0.35;
@@ -238,17 +238,33 @@ function crossing(state, r) {
 function cutCrosser(state, d, dt) {
   let cut = d.ai.cut;
   const solid = !!state.solid && jamming(state, d);
-  if (!cut) {
+  if (!cut && solid) {
+    // He takes the crosser he can get into the path of.
+    if (state.ball.state !== "held" || state.t < SPACE.jam.read) return false;
+    let best = null;
+    let soon = 9;
+    for (const r of state.receivers) {
+      if (!r.crosser || r.cutBy) continue;
+      const T = cutChance(state, d, r);
+      if (T >= 0 && T < soon) {
+        soon = T;
+        best = r;
+      }
+    }
+    if (!best) return false;
+    best.cutBy = d.id;
+    cut = d.ai.cut = { targetId: best.id, trail: true, collided: false };
+  } else if (!cut) {
     if (state.ball.state !== "held") return false;
     let best = null;
-    let bestD = solid ? SPACE.jam.reach : CUT_REACH;
+    let bestD = CUT_REACH;
     for (const r of state.receivers) {
       if (r.cutBy || !crossing(state, r)) continue;
       // He has to be in front of where the crosser is going, not chasing him.
       // On the measured legs he needs room in front to get there and turn.
       const ahead = (d.x - r.x) * Math.sign(r.vx);
       const dist = hypot(d.x - r.x, d.y - r.y);
-      if (ahead > (solid ? SPACE.jam.front : measured(state) ? 1.5 : -1) && dist < bestD) {
+      if (ahead > (measured(state) ? 1.5 : -1) && dist < bestD) {
         bestD = dist;
         best = r;
       }
