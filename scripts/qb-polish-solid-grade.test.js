@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
-import { gradeSnap, FILM_BANDS } from "../qb/js/sim/grading.js";
+import { gradeSnap } from "../qb/js/sim/grading.js";
 import { keyView } from "../qb/js/sim/read-ladder.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
@@ -59,10 +59,33 @@ test("the engine notes only the qualifying back, only over the extended stretch"
   assert.equal(rest.length, 0);
   assert.equal(m.id, k.rd.id);
   const ts = m.seen.filter((_, i) => i % 3 === 1);
-  assert.ok(ts.length >= 2 && ts[0] <= span.from && ts[0] > span.from - CHECK_TRACK.every - 1e-6 && ts.at(-1) <= span.to);
+  // (One look more, before the first that counts, for the trend.)
+  const first = ts[1];
+  assert.ok(ts.length >= 2 && first <= span.from + 1e-6 && first > span.from - CHECK_TRACK.every - 1e-6 && ts.at(-1) <= span.to);
   for (let i = 1; i < ts.length; i++) assert.ok(Math.abs(ts[i] - ts[i - 1] - CHECK_TRACK.every) < 0.02);
   assert.deepEqual(JSON.parse(JSON.stringify(k.s.checkTrack)), k.s.checkTrack);
-  assert.equal(CHECK_TRACK.tight, FILM_BANDS[0].cuts[1]);
+});
+
+test("the picture is judged where its trend puts it as the ball leaves", () => {
+  const k = played(), view = keyView(k.s, k.key), { from, to } = k.span;
+  const { cut, ahead, every } = CHECK_TRACK, first = Math.floor(from / every + 1e-6);
+  // Looks by their place from the first that counts (-1 is the one before it).
+  const shut = (looks, rest = 1.2) => {
+    const track = madeUp(k, (t) => looks[Math.round(t / every) - first + 1] ?? rest);
+    const end = checkShut({ ...k.s, checkTrack: track }, k.rd, to, view);
+    return end === null ? null : Math.round(end / every) - first;
+  };
+  const step = (0.1 / ahead) * every; // a change between looks that moves the carried picture 0.1
+  assert.equal(shut([cut + 0.05, cut + 0.05, cut + 0.05]), null);
+  assert.equal(shut([cut - 0.05, cut - 0.05]), 0);
+  // Falling, though still over the cut; also on the first look.
+  assert.equal(shut([cut + 0.05 + step, cut + 0.05 + step, cut + 0.05]), 1);
+  assert.equal(shut([cut + 0.05 + step, cut + 0.05]), 0);
+  // Rising from under the cut, it holds; once the rise stops there, it ends.
+  assert.equal(shut([cut - 0.05 - step, cut - 0.05, cut - 0.05 + step, cut - 0.05 + 2 * step]), null);
+  assert.equal(shut([cut - 0.05 - step, cut - 0.05, cut - 0.05]), 1);
+  // The look before the stretch never ends it by itself.
+  assert.equal(shut([0.1, 1.2]), null);
 });
 
 test("once a defender has him the lighter charge is gone for good", () => {
