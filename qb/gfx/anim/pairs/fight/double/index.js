@@ -271,6 +271,10 @@ export function createDouble(P, seed) {
         if (e2 > cap) { ex2 *= cap / e2; ey2 *= cap / e2; }
         px += ex2; py += ey2;
       }
+      if (has) {
+        const lx = px - I.x, ly = py - I.y, ll = hypot2(lx, ly), over = ll - job.far - 0.15;
+        if (over > 0) { const pull = Math.min(over, 3 * DT) / ll; px -= lx * pull; py -= ly * pull; }
+      }
       if (!has && e < 0.12) want = 0; else if (!has) want = 1;
       if (!has && (o.back += DT) > 0.9) want = 0;
       if (has) o.back = 0;

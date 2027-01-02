@@ -194,7 +194,7 @@ export function createWork(host, claims) {
       J.P = at(d.id);
       J.x = D.x / scale; J.y = D.y / scale; J.vx = D.vx / scale; J.vy = D.vy / scale;
       J.side = J.given && k.dbl === d.id && k.dblSide ? k.dblSide : 0;
-      J.far = W.role === "back" ? 1.1 : J.given ? 1.7 : J.mode === "meet" ? 1.3 : 1.6;
+      J.far = W.role === "back" ? 1.1 : J.mode === "meet" ? 1.2 : 1.5;
       if (J.mode === "help") {
         const a = (W.by = (after && W.by) || holder(s, d)), A = look(a.id) || a;
         J.A = at(a.id);
