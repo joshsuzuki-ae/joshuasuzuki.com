@@ -250,6 +250,17 @@ export function startScreenPlay(state, target) {
   }
   sc.hot = g.range(-1, 1);
   const drop = state.drop;
+  if (roomy && kind === "rb" && G.rush.on && drop && sc.ol.length) {
+    const U = G.rush;
+    const q = createRng(`${state.setup.seed ?? 1}:screen-rush`);
+    sc.rushersRead *= U.read;
+    sc.space.rush = {
+      home: drop.setTime + U.home + q.range(-U.vary, U.vary),
+      off: q.range(U.tight, U.off),
+      due: drop.setTime + U.arrive + q.range(-U.spread, U.spread),
+      set: false,
+    };
+  }
   const su = state.setup || {};
   // The latest press the key may choose (oracle.js reads it as it reads
   // rules.lastKey). Under setup.screenRules the foul is what a held screen costs.
@@ -295,13 +306,108 @@ export function sniffOut(state, d, dt) {
 
 // A rusher the releasing line lets through.
 export function letThrough(state, r) {
-  if (K.letGo[state.screen.kind === "rb" ? "rb" : "te"] < 1) r.rush.letGo = state.t;
+  if (K.letGo[state.screen.kind === "rb" ? "rb" : "te"] < 1 || rushOf(state)) r.rush.letGo = state.t;
+}
+
+// The rush on a running back screen with solid bodies (SCREEN_SPACE.rush).
+const rushOf = (state) => (spaced(state) && state.screen.space.rush) || null;
+
+// Once the line has released: rushers nobody blocked join in, and one man
+// at least keeps coming at the quarterback.
+function joinRush(state, U) {
+  U.set = true;
+  const qb = state.qb;
+  let any = false;
+  let best = null;
+  let bd = Infinity;
+  for (const r of state.rushers) {
+    const rs = r.rush;
+    if (!rs) continue;
+    if (rs.phase === "free" && rs.letGo === undefined && !rs.blockerId) rs.letGo = state.t;
+    if (rs.letGo === undefined) continue;
+    if (!rs.readsScreen) any = true;
+    const g = hypot(r.x - qb.x, r.y - qb.y);
+    if (g < bd) {
+      bd = g;
+      best = rs;
+    }
+  }
+  if (!any && best) best.readsScreen = false;
+}
+
+// Before the release a lineman steps off the lane of the rusher coming at
+// him, most often toward the screen.
+function offLane(state, b, r, dt, setOf) {
+  const U = G.rush;
+  const qb = state.qb;
+  const sb = b.screenBlock;
+  const side = state.screen.side;
+  if (!sb.stepWay) sb.stepWay = ((b.x - r.x) * side - U.lean >= 0 ? 1 : -1) * side;
+  const sp = setOf(state, b);
+  const t = clamp((sp.y - r.y) / ((qb.y - r.y) || -1), 0, 1);
+  b.squared = true;
+  b.faceTarget = { x: r.x, y: Math.max(r.y, b.y + 1) };
+  steer(b, r.x + (qb.x - r.x) * t + sb.stepWay * U.gap, Math.max(sp.y, Math.min(b.y, state.los - 1.5)), dt, SQUARE);
+  return true;
+}
+
+// A rusher let through runs upfield past the quarterback's shoulder, bends
+// round it, and once the throw is late turns in on him.
+function rushPast(state, r, R, dt) {
+  const U = G.rush;
+  const rs = r.rush;
+  const qb = state.qb;
+  const dx = qb.x - r.x;
+  const dy = qb.y - r.y;
+  const d = hypot(dx, dy) || 1e-3;
+  const hx = dx / d;
+  const hy = dy / d;
+  const top = r.attrs.speed * U.pace;
+  const v = speedOf(r);
+  // Across his way, on his own side of the quarterback.
+  if (!rs.spin) {
+    const way = Math.abs(dx) > 0.6 ? -Math.sign(dx) : -state.screen.side;
+    rs.spin = -hy * way < 0 ? -1 : 1;
+  }
+  const px = -hy * rs.spin;
+  const py = hx * rs.spin;
+  const c = v > 0.5 ? r.vx * hx + r.vy * hy : 1;
+  const into = Math.max(0, c / (v || 1));
+  const left = R.home - state.t;
+  if (!rs.turnsIn && Math.max(0, d - 0.8) / Math.max(U.close, c) + (v / U.feet) * (1 - into) >= left) rs.turnsIn = true;
+  if (rs.turnsIn) {
+    if (d < 5) {
+      const w = clamp((d - 0.8) / Math.max(0.05, left), 2, Math.min(top, Math.max(U.close + 1.5, v)));
+      ease(r, hx * w, hy * w, into > 0.85 && w > v ? Math.max(6, accelAt(r.attrs, v) * U.drive) : U.feet, dt);
+    } else go(r, hx, hy, top, dt, U.turn, 1, U.drive, true);
+    return true;
+  }
+  if (d < R.off + 1.2 || rs.pastQb) {
+    // Carried on round his shoulder.
+    rs.pastQb = true;
+    const k = clamp((d - R.off) * 2, -1, 1);
+    const ux = px + hx * k;
+    const uy = py + hy * k;
+    const m = hypot(ux, uy) || 1;
+    const w = d < R.off + 0.4 ? Math.max(U.arc, Math.min(v, top, v - 0.5)) : Math.max(U.arc, Math.min(v, top));
+    ease(r, (ux / m) * w, (uy / m) * w, U.feet, dt);
+    return true;
+  }
+  // Along the tangent to that circle.
+  const s = clamp(R.off / d, 0, 0.95);
+  const f = Math.sqrt(1 - s * s);
+  const want = clamp((d - U.near) / Math.max(0.2, R.due - state.t), top * U.least, top);
+  go(r, hx * f + px * s, hy * f + py * s, want, dt, U.turn, 1, U.drive, true);
+  return true;
 }
 
 // One step of that rusher while the ball is held. False for any other.
 export function letGoStep(state, r, aim, dt) {
   const sc = state.screen;
   if (!sc || !sc.kind || state.qbRunner || state.scramble) return false;
+  const R = rushOf(state);
+  // (A quarterback the player steers is rushed as ever.)
+  if (R) return !state.steered && rushPast(state, r, R, dt);
   const k = K.letGo[sc.kind === "rb" ? "rb" : "te"];
   go(r, aim.x - r.x, aim.y - r.y, r.attrs.speed * 0.92, dt, 0.8, 1, k);
   return true;
@@ -312,7 +418,7 @@ export function letGoStep(state, r, aim, dt) {
 function pickUp(state, b) {
   const P = G.pickUp;
   const blk = b.block;
-  if (!P.on || !blk.help || blk.rusherId || state.screen.releasedAt == null) return;
+  if (!P.on || rushOf(state) || !blk.help || blk.rusherId || state.screen.releasedAt == null) return;
   const qb = state.qb;
   let m = null;
   let best = Infinity;
@@ -821,6 +927,7 @@ const SQUARE = { free: true };
 // he goes, and each lineman's pace going into the step is kept for `letBy`.
 export function unsquare(state) {
   const sc = state.screen;
+  if (sc.releasedAt != null && sc.space && sc.space.rush && !sc.space.rush.set) joinRush(state, sc.space.rush);
   if (sc.releasedAt == null || state.t <= sc.releasedAt + K.room.span) {
     for (const id of sc.ol) {
       const b = state.byId[id];
@@ -866,6 +973,7 @@ export function squareUp(state, b, r, dt, setOf) {
     if (b.block.rusherId) r = state.byId[b.block.rusherId];
   }
   const ph = r ? r.rush.phase : null;
+  if (ph === "approach" && b.pos === "OL" && b.screenBlock && sc.space && sc.space.rush && r.rush.blockerId === b.id && sc.releaseAt - state.t < G.rush.open && state.phase === "live" && !(b.down > 0) && !state.qbRunner && !state.scramble) return offLane(state, b, r, dt, setOf);
   if (b.pos !== "OL" && spaced(state) && !(b.down > 0) && ph !== "engaged" && !state.qbRunner && !state.scramble && standOff(state, b, r, dt, setOf)) return true;
   if (ph === "approach" && state.phase === "live" && !(b.down > 0)) {
     const sp = setOf(state, b);

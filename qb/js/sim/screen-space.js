@@ -153,8 +153,8 @@ export const SCREEN_SPACE = {
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
   odds: { rb: 1.25, te: 1, bubble: 1, other: 1 },
-  pursue: { rb: -0.03, te: 0.06, bubble: 0.11, other: 0 },
-  sooner: { rb: 0.1, te: 0.12 }, // seconds earlier the line releases
+  pursue: { rb: 0.03, te: 0.06, bubble: 0.11, other: 0 },
+  sooner: { rb: 0.25, te: 0.12 }, // seconds earlier the line releases
   // A spare back picks up the first rusher let through and holds him up.
   // Without solid bodies he stood in that rusher and chipped him all the way.
   pickUp: {
@@ -164,9 +164,39 @@ export const SCREEN_SPACE = {
   },
   // More of their top speed for the pursuit of a screen held past its
   // moment, in full `heldOver` seconds after `heldFrom` past it.
-  held: { te: 0.15 },
+  held: { rb: 0.1, te: 0.15 },
   heldFrom: 0.2,
   heldOver: 0.3,
+  // The rush on a running back screen. The releasing linemen give their
+  // men a lane, those men rush upfield past the quarterback's shoulder,
+  // and only once the throw is late do they turn in on him.
+  rush: {
+    on: true,
+    read: 0.6, // scale on the chance a rusher reads the screen
+    open: 0.7, // seconds before the release a lineman steps off the lane of a rusher coming
+    gap: 1.4, // yards off that lane he sets
+    lean: 1.2, // stands for `ease.inside`
+    own: 1, // and for `ease.rushOwn`
+    // Yards off the quarterback's middle a rusher bends round at, from
+    // snap to snap.
+    tight: 1.1,
+    off: 1.5,
+    pace: 1, // share of top speed
+    drive: 1.6, // scale on how hard he gathers pace
+    turn: 1.3, // and on how hard he turns
+    // Seconds after the quarterback sets that he means to be `near` yards
+    // off, either way from snap to snap.
+    arrive: 0.2,
+    spread: 0.25,
+    near: 1.8,
+    least: 0.55, // share of top speed he holds to at least for that
+    arc: 5, // yd/s he bends round him at
+    // Seconds after the set that he gets home, either way from snap to snap.
+    home: 0.8,
+    vary: 0.15,
+    close: 5, // yd/s he reckons on closing at
+    feet: 14, // yd/s per second he turns in at
+  },
   // A shovel held until its man is past the line: the passer lofts the
   // flip over a rusher in its way.
   loft: {
@@ -829,7 +859,7 @@ function nudge(state, p, x, y, held) {
   }
 }
 
-const leanIn = (sc) => (sc.kind !== "rb" ? G.ease.inside : sc.space.deep ? G.deepBack.inside : G.wide.inside);
+const leanIn = (sc) => (sc.kind !== "rb" ? G.ease.inside : sc.space.rush ? G.rush.lean : sc.space.deep ? G.deepBack.inside : G.wide.inside);
 
 // Just before the release: a lineman whose rusher won't reach him in time
 // to be met opens off that rusher's line, so the two pass cleanly.
@@ -1019,7 +1049,7 @@ function easePast(state, b, o, kind, dx, dy, wx, wy, tc, gap, left, dt) {
   const over = meets ? Math.max(0, close - may) : 0;
 
   const own = kind === 2 && !o.rush.readsScreen;
-  let s = kind === 1 ? 1 : kind === 2 ? (own ? E.rushOwn : E.rush) : kind === 3 ? E.foe : kind === 4 ? 0.5 : E.held;
+  let s = kind === 1 ? 1 : kind === 2 ? (own ? (sc.space.rush && o.rush.letGo !== undefined ? G.rush.own : E.rushOwn) : E.rush) : kind === 3 ? E.foe : kind === 4 ? 0.5 : E.held;
   if (mineHeld) s = hisHeld ? 0.5 : 0.1;
   // Braking: whoever is running into the other sheds it.
   const into = Math.max(0, b.vx * nx + b.vy * ny);

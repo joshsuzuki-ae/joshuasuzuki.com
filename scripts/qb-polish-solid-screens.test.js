@@ -322,7 +322,7 @@ test("a shovel flip held past the line is lofted over a rusher under it", () => 
   assert.equal(safe.T, 0.5, "an on-time flip keeps its flight");
 });
 
-test("the defense closes faster on a tight end screen held too long", () => {
+test("the defense closes faster on a screen held too long", () => {
   const s = screenSnap(screenSetup(1).setup);
   const last = s.screen.rules.lastKey;
   s.throwInfo = { t: last, commandT: last };
@@ -338,4 +338,38 @@ test("the defense closes faster on a tight end screen held too long", () => {
     if (k && k.screen) late = k.held;
   }
   assert.equal(late, SCREEN_SPACE.held.te);
+});
+
+test("rushers let through on a running back screen run past the quarterback and sack one who holds it", () => {
+  let n = 0, early = 0, late = 0, past = 0, hurried = 0;
+  for (let i = 0; i < 60 && n < 16; i++) {
+    const { setup } = screenSetup(i);
+    const s = screenSnap(n % 2 ? setup : plain(setup));
+    if (s.screen.kind !== "rb") continue;
+    n++;
+    assert.ok(s.screen.space.rush);
+    const set = s.drop.setTime;
+    let by = false, felt = false;
+    while (s.phase === "live" && !s.tackle && s.t < set + 1.1) {
+      step(s);
+      if (s.t < set + 0.35 && s.pressure.level === "hurried") felt = true;
+      if (s.rushers.some((r) => r.rush && r.rush.pastQb && r.y < s.qb.y)) by = true;
+    }
+    if (felt) hurried++;
+    if (by) past++;
+    if (s.tackle || s.phase !== "live") {
+      if (s.t < set + 0.4) early++;
+      else late++;
+    }
+  }
+  assert.equal(n, 16);
+  assert.ok(early <= 1, `${early} sacked on time`);
+  assert.ok(late >= 11, `${late} of ${n} sacked when held`);
+  assert.ok(past >= 4, `${past} of ${n} with a rusher past him`);
+  assert.ok(hurried >= 6, `${hurried} of ${n} hurried on time`);
+  const s = screenSnap(screenSetup(0).setup);
+  while (s.t < s.drop.setTime + 0.3) step(s);
+  const c = copySnap(s, s.setup);
+  for (const q of [s, c]) while (q.phase === "live" && !q.tackle && q.t < 4) step(q);
+  assert.equal(c.t, s.t, "a copy goes on the same");
 });
