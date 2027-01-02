@@ -2,6 +2,7 @@
 // bodies. solid.js asks these for each pair near each other.
 
 import { coverStep, coverRule } from "./solid-cover.js";
+import { keepsOff } from "./cover-space.js";
 import { backfieldStep, backfieldRule } from "./solid-backfield.js";
 import { screensStep, screensRule } from "./solid-screens.js";
 import { scrambleStep, scrambleRule } from "./solid-scramble.js";
@@ -68,6 +69,10 @@ export const RULES = {
   hunterGive: 0.1, // share the man due to make the tackle in a run's film takes
   hunterGap: 0.85, // and the share of the free gap he keeps
   lend: true, // lend these detours to pairs an area rule settles without its own
+  pick: true, // ask only the area rules that can apply just now
+  token: 0.2, // a share of a way round this small is spared a route runner, and the opponent takes it all
+  keepsShare: true, // a route runner, the target and the man with the ball take no more of a touch than their share
+  findsHome: true, // past the other man, a receiver or tight end is left to his route at once
 };
 
 // Fills `out` for the pair a, b and returns it.
@@ -91,7 +96,14 @@ export function clearPair(out, gap) {
   out.give = -1;
   out.avoid = true;
   out.kind = null;
-  out.soft = out.slip = out.free = out.look = out.room = out.long = out.keep = out.squeeze = -1;
+  out.soft = -1;
+  out.slip = -1;
+  out.free = -1;
+  out.look = -1;
+  out.room = -1;
+  out.long = -1;
+  out.keep = -1;
+  out.squeeze = -1;
   return out;
 }
 
@@ -108,15 +120,80 @@ export function pairRule(state, a, b, how, out) {
   return out;
 }
 
+// Which area rules can have anything to say this step. Each test here is
+// no stricter than the rule's own first test, so a rule that widens what
+// it covers has to widen its line here too.
+const SCRAMBLE = 1, CATCH = 2, CARRY = 4, SCREENS = 8, BACKFIELD = 16, FIGHT = 32, COVER = 64, ROUTES = 128, ALL = 255;
+// How near two men in one block may come before their rule is asked: no
+// area rule keeps such a pair further apart than RULES.hold, except on a
+// screen.
+export function holdGap(state, how) {
+  return !RULES.on || !RULES.pick || (state.screen && how === "play") ? 1 : RULES.hold;
+}
+
+export function rulesNow(state, how) {
+  if (!RULES.on || !RULES.pick) return ALL;
+  const ph = state.phase;
+  const T = state.tackle;
+  let k = 0;
+  if (how !== "struggle" && !T && state.backfield) k |= BACKFIELD;
+  if (how === "carry") return state.runWay ? k | CARRY : k;
+  if (how !== "play") return k;
+  if (state.qbBody && (state.qbBody.on || state.qbBody.back)) k |= SCRAMBLE;
+  const ball = state.ball;
+  if (ball && ball.targetId && !ball.throwaway && (ph === "air" || (ph === "yac" && ball.meet && ball.meet.def && !T))) k |= CATCH;
+  if (ph === "yac" && !state.struggle) k |= CARRY;
+  if (state.screen && !T) k |= SCREENS;
+  if (ph === "live" || ph === "air") {
+    if (ph === "live" && !state.runFit && !state.qbRunner) k |= FIGHT;
+    if (!state.screen) k |= COVER;
+    if (!T && !state.screen) k |= ROUTES;
+  }
+  return k;
+}
+
+// Whether an area rule for this pair goes by how hard the two meet, so
+// that it is asked again as they touch.
+export function freshAt(state, a, b) {
+  if (state.solidBare) return false;
+  const ra = a.solid.role;
+  const rb = b.solid.role;
+  if (ra === ROLE.target || rb === ROLE.target || ra === ROLE.ball || rb === ROLE.ball) return true;
+  return !!state.screen && (a.pos === "OL" || b.pos === "OL");
+}
+
+// pairRule, asking only the rules in `k`.
+function someRules(state, a, b, how, out, k) {
+  if (k === ALL) return pairRule(state, a, b, how, out);
+  if (k !== 0) {
+    if (k & SCRAMBLE && (a === state.qb || b === state.qb) && scrambleRule(state, a, b, how, out)) return out;
+    if (k & CATCH && catchRule(state, a, b, how, out)) return out;
+    if (k & CARRY && carryRule(state, a, b, how, out)) return out;
+    if (k & SCREENS && screensRule(state, a, b, how, out)) return out;
+    if (k & BACKFIELD && backfieldRule(state, a, b, how, out)) return out;
+    if (k & FIGHT && (a.rush || b.rush) && fightRule(state, a, b, how, out)) return out;
+    if (k & COVER && (a.side === "D" || b.side === "D") && coverRule(state, a, b, how, out)) return out;
+    if (k & ROUTES && (a.side === "O" || b.side === "O") && routesRule(state, a, b, how, out)) return out;
+  }
+  defaultRule(state, a, b, how, out);
+  return out;
+}
+
 // Scratch for one call.
 let asked = false;
 const LENT = createPair();
 
 // pairRule, with what an area rule left open filled in from the defaults.
-export function settlePair(state, a, b, how, out) {
+// `k` is rulesNow() for this step, where the caller has it.
+export function settlePair(state, a, b, how, out, k = -1) {
+  // A bare drill has only the defaults.
+  if (state.solidBare) {
+    if (RULES.on) defaultRule(state, a, b, how, out);
+    return out;
+  }
   asked = false;
   const free = out.gap;
-  pairRule(state, a, b, how, out);
+  someRules(state, a, b, how, out, k < 0 ? rulesNow(state, how) : k);
   if (!RULES.on || !(out.gap > 0)) return out;
   if (!asked && RULES.lend && out.look === -1 && (out.avoid || out.kind !== "") && !(state.qbBody && state.qbBody.on && (a === state.qb || b === state.qb))) {
     const D = clearPair(LENT, free);
@@ -151,41 +228,87 @@ export function isCarrier(state, p) {
 // Roles noted on p.solid each step.
 export const ROLE = { free: 0, ball: 1, held: 2, joins: 3, target: 4, rail: 5 };
 
+// Scratch for one call of noteTies.
+const MOST = 64;
+const TIE = new Array(MOST).fill(null), WAS = new Array(MOST).fill(null), SEEK = new Array(MOST).fill(null);
+const PART = new Int8Array(MOST);
+const NOW = new Int32Array(MOST);
+const ATI = new Int32Array(MOST);
+const WHO = new Array(MOST).fill(null);
+let marked = 0;
+function touch(p) {
+  const s = p && p.solid;
+  if (!s) return -1;
+  const i = s.i;
+  if (WHO[i] === null) {
+    WHO[i] = s;
+    NOW[marked++] = i;
+  }
+  return i;
+}
+
 // Notes on each man's p.solid whom he is tied to and what part he plays.
-// Returns true when anything about anyone changed.
+// Only men who had something noted or have it now are looked at.
 export function noteTies(state, how) {
   const t = state.t;
-  const O = state.offense;
-  const D = state.defense;
-  const byId = state.byId;
   const N = state.solidNow;
-  const sig = N && N.sig;
-  for (let i = 0; i < O.length; i++) clear(O[i].solid);
-  for (let i = 0; i < D.length; i++) clear(D[i].solid);
+  const byId = state.byId;
+  const D = state.defense;
+  marked = 0;
   const B = state.blocks;
-  if (B) {
-    for (let i = B.length - 1; i >= 0; i--) {
+  if (B && B.length) {
+    // Blocks long over are passed by, until the play moves on and one may
+    // be taken up again.
+    const K = N.bk;
+    if (N.bph !== state.phase || N.bhow !== how || K.length > B.length) {
+      N.bph = state.phase;
+      N.bhow = how;
+      N.from = 0;
+      if (K.length > B.length) K.length = 0;
+    }
+    while (K.length < B.length) {
+      const r = B[K.length];
+      const x = byId[r.by];
+      const y = byId[r.on];
+      K.push(x && y && x.solid && y.solid ? x.solid.i * MOST + y.solid.i : -1);
+    }
+    const O = state.offense;
+    const no = O.length;
+    let from = B.length;
+    for (let i = B.length - 1; i >= N.from; i--) {
       const r = B[i];
       const open = r.t1 == null || r.t1 > t;
       if (!open && t - r.t1 > RULES.shed) continue;
-      const x = byId[r.by];
-      const y = byId[r.on];
-      if (!x || !y || !x.solid || !y.solid) continue;
+      from = i;
+      const k = K[i];
+      if (k < 0) continue;
+      const xi = (k / MOST) | 0;
+      const yi = k % MOST;
+      const x = touch(xi < no ? O[xi] : D[xi - no]);
+      const y = touch(yi < no ? O[yi] : D[yi - no]);
       if (open) {
-        x.solid.tie = y.solid.tie = r.on;
-      } else if (x.solid.was === null) {
-        x.solid.was = r.on;
-        if (y.solid.was === null) y.solid.was = r.on;
+        TIE[x] = TIE[y] = r.on;
+        ATI[x] = ATI[y] = y;
+      } else if (WAS[x] === null) {
+        WAS[x] = r.on;
+        if (WAS[y] === null) WAS[y] = r.on;
       }
     }
+    N.from = from;
   }
   // Blocks kept without a record.
   if (state.screen) {
+    const O = state.offense;
     for (let i = 0; i < O.length; i++) {
       const sb = O[i].screenBlock;
-      if (!sb || !sb.engaged || O[i].solid.tie !== null) continue;
+      if (!sb || !sb.engaged || !O[i].solid || TIE[O[i].solid.i] !== null) continue;
       const y = byId[sb.engaged];
-      if (y && y.solid && y.blockedUntil > t) O[i].solid.tie = y.solid.tie = y.id;
+      if (y && y.solid && y.blockedUntil > t) {
+        const xi = touch(O[i]);
+        const yi = touch(y);
+        TIE[xi] = TIE[yi] = y.id;
+        ATI[xi] = ATI[yi] = yi;
+      }
     }
   }
   const fit = state.runFit;
@@ -193,48 +316,78 @@ export function noteTies(state, how) {
     for (let i = 0; i < fit.men.length; i++) {
       const m = fit.men[i];
       if (m.rec < 0 && m.on != null) {
-        const x = byId[m.id];
-        if (x && x.solid) x.solid.seek = m.on;
+        const x = touch(byId[m.id]);
+        if (x >= 0) SEEK[x] = m.on;
       }
     }
   } else if (state.phase === "live") {
     for (let i = 0; i < D.length; i++) {
       const rs = D[i].rush;
-      if (rs && rs.phase === "approach" && rs.blockerId != null) D[i].solid.seek = rs.blockerId;
+      if (rs && rs.phase === "approach" && rs.blockerId != null) {
+        const x = touch(D[i]);
+        if (x >= 0) SEEK[x] = rs.blockerId;
+      }
     }
   }
   roles(state, how, t);
-  if (!sig) return true;
-  // Whoever changed has his pairs' rules asked again.
-  let any = false;
-  const n = O.length;
-  for (let i = 0; i < n + D.length; i++) {
-    const p = i < n ? O[i] : D[i - n];
-    const s = p.solid;
-    if (!s) continue;
-    let k = s.role;
-    if (s.tie !== null) k += 8 + 64 * (byId[s.tie] ? byId[s.tie].solid.i : 0);
-    else if (s.was !== null) k += 16;
-    if (s.seek !== null) k += 32;
-    if (p.down > 0) k += 4096;
-    if (p.blockedUntil > t) k += 8192;
-    if (p.rush && p.rush.phase === "free") k += 16384;
-    if (s.blind || s.fixed) k += 32768;
-    if (sig[i] !== k) {
-      sig[i] = k;
-      N.moved[i] = N.n + 1;
-      any = true;
+
+  // Whoever had something and has nothing now.
+  const L = N.marked;
+  const O = state.offense;
+  const no = O.length;
+  for (let k = 0; k < L.length; k++) {
+    const i = L[k];
+    if (WHO[i] !== null) continue;
+    const s = (i < no ? O[i] : D[i - no]).solid;
+    if (s.tie !== null) {
+      N.next = 0;
+      N.tied[i] = -1;
     }
+    s.tie = null;
+    s.was = null;
+    s.seek = null;
+    s.role = 0;
   }
-  return any;
+  for (let k = 0; k < marked; k++) {
+    const i = NOW[k];
+    const s = WHO[i];
+    if (L[k] !== i) L[k] = i;
+    if (s.tie !== TIE[i]) {
+      // Out of a block, he may come up against the man he held.
+      if (s.tie !== null) N.next = 0;
+      s.tie = TIE[i];
+      N.tied[i] = TIE[i] === null ? -1 : ATI[i];
+    }
+    if (s.was !== WAS[i]) s.was = WAS[i];
+    if (s.seek !== SEEK[i]) s.seek = SEEK[i];
+    if (s.role !== PART[i]) s.role = PART[i];
+    TIE[i] = WAS[i] = SEEK[i] = null;
+    PART[i] = 0;
+    WHO[i] = null;
+  }
+  if (L.length > marked) L.length = marked;
+}
+
+// What about `p` decides the rules of his pairs: when it changes they are
+// asked again.
+export function standing(state, p, s, tied) {
+  let k = s.role;
+  if (tied >= 0) k += 8 + 64 * tied;
+  else if (s.was !== null) k += 16;
+  if (s.seek !== null) k += 32;
+  if (p.down > 0) k += 4096;
+  if (p.blockedUntil > state.t) k += 8192;
+  if (p.rush && p.rush.phase === "free") k += 16384;
+  if (s.blind || s.fixed) k += 32768;
+  if (s.role === ROLE.target && state.ball.meet) k += 65536;
+  return k;
 }
 
 function roles(state, how, t) {
   const byId = state.byId;
   const T = state.tackle;
   if (T) {
-    const c = byId[T.carrier];
-    if (c && c.solid) c.solid.role = ROLE.ball;
+    mark(byId[T.carrier], ROLE.ball);
     const S = state.struggle;
     if (S && S.joiners) for (const id of S.joiners) mark(byId[id], ROLE.joins);
     mark(byId[T.by], ROLE.held);
@@ -242,27 +395,20 @@ function roles(state, how, t) {
     if (S && S.holds) for (const h of S.holds) mark(byId[h.id], ROLE.held);
     return;
   }
-  const c = ballMan(state);
-  if (c && c.solid) c.solid.role = ROLE.ball;
+  mark(ballMan(state), ROLE.ball);
   if (state.phase === "air" && state.ball && state.ball.targetId != null && !state.ball.throwaway) mark(byId[state.ball.targetId], ROLE.target);
   // Men moved straight along a planned path.
   const m = state.mesh;
   if (how === "fit" || (state.phase === "live" && m && m.given === null && m.at != null && t <= m.at + 0.05)) {
-    mark(byId[m && m.rb], ROLE.rail);
+    if (m) mark(byId[m.rb], ROLE.rail);
     if (how === "fit") mark(state.qb, ROLE.rail);
-  } else if (how === "play" && state.phase === "live" && state.dropPlan && !state.qbSet && !state.qbRunner && state.qb.solid) state.qb.solid.role = ROLE.rail;
+  } else if (how === "play" && state.phase === "live" && state.dropPlan && !state.qbSet && !state.qbRunner) mark(state.qb, ROLE.rail);
   const F = state.playAction;
   if (F && F.path !== undefined && F.off === null && t < F.out && (state.phase === "live" || state.phase === "air")) mark(byId[F.rb], ROLE.rail);
 }
-function clear(s) {
-  if (!s) return;
-  s.tie = null;
-  s.was = null;
-  s.seek = null;
-  s.role = 0;
-}
 function mark(p, role) {
-  if (p && p.solid) p.solid.role = role;
+  const i = touch(p);
+  if (i >= 0) PART[i] = role;
 }
 
 const set = (out, gap, give, avoid, kind) => {
@@ -378,17 +524,35 @@ export function homes(p) {
   return !!run && !run.left && !!run.seen && GIVE.on && p.status === "route";
 }
 
-// A detour he chose himself is no shove: his route takes it in as his own.
-export function ownStep(state, p, dvx, dvy) {
-  const run = p.route && p.route.run;
-  const m = run && !run.left ? run.seen : null;
-  // (route-run.js tells a swerve from a shove itself once it has `carry`.)
-  if (!m || m.t !== state.t || GIVE.carry !== undefined) return;
-  m.vx += dvx;
-  m.vy += dvy;
+// Whether, once past the man he swerved round, he is left to his route
+// at once. Holding him to the heading he swerved from fights a route that
+// turns the other way. Backs are still eased out.
+export function findsHome(state, p) {
+  if (!RULES.on || !RULES.findsHome || !GIVE.free || p.pos === "RB" || p.pos === "FB" || !homes(p)) return false;
+  // Only while his route is what moved him this step.
+  return Math.abs(state.t - p.route.run.seen.t) < 1e-6;
 }
 
-// Defaults for pairs no area rule settles. True when one applied.
+// The share of a way round `a` takes. A token share would hold a route
+// runner to this one detour when he may have another to make, so the
+// opponent takes all of it. The man the ball is thrown to keeps his.
+export function wayShare(a, b, g) {
+  if (!RULES.on || g <= 0 || g >= 1 || a.side === b.side) return g;
+  const most = RULES.token + 1e-9;
+  if (g <= most) return a.solid.role !== ROLE.target && homes(a) ? 0 : g;
+  if (1 - g <= most) return b.solid.role !== ROLE.target && homes(b) ? 1 : g;
+  return g;
+}
+
+// Whether `p` keeps the share of a touch he was given when the other man
+// would be driven back hard. Handing him the rest costs a route its
+// timing and a pass its target.
+export function keepsShare(p) {
+  if (!RULES.on || !RULES.keepsShare) return false;
+  const r = p.solid.role;
+  return r === ROLE.target || r === ROLE.ball || homes(p);
+}
+
 // The missed tackle that has `p` out of the play, or null.
 function missOf(state, p) {
   const L = state.misses;
@@ -412,6 +576,7 @@ export function grounded(state, p) {
   return p.side === "D" && !!state.runFit && !!state.misses;
 }
 
+// Defaults for pairs no area rule settles. True when one applied.
 export function defaultRule(state, a, b, how, out) {
   asked = true;
   const A = a.solid;
@@ -645,7 +810,7 @@ function inPass(state, a, b, opp, out) {
     const q = r === a ? b : a;
     const at = state.ball.target;
     const near = at && d2(at, r) < R.contest * R.contest;
-    set(out, free, share(a, r, R.targetGive), !(near && opp), out.kind);
+    set(out, free, share(a, r, R.targetGive), !(opp && (near || keepsOff(state, q, r))), out.kind);
     return style(out, R.routeLook, R.routeRoom, R.routeLong, 0.3, 0.8);
   }
 
@@ -678,7 +843,7 @@ function inPass(state, a, b, opp, out) {
     if (!d.rush) {
       const cut = d.ai && d.ai.cut;
       if ((cut && cut.targetId === r.id && !cut.collided) || (r.contact && r.contact.by === d.id)) return set(out, free, share(a, r, 0.4), false, "jam");
-      return set(out, free, share(a, r, R.coverGive), true, out.kind);
+      return set(out, free, share(a, r, R.coverGive), !keepsOff(state, d, r), out.kind);
     }
     return false;
   }
