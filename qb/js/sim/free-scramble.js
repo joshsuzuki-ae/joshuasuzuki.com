@@ -39,7 +39,7 @@ import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
-import { solidQb } from "./solid-scramble.js";
+import { solidQb, glideStep } from "./solid-scramble.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
 export const FREE = {
@@ -886,6 +886,15 @@ function gainAt(sp, legs, dt) {
   return (sp < legs * FREE.step ? Math.max(a, FREE.stepAccel) : a) * dt;
 }
 
+// drive(), unless contact has just turned him off that way.
+function strideTo(state, qb, k, ux, uy, want, legs, dt) {
+  if (state.qbBody && glideStep(state, ux, uy, want, gainAt(hypot(qb.vx, qb.vy), legs, dt), dt)) {
+    k.cut = 0;
+    return;
+  }
+  drive(qb, k, ux, uy, want, legs, dt);
+}
+
 // Take his velocity toward heading (ux, uy) at `want` yd/s.
 function drive(qb, k, ux, uy, want, legs, dt) {
   const sp = hypot(qb.vx, qb.vy);
@@ -1065,11 +1074,11 @@ function stride(state, f, dt) {
       const wx = k.ux * want;
       const w = hypot(wx, wy);
       if (w < 0.3) slow(qb, FREE.brake, dt);
-      else drive(qb, k, wx / w, wy / w, w, legs, dt);
-    } else drive(qb, k, k.ux, k.uy, want, legs, dt);
+      else strideTo(state, qb, k, wx / w, wy / w, w, legs, dt);
+    } else strideTo(state, qb, k, k.ux, k.uy, want, legs, dt);
     easeTo(state, -FREE.guardAt, dt);
     capAt(state, FREE.holdAt, dt);
-  } else drive(qb, k, k.ux, k.uy, want, legs, dt);
+  } else strideTo(state, qb, k, k.ux, k.uy, want, legs, dt);
   if (runner) noteMove(state, k);
   holdLine(state, dt);
   trackGo(state, f, k.ux, k.uy);
@@ -1146,7 +1155,7 @@ function assist(state, mv, dt) {
     f.effort = Math.max(0, f.effort - FREE.drain * dt);
     f.top = legs * (mv.hitch ? 0.33 : FREE.climb);
   }
-  drive(qb, k, ux, uy, f.top * braced(f), legs, dt);
+  strideTo(state, qb, k, ux, uy, f.top * braced(f), legs, dt);
   holdLine(state, dt);
 }
 
