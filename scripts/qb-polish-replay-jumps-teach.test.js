@@ -11,6 +11,7 @@ import { withRecording } from "../qb/fp/js/motion/tape-recording.js";
 import { createAftermath } from "../qb/gfx/anim/aftermath.js";
 import { momentOf, createApart, createMotion, aheadX, aheadY } from "../qb/js/gameday/motion.js";
 import { createTapeMemory, rememberApart } from "../qb/js/gameday/tape-kept.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import { DT, PHASES, played } from "./qb-camera-plays.js";
 
 const P = played("2027-02-01", "mccarthy", "best");
@@ -18,9 +19,9 @@ const noop = () => {};
 const UI = ["refresh", "closeMenu", "loading", "loaded", "gameReady", "summary", "snapStarting", "snapStarted", "bark", "banner", "shake", "cheer", "lowerThird", "dots", "replayStarted"];
 
 // The real flow and teach tape transport, read as main.js reads them.
-function page(frames = P.frames) {
+function page(frames = P.frames, Q = P) {
   const clock = { t: 1000 };
-  const app = { game: {}, scenario: {}, state: P.s, paused: false, frames, replay: null, loopReplay: null, eventsSeen: 0, lastPhase: "dead", lastEntry: { grade: { best: null, notes: [] } }, recorded: true };
+  const app = { game: {}, scenario: {}, state: Q.s, paused: false, frames, replay: null, loopReplay: null, eventsSeen: 0, lastPhase: "dead", lastEntry: { grade: { best: null, notes: [] } }, recorded: true };
   let ctl;
   const ui = { ...Object.fromEntries(UI.map((k) => [k, noop])), tape: (b) => ctl.reached(!!b), radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop } };
   const flow = createSnapFlow({ app, events: createGameEvents(), oracle: { analyze: async () => null, daily: async () => null }, prefs: { playbook: "mccarthy" }, savePrefs: noop, tendencies: { observe: noop }, dateKey: "2026-12-29", ui, clock: { now: () => clock.t, later: () => 1, cancel: noop } });
@@ -28,8 +29,8 @@ function page(frames = P.frames) {
   const overlay = createStateOverlay();
   const R = { app, flow, ctl };
   R.frame = () => {
-    const tape = withRecording(app.replay ? flow.tape : flow.loopTape, P.s, app.frames);
-    return { tape, state: replayViewState(P.s, tape, overlay) };
+    const tape = withRecording(app.replay ? flow.tape : flow.loopTape, Q.s, app.frames);
+    return { tape, state: replayViewState(Q.s, tape, overlay) };
   };
   R.tick = () => {
     clock.t += DT * 1000;
@@ -139,16 +140,16 @@ test("from outside both tapes share, and every view of a play stays kept", () =>
 });
 
 // The standard renderer's spacing, driven as scene.js drives it.
-function spacer() {
+function spacer(Q = P) {
   const apart = rememberApart(createApart()), motion = createMotion();
   let last = null, now = 1;
   return ({ tape, state }, { cut = false } = {}) => {
-    const play = momentOf(state, tape), eyes = P.s.qb.id, x = tape.step;
+    const play = momentOf(state, tape), eyes = Q.s.qb.id, x = tape.step;
     cut = cut || last === null || x < last;
     const dt = cut ? 0 : (x - last) * DT;
     last = x; now += DT;
     const ctx = { state: play, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: true, snap: cut, eyes, eyesUp: 0, alone: false, playDt: dt, gentleTurns: true };
-    const list = [...P.s.offense, ...P.s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: aheadX(p, 0), y: aheadY(p, 0), fixed: p.id === eyes }));
+    const list = [...Q.s.offense, ...Q.s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: aheadX(p, 0), y: aheadY(p, 0), fixed: p.id === eyes }));
     apart.frame(play, 0, eyes, 1, DT);
     apart.update(list, 1, DT, cut, true, dt);
     return list.map((it) => [it.x - it.p.x, it.y - it.p.y]);
@@ -156,13 +157,14 @@ function spacer() {
 }
 const gap = (a, b) => Math.max(...a.map((v, i) => Math.hypot(v[0] - b[i][0], v[1] - b[i][1])));
 
-test("real spacing sought on the teach tape is not the helmet replay's", () => {
-  const R = page(), at = spacer(), loop = watchLoop(R, at);
+// Plays `Q` through on the helmet replay, then seeks on the teach tape.
+function soughtApart(Q) {
+  const R = page(Q.frames, Q), at = spacer(Q), loop = watchLoop(R, at);
   R.teach();
   // The step at which settling afresh differs most from playing there.
   let x = 100, most = -1, fresh;
-  for (let i = 20; i < P.frames.length - 20; i += 10) {
-    const v = spacer()(R.teachSeek(i), { cut: true }), g = gap(v, loop[i]);
+  for (let i = 20; i < Q.frames.length - 20; i += 10) {
+    const v = spacer(Q)(R.teachSeek(i), { cut: true }), g = gap(v, loop[i]);
     if (g > most) { x = i; most = g; fresh = v; }
   }
   const f = R.teachSeek(x);
@@ -170,6 +172,20 @@ test("real spacing sought on the teach tape is not the helmet replay's", () => {
   assert.ok(gap(at(f, { cut: true }), fresh) < 1e-6);
   R.loop();
   assert.ok(gap(at(R.seek(x), { cut: true }), loop[x]) < 1e-5, "the helmet replay still has its own");
+}
+
+test("real spacing sought on the teach tape is not the helmet replay's", () => {
+  // Without solid bodies, where more of the spacing is drawn.
+  const was = SOLID.on;
+  SOLID.on = false;
+  try { soughtApart(played("2027-02-01", "mccarthy", "best")); } finally { SOLID.on = was; }
+});
+
+test("with solid bodies real spacing sought on the teach tape is not the helmet replay's", () => {
+  // A sack, where solid bodies drawn at life size still need room.
+  const sack = played("2027-01-01", "shanahan", "hold");
+  assert.equal(sack.s.solid, 1);
+  soughtApart(sack);
 });
 
 test("the flow tells both tapes the step that first shows the catch", () => {

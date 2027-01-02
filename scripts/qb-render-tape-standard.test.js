@@ -163,7 +163,10 @@ test("on a downhill handoff the ball comes out shortly before the exchange, live
   assert.equal(picture(g, [g.byId[g.mesh.rb]])()[0].pose.kind, "mesh");
 });
 
-function jetPast(make, clear) {
+// `eased`: the offset also holds the eased room he gives other teammates,
+// so a fresh seek may trail it. The bend behind the quarterback is then
+// checked alone, with only the two of them spaced.
+function jetPast(make, clear, eased = false) {
   for (const [formation, concept] of [["ucDoubles", "verts"], ["iPro", "drift"], ["aceTwins", "paBoot"]]) for (const scale of [1.14, 1.75]) {
     const s = snapOf({ formation, concept, motion: { type: "jet" }, snapCount: 1 });
     M.E.command(s, { type: "set" });
@@ -172,10 +175,13 @@ function jetPast(make, clear) {
     assert.ok(s.snapInMotion);
     const man = s.byId[s.motion.id], R = make();
     const list = () => s.offense.map((p) => ({ p, x: p.x, y: p.y }));
-    let near = 99, fast = 0, was = [0, 0], n = 0;
+    const alone = eased && make(), pair = () => [s.qb, man].map((p) => ({ p, x: p.x, y: p.y }));
+    let near = 99, fast = 0, was = [0, 0], n = 0, bent = 0;
     until(s, (s) => s.t > 1.2, "past him", () => {
       const L = list();
       R.update(L, s, { scale, dt: DT });
+      const two = eased ? pair() : null;
+      if (eased) alone.update(two, s, { scale, dt: DT });
       const it = L.find((q) => q.p === man), off = [it.x - man.x, it.y - man.y];
       fast = Math.max(fast, Math.hypot(off[0] - was[0], off[1] - was[1]) / DT);
       const q = L.find((o) => o.p === s.qb);
@@ -189,8 +195,17 @@ function jetPast(make, clear) {
       const sought = list();
       make().update(sought, onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
       const o = sought.find((q) => q.p === man);
-      assert.ok((o.x - man.x) * off[0] + (o.y - man.y) * off[1] >= -1e-9, "the same side when sought");
+      const same = (o.x - man.x) * off[0] + (o.y - man.y) * off[1] >= -1e-9;
+      if (!eased) { assert.ok(same, "the same side when sought"); return; }
+      const again = pair();
+      make().update(again, onTape(s, s.t, "live"), { scale, dt: 0, cut: true });
+      const bend = Math.hypot(two[1].x - man.x, two[1].y - man.y);
+      bent = Math.max(bent, bend);
+      assert.ok(Math.hypot(again[1].x - two[1].x, again[1].y - two[1].y) < 1e-9, "the same bend when sought");
+      if (bend > 0.1 * scale) assert.ok(same, "the same side when sought");
+      assert.ok(Math.hypot(o.x - it.x, o.y - it.y) < 0.4 * scale, "sought near where he was drawn");
     });
+    if (eased) assert.ok(bent > 0.05, `${formation} ${concept} at ${scale}x: he bends`);
     assert.ok(near > clear * scale, `${formation} ${concept} at ${scale}x: passes ${near.toFixed(2)} from him`);
     assert.ok(fast < 9, `${formation} ${concept} at ${scale}x: moved at ${fast.toFixed(1)} yd/s`);
   }
@@ -198,7 +213,7 @@ function jetPast(make, clear) {
 
 test("a man snapped in jet motion passes clear of the quarterback", () => unsolid(() => jetPast(M.Mo.createRoundQb, 0.65)));
 
-test("with solid bodies a man snapped in jet motion bends clear behind the quarterback", () => jetPast(spacing, 0.55));
+test("with solid bodies a man snapped in jet motion bends clear behind the quarterback", () => jetPast(spacing, 0.55, true));
 
 test("hands and the drawn ball meet at whatever height a throw arrives", () => {
   const heights = [];

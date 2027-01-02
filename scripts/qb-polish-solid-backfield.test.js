@@ -6,7 +6,8 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied } from "../qb/js/sim/unseen.js";
-import { gapOf } from "../qb/js/sim/solid-read.js";
+import { gapOf, drivesAcross } from "../qb/js/sim/solid-read.js";
+import { withMeshRoom } from "../qb/gfx/anim/mesh/room.js";
 import { createPair, clearPair, pairRule } from "../qb/js/sim/solid-rules.js";
 import { ROOM } from "../qb/js/sim/backfield-room.js";
 import { keepStep, stepRoom } from "../qb/js/sim/backfield-keep.js";
@@ -269,6 +270,111 @@ test("on a zone read the man inside the read end leaves him alone", () => {
     }
   }
   assert.ok(seen > 0, "somebody lines up inside the end");
+});
+
+// The shovel flipped on time: how near the ball passes the faking back.
+function flip(i) {
+  const s = until(snap("shovel", "gunTrey", i, { playerEyes: true }), 0.7);
+  const rb = s.byRole.rb;
+  assert.ok(command(s, { type: "throw", id: s.rpoRun.flip, throwType: "bullet" }));
+  assert.ok(!s.throwQueue.fakeHold, "no second hold on top of the ride");
+  until(s, 2);
+  assert.ok(s.throwInfo, "flipped");
+  let near = 9;
+  while (s.phase === "air") {
+    near = Math.min(near, apart(s.ball, rb));
+    step(s);
+  }
+  return { near, at: s.throwInfo.t, due: s.drop.shovel, mesh: [s.mesh.x, s.mesh.y], drives: drivesAcross(s) };
+}
+
+// How far across the helmet view draws the back off his path after a pull.
+function drawnAcross(i) {
+  const s = snap("shovel", "gunTrey", i);
+  const rb = s.byRole.rb;
+  const room = withMeshRoom({ reset() {}, get: () => null, update() {} });
+  const opt = { frame: { eyes: s.qb.id, steadyEye: true }, dt: DT, scale: 1, cut: true };
+  assert.ok(command(s, { type: "pull" }));
+  let most = 0;
+  while (s.phase === "live" && s.t < s.drop.mesh + 1.2) {
+    step(s);
+    room.update([{ p: rb, x: rb.x, y: rb.y }], s, opt);
+    opt.cut = false;
+    const o = room.get(rb.id);
+    if (o) most = Math.max(most, o[0] * s.rpoRun.side);
+  }
+  return most;
+}
+
+test("the shovel flip goes by behind the faking back, a moment later", () => {
+  for (let i = 0; i < 6; i++) {
+    const on = flip(i);
+    ROOM.flip.on = false;
+    let off;
+    try {
+      off = flip(i);
+    } finally {
+      ROOM.flip.on = true;
+    }
+    assert.ok(on.near > 0.45, `the flip passes ${on.near.toFixed(2)} yd from the back`);
+    assert.ok(on.near > off.near + 0.3, `${on.near.toFixed(2)} against ${off.near.toFixed(2)}`);
+    assert.ok(on.at - off.at < 0.12 && Math.abs(on.at - on.due) < 0.02, `left at ${on.at}, was ${off.at}`);
+    assert.deepEqual(on.mesh, off.mesh, "the mesh stays out of the read");
+    assert.ok(on.drives && !off.drives);
+  }
+  // The helmet view leaves that to the engine.
+  const drawn = drawnAcross(0);
+  ROOM.flip.on = false;
+  let was;
+  try {
+    was = drawnAcross(0);
+  } finally {
+    ROOM.flip.on = true;
+  }
+  assert.ok(drawn < 0.3 && was > drawn + 0.3, `drawn ${drawn.toFixed(2)} yd across, was ${was.toFixed(2)}`);
+  // The give is still made at the mesh, within reach.
+  const g = until(snap("shovel", "gunTrey", 1), 3);
+  assert.equal(g.result.kind, "run");
+  assert.ok(Math.abs(g.handoffT - g.drop.mesh) < 0.02 && apart(g.byRole.rb, g.qb) < 1);
+  assert.deepEqual(plain(g.rpoRun.back), g.rpoRun.back);
+  // A zone read's mesh is left as it was.
+  assert.equal(snap("zoneRead", "gunDoubles", 0).rpoRun.back.drive, undefined);
+});
+
+// The shovel held under screen rules: hard knocks between the end who sat
+// and the man it would go to.
+function heldShovels(extra) {
+  let sat = 0;
+  let hard = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = snap("shovel", "gunTrey", i, { runCredibility: 0.3, ...extra });
+    if (s.rpoBite) continue;
+    sat++;
+    assert.ok(command(s, { type: "pull" }));
+    until(s, 2.6);
+    const pair = [s.rpoRun.flip, s.conflictId];
+    if ((s.bumps || []).some((b) => pair.includes(b.a) && pair.includes(b.b) && b.close > 5)) hard++;
+  }
+  return { sat, hard };
+}
+
+test("the shovel held, the end who sat lets the man it goes to cross in front of him", () => {
+  const rules = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true };
+  const on = heldShovels(rules);
+  const plainOn = heldShovels({});
+  ROOM.letBy.on = false;
+  let off;
+  let plainOff;
+  try {
+    off = heldShovels(rules);
+    plainOff = heldShovels({});
+  } finally {
+    ROOM.letBy.on = true;
+  }
+  assert.ok(on.sat >= 4 && on.sat === off.sat, `${on.sat} ends sat`);
+  assert.ok(off.hard >= on.sat / 2, `${off.hard} of ${off.sat} knocked before`);
+  assert.ok(on.hard <= 1, `${on.hard} of ${on.sat} knocked`);
+  assert.deepEqual(plainOn, plainOff, "left alone without screen rules");
 });
 
 test("a snap copied mid-play, or studied unseen, ends the same", () => {

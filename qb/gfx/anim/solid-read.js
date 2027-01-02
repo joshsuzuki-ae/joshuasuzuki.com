@@ -1,6 +1,6 @@
 // What the simulation tells about solid bodies, collisions, line fights and
 // touches on the ball. Read only; absent on snaps without them.
-export { isSolid, bulkOf, gapOf, bumpAt, swerveAt, reachAt, touchAt, fightAt, fightNow, createFightNow, carryLaneAt, fightHelpAt, fightSway, fightSways, createFightSway } from "../../js/sim/solid-read.js";
+export { isSolid, bulkOf, gapOf, bumpAt, swerveAt, reachAt, touchAt, fightAt, fightNow, createFightNow, carryLaneAt, fightHelpAt, fightSway, fightSways, createFightSway, drivesAcross } from "../../js/sim/solid-read.js";
 
 // When the quarterback began moving on his own feet with the ball, once
 // that has happened by `t`, else null.

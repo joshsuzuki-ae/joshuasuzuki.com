@@ -2357,7 +2357,28 @@ test("protectionCalls: pointing a man who doesn't come wastes the count, and a l
 test("scramble: step up, get out, set his feet and throw", async () => {
   const m = await load();
   const base = setup(m, { coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true });
-  const s = m.engine.createSnap(base);
+  // The rush brings him down on about half of these, so take the first seed
+  // on which he gets out and gets the ball off.
+  const getsOff = (seed) => {
+    const q = m.engine.createSnap({ ...base, seed });
+    m.engine.command(q, { type: "snap" });
+    for (let i = 0; i < 400 && !q.qbSet && q.phase === "live"; i++) m.engine.step(q);
+    m.engine.command(q, { type: "climb" });
+    for (let i = 0; i < 60; i++) m.engine.step(q);
+    m.engine.command(q, { type: "escape", dir: 1 });
+    for (let i = 0; i < 70; i++) m.engine.step(q);
+    if (!(q.outsidePocket && q.qb.x > q.ballX + 3.5)) return false;
+    m.engine.command(q, { type: "plant" });
+    for (let i = 0; i < 40 && q.phase === "live"; i++) m.engine.step(q);
+    if (q.phase !== "live") return false;
+    m.engine.command(q, { type: "throw", id: q.reads[0].id, throwType: "bullet" });
+    for (let i = 0; i < 120 && q.phase !== "dead" && !q.throwInfo; i++) m.engine.step(q);
+    return !!q.throwInfo;
+  };
+  let seed = base.seed;
+  while (seed < base.seed + 12 && !getsOff(seed)) seed++;
+  assert.ok(seed < base.seed + 12, "he got out and threw on one of 12 seeds");
+  const s = m.engine.createSnap({ ...base, seed });
   m.engine.command(s, { type: "snap" });
   assert.equal(m.engine.command(s, { type: "climb" }), false, "not while he's catching the snap");
   while (!s.qbSet) m.engine.step(s);

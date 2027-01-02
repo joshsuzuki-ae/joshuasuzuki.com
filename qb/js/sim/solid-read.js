@@ -187,3 +187,6 @@ export function fightSways(s, t, into = new Map()) {
   }
   return into;
 }
+
+// Whether a shovel's back drives on across by himself once the ball is pulled.
+export const drivesAcross = (s) => isSolid(s) && !!s.rpoRun && !!s.rpoRun.back && s.rpoRun.back.drive > 0;
