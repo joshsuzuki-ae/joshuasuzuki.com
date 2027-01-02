@@ -10,6 +10,7 @@
 // down-room.js takes over.
 import { fallTold } from "../../js/gameday/down-view.js";
 import { createDownRoom } from "./down-room.js";
+import { createDownFit, fitsDown } from "./down-fit.js";
 
 // Yards from the lens to the middle of a helmet. `trunk` is how much
 // nearer a trunk may come; `most` the furthest anyone is moved; `out` and
@@ -57,9 +58,9 @@ function shift(J, x, y) {
 
 export function createTackleRoom() {
   const held = new Map(); // id -> { s, way }
-  const down = createDownRoom();
+  const down = createDownRoom(), fit = createDownFit();
   let on = 0, of = null, who = null, fresh = false, plan = null;
-  const drop = () => { held.clear(); down.drop(); on = 0; plan = null; };
+  const drop = () => { held.clear(); down.drop(); fit.drop(); on = 0; plan = null; };
 
   // Once a frame. Returns whether anyone may be moved on it.
   function begin(view, me, eye, cut) {
@@ -83,7 +84,7 @@ export function createTackleRoom() {
     const k = Math.max(1, view.scale || 1), dt = clamp(view.dt || 0, 0, 0.1);
     const was = held.get(id);
     if (plan) {
-      const o = down.push(id, J, plan, dt, k, fresh, was ? [Math.cos(was.way) * was.s * k, Math.sin(was.way) * was.s * k] : null);
+      const o = down.push(id, J, plan, dt, k, fresh, was ? [Math.cos(was.way) * was.s * k, Math.sin(was.way) * was.s * k] : null, fitsDown(view.live));
       if (o) shift(J, o[0], o[1]);
       return o;
     }
@@ -119,5 +120,9 @@ export function createTackleRoom() {
     return [x, y];
   }
 
-  return { begin, push, get all() { return !!plan; }, holds: (id) => held.has(id) || down.holds(id) };
+  // Whether the men moved off the lowered view are kept apart (down-fit.js).
+  const fits = (view) => !!plan && fitsDown(view.live);
+  function keep(list, view) { fit.keep(list, view.live, plan, clamp(view.dt || 0, 0, 0.1), Math.max(1, view.scale || 1), fresh, shift); }
+
+  return { begin, push, fits, keep, get all() { return !!plan; }, holds: (id) => held.has(id) || down.holds(id) };
 }
