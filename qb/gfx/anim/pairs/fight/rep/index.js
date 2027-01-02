@@ -99,7 +99,7 @@ export function rep(spec) {
   // Who has the inside hand on each lane: 0 the blocker, 1 the rusher.
   const inner = [0, 0];
   // The second blocker, when one is drawn holding this rusher.
-  let mate = null, mateSide = 0, mateWas = 0, mateN = 0, pushAt = -9, pushG = 1;
+  let mate = null, mateSide = 0, mateWas = 0, mateN = 0, pushAt = -9, pushG = 1, fitted = false;
   const eye = [0, 0, 1.8];
 
   const men = poses.map((P, k) => {
@@ -329,8 +329,13 @@ export function rep(spec) {
     const hp = to(Q.help, won ? 0 : help, won ? 5 : 8);
     // A helper who does not fit himself round the pair needs it left
     // where the simulation has it.
-    const old = sat(to(Q.old, out ? Q.old.x : help && !mate ? 0.8 : 0, 6));
-    if (hp && old > 0) S.off = lerp(S.off, hp > 0 ? Math.min(S.off, 0.06) : Math.max(S.off, -0.06), Math.min(1, Math.abs(hp)) * old);
+    if (mate) fitted = true;
+    const og = out ? Q.old.x : !fitted && spec.around && (help || (rounds && stage.doubled())) ? 1 : 0;
+    const old = sat(first ? (Q.old.x = og) : to(Q.old, og, og ? 10 : 6));
+    if (old > 0) {
+      if (hp) S.off = lerp(S.off, hp > 0 ? Math.min(S.off, 0.06) : Math.max(S.off, -0.06), Math.min(1, Math.abs(hp)) * old);
+      S.off *= 1 - 0.5 * old; S.sway *= 1 - 0.6 * old; S.surge *= 1 - 0.5 * old;
+    }
     return w;
   }
 
@@ -825,7 +830,7 @@ export function rep(spec) {
       // Let go: the rusher pumps, the blocker keeps his hands up.
       const r = m.rest[i], so = P.p[h.S.arm.a], K = P.k, f = m.f, l = m.l;
       let fw, dn, wd;
-      if (k) { const sw = -m.gait.swing[i] * (0.4 + 0.6 * sat(hypot2(m.vel[0], m.vel[1]) / 2.5)); fw = 0.2 + 0.22 * sw; dn = 0.4 - 0.1 * Math.max(0, sw) + 0.04 * Math.max(0, -sw); wd = 0.04; }
+      if (k) { const sw = -to(h.pump || (h.pump = fol()), m.gait.swing[i], 18) * (0.4 + 0.6 * sat(hypot2(m.vel[0], m.vel[1]) / 2.5)); fw = 0.2 + 0.22 * sw; dn = 0.4 - 0.1 * Math.max(0, sw) + 0.04 * Math.max(0, -sw); wd = 0.04; }
       else if (out === "shed" || (won && w > 0.5)) {
         // Beaten: one arm trails after him, the other swings out for balance.
         if (near) { fw = 0.55; dn = 0.22; wd = 0.22; } else { fw = 0.12; dn = 0.42; wd = 0.26; }

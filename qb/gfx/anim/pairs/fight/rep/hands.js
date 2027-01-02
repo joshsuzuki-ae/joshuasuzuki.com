@@ -116,7 +116,7 @@ function seenAt(O, so, side, sa, sy, lift, most, h) {
   onBody(O, to(h.sf2, y, 18), to(h.so2, a, 18) * side, lift, V0, VN);
 }
 
-const ARM = { at: null, q: null, pole: null, soft: 0.02, limit: 1.35 };
+const ARM = { at: null, q: null, pole: null, soft: 0.05, limit: 1.35 };
 const C1 = { a: [0, 0, 0], b: null, r: 0 }, C2 = { a: null, b: null, r: 0 }, C3 = { a: [0, 0, 0], b: null, r: 0 }, C4 = { a: null, b: null, r: 0 };
 // How deep this arm lies in the arm opposite it.
 function tangled(m, o, h) {
@@ -173,7 +173,7 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
     const want = h.eye ? h.gSeen : 0;
     if (!h.sp) h.seen.x = want;
     const vw = smooth(sat(to(h.seen, want, 14)));
-    if (vw < 0.995) reachTo(o.P, so, -S.sg, a + sa, y + sy, LIFT + up, most, 0.3 * k, h);
+    if (vw < 0.995) reachTo(o.P, so, -S.sg, a + sa, y + sy, LIFT + up, most, 0.36 * k, h);
     if (vw > 0.005) {
       seenAt(o.P, so, -S.sg, sa, sy, LIFT + up, most + 0.04, h);
       at = vw > 0.995 ? T.own3(V0) : T.mix(G0, V0, vw); n = T.mul(vw > 0.995 ? VN : T.norm(T.mix(GN, VN, vw), VN), -1);
@@ -207,8 +207,8 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
       pole = T.norm(T.mix(pole, T.norm(T.madd(T.madd(lat, UP, 0.5), fw, -0.5)), aw));
       curl = lerp(curl, 0.3, aw);
     }
-    const nr = T.sub(at, so), nl = len(nr), least = 0.24 * k;
-    if (nl < least) at = T.madd(so, T.norm(T.madd(nr, UP, -0.5 * (least - nl))), least);
+    const nr = T.sub(at, so), nl = len(nr), least = 0.3 * k;
+    if (nl < least) at = T.madd(so, T.norm(T.madd(T.madd(nr, UP, -1.2 * (least - nl)), fw, 0.8 * (least - nl))), least);
     at = T.add(so, T.clampLen(T.sub(at, so), reach + 0.06));
     if (off > 0.005) {
       at = T.madd(T.mix(at, rest.at, off), lat, 0.05 * Math.sin(Math.PI * off));
@@ -228,8 +228,11 @@ export function placeHand(m, o, h, fw, lat, rest, yields) {
   const O = o.P, rel = T.qrot(T.qi(O.q[4]), T.sub(at, O.p[4]));
   if (!h.sp) h.sp = [fol(rel[0]), fol(rel[1]), fol(rel[2])];
   const w = off > 0.02 || h.arcW.x > 0.02 ? 40 : 55;
+  const aim0 = at;
   at = [0, 0, 0];
   T.addTo(at, O.p[4], T.qrot(O.q[4], T.vec(to(h.sp[0], rel[0], w), to(h.sp[1], rel[1], w), to(h.sp[2], rel[2], w))));
+  // Let go, the hand goes with its own man.
+  if (off > 0.5) T.mixTo(at, at, aim0, smooth((off - 0.5) / 0.45));
   ARM.at = at; ARM.q = h.q; ARM.pole = h.pole;
   setArm(P, S, ARM);
   // The elbow gives way round the other arm; the palm stays put.

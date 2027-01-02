@@ -83,8 +83,8 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     f.tx = H[0]; f.ty = H[1];
     const l = hypot2(f.tx - f.x, f.ty - f.y);
     // Long steps need time, or they jerk.
-    f.dur = Math.max(f.dur, Math.min(0.34, 0.1 + l * lerp(0.2, 0.08, go)));
-    f.lift = lift * (0.85 + R() * 0.3) * k * (0.8 + 0.5 * sat(l / 0.8) + 0.5 * go + 0.8 * sat((sp - 3.5) / 3));
+    f.dur = Math.max(f.dur, Math.min(0.38, 0.12 + l * lerp(0.24, 0.13, go)));
+    f.lift = lift * (0.85 + R() * 0.3) * k * (0.8 + 0.4 * sat(l / 0.8) + 0.35 * go + 0.6 * sat((sp - 3.5) / 3));
     st.last = i; st.since = 0;
     if (chopping) st.chops--;
   }
@@ -156,8 +156,8 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;
         // Off the turf before it travels and down once it has arrived.
-        const e = smooth((f.t - 0.08) / 0.82);
-        const up = smooth(f.t / 0.25) * (1 - smooth((f.t - 0.68) / 0.32));
+        const e = smooth((f.t - 0.06) / 0.87);
+        const up = smooth(f.t / 0.3) * (1 - smooth((f.t - 0.62) / 0.38));
         gx = lerp(f.fx, f.tx, e); gy = lerp(f.fy, f.ty, e); gz = f.lift * up + f.fz * (1 - e);
         f.yaw = lerpA(f.y0, yaw + f.S.sg * splay * (1 - 0.6 * go), e);
         st.load -= f.S.sg * s; st.bob = Math.max(st.bob, arc);

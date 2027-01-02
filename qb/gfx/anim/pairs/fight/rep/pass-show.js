@@ -30,6 +30,13 @@ export function createStage(spec) {
       const s = stateOf(spec), r = b && b.rush;
       return !!s && !!r && (s.phase === "air" || s.phase === "yac") && !replayed(s) && r.phase === "free";
     },
+    // Whether the simulation has a second blocker coming to this rusher.
+    doubled() {
+      const s = stateOf(spec);
+      if (!s || !b || !Array.isArray(s.offense) || replayed(s)) return false;
+      for (const p of s.offense) if (p && p !== a && p.block && p.block.dbl === b.id) return true;
+      return false;
+    },
     // +1 to show the rusher left of the way (ux, uy), -1 to the right, 0
     // when there is nothing to go by. Only teammates are read, since a
     // defender may be hidden from the viewer. `lean` > 0 favours the left.

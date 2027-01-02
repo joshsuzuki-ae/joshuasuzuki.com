@@ -111,3 +111,18 @@ test("releases after the throw are staggered and short screen holds stay sound",
     assert.ok(worst < 0.15, `${worst} yd in a frame`);
   }
 });
+
+test("a pair held on after the throw keeps fighting", () => {
+  const g = stage({ vy: -0.5 });
+  g.run(1);
+  g.s.phase = "air"; g.run(0.7);
+  g.b.rush.phase = "free"; g.s.blocks[0].t1 = g.s.t;
+  const before = g.c.moves.length;
+  g.run(1.5);
+  assert.ok(g.c.moves.length - before >= 3, `${g.c.moves.length - before} exchanges`);
+  const [A, B] = g.c.poses;
+  const caps = M.body.capsules(A).filter((c) => c.group === "core" || c.group === "arm");
+  assert.ok(B.grip.some((h) => M.body.deepest([{ a: h, b: h, r: 0 }], caps).depth > -0.14), "still holding on");
+  g.end("release"); g.run(0.6);
+  assert.equal(g.c.move, "release");
+});
