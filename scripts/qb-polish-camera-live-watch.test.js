@@ -53,7 +53,7 @@ test("a short catch is seen from his eyes and a middling one from higher when bl
   });
   assert.ok(early < 0.1, `no quick rise (${early})`);
   assert.ok(top <= OVER.most + 1e-6, `rises ${top}`);
-  assert.ok(off <= LEAN.most + 0.01, `leans ${off}`);
+  assert.ok(off <= LEAN.reach + 0.01, `leans ${off}`);
 });
 
 test("the follow takes up a runner's pace gradually and keeps him in the picture", () => {

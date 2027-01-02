@@ -10,7 +10,7 @@ import { struggleOf } from "./measured.js";
 import { createFollow, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
 import { TURN, leaveFor, farFor, topFor, setOff, swing, openFor } from "./watch-turn.js";
 import { takeOpen } from "./watch-open.js";
-import { LEAN, createSight, leanFor, aimLean, leanTo, leaning, stepLean } from "./watch-sight.js";
+import { LEAN, createSight, leanFor, aimLean, leanTo, leaning, stepLean, leanNow } from "./watch-sight.js";
 import { RUN, createRun, handedOff, startRun, stepRun } from "./watch-run.js";
 
 // ------------------------------------------------------------ the lens
@@ -272,9 +272,9 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   const run = f.own.run;
   const turn = f.own.turn;
   const bx = g.x + f.ox * left;
-  const by = g.y + f.oy * left;
-  f.ex = bx + sight.rx * sight.lean;
-  f.ey = by + sight.ry * sight.lean;
+  const by0 = g.y + f.oy * left;
+  f.ex = bx + sight.rx * sight.by;
+  f.ey = by0 + sight.ry * sight.by;
 
   // What to watch.
   let tx;
@@ -319,8 +319,9 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     f.ey = run.y;
   } else if (thrown && !cut) {
     stepLean(sight, dt);
-    f.ex = bx + sight.rx * sight.lean;
-    f.ey = by + sight.ry * sight.lean;
+    const by = leanNow(sight, bx, by0);
+    f.ex = bx + sight.rx * by;
+    f.ey = by0 + sight.ry * by;
   }
   if (begin || !f.own.watch) f.own.watch = createFollow();
   const o = f.own.watch;
@@ -356,15 +357,15 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
       const reach = what === "carry" ? 0.5 : 0;
       const lx = tx + f.cvx * reach;
       const ly = ty + f.cvy * reach;
-      if (begin) aimLean(sight, bx, by, lx, ly);
+      if (begin) aimLean(sight, bx, by0, lx, ly);
       const most = LEAN.most * (ctx.calm ? 0.5 : 1);
       const base = Math.max(rise, f.over);
       // One lean for the flight; after the catch another once it has settled.
-      if (!cut && (begin || (!leaning(sight) && what === "carry"))) leanTo(sight, leanFor(s, bx, by, f.ez + base, lx, ly, skip, ahead, sight.want, most), what === "air" ? ahead * 0.75 : LEAN.slow);
+      if (!cut && (begin || (!leaning(sight) && what === "carry"))) leanTo(sight, leanFor(s, bx, by0, f.ez + base, lx, ly, skip, ahead, sight.want, most), what === "air" ? ahead * 0.75 : LEAN.slow);
       const ex = f.ex;
       const ey = f.ey;
       f.ex = bx + sight.rx * sight.want;
-      f.ey = by + sight.ry * sight.want;
+      f.ey = by0 + sight.ry * sight.want;
       f.over = Math.max(f.over, wantOver(s, f, lx, ly, skip, ahead, turn.far, base, what === "air" && skip && s.byId ? s.byId[skip] : null));
       if (reach && !dead) f.over = Math.max(f.over, wantOver(s, f, tx, ty, skip, 0, turn.far, base, null));
       f.ex = ex;

@@ -8,8 +8,9 @@ import { clamp, lerp, smooth, createTrack, trackPlan, trackTo } from "./track.js
 export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.15, from: 1.3, gap: 2.5 });
 // The lean: `most` yards either way, tried in `steps`; `cost` per yard
 // keeps it small. It takes `quick` to `slow` seconds. (His hands stay with
-// a camera this close to his eyes.)
-export const LEAN = Object.freeze({ most: 0.75, steps: 8, cost: 0.08, least: 0.05, quick: 0.5, slow: 1.2 });
+// a camera within `reach` of his eyes.) While he leans, up to `hold` yards
+// of his own sideways sway in the follow-through is taken out.
+export const LEAN = Object.freeze({ most: 0.75, steps: 8, cost: 0.08, least: 0.05, quick: 0.5, slow: 1.2, reach: 0.78, hold: 0.35 });
 
 const isBig = (p) => p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE";
 const HEIGHTS = [1.2, 1.55, 1.9];
@@ -101,7 +102,7 @@ export function leanFor(s, ex, ey, ez, x, y, skip, ahead, was = 0, most = LEAN.m
 // ------------------------------------------------------------ the lean, moving
 
 export function createSight() {
-  return { lean: 0, want: 0, k: createTrack(0), rx: 1, ry: 0 };
+  return { lean: 0, want: 0, k: createTrack(0), rx: 1, ry: 0, x0: 0, y0: 0, by: 0 };
 }
 
 // Sets the way a lean goes: across the look at (x, y).
@@ -109,6 +110,16 @@ export function aimLean(o, ex, ey, x, y) {
   const d = Math.hypot(x - ex, y - ey) || 1;
   o.rx = (y - ey) / d;
   o.ry = -(x - ex) / d;
+  o.x0 = ex;
+  o.y0 = ey;
+}
+
+// How far across the look the camera stands from eyes now at (ex, ey).
+export function leanNow(o, ex, ey) {
+  const sway = (ex - o.x0) * o.rx + (ey - o.y0) * o.ry;
+  const held = clamp(sway, -LEAN.hold, LEAN.hold) * smooth(Math.abs(o.lean) / 0.3);
+  o.by = clamp(o.lean - held, -LEAN.reach, LEAN.reach);
+  return o.by;
 }
 
 // Sets off for a new lean, to be there in about `T` seconds.

@@ -320,7 +320,7 @@ test("the rise on a deep throw sets off gently, from about his eyes", () => {
   });
   assert.ok(early > 0 && early < 0.15, `up ${early} yd a quarter second after the release`);
   assert.ok(top > 0.5, `rises ${top} by the catch`);
-  assert.ok(off <= 0.76, `the camera stays within a lean of his eyes, also while they move (${off})`);
+  assert.ok(off <= 0.79, `the camera stays within a lean of his eyes, also while they move (${off})`);
 });
 
 test("the film camera pulls up at the whistle and draws back into a replay held on that moment", () => {
