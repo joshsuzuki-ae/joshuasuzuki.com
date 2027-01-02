@@ -11,6 +11,7 @@ import { whoFalls } from "../../js/gameday/motion.js";
 import { asPlayed } from "../../js/gameday/screen-picture.js";
 import { drawnEarly, fallersOf } from "./layers/takedown/early.js";
 import { keepFrames } from "./layers/takedown/frames.js";
+import { runsOn, setRunOn } from "./aftermath-run.js";
 
 // Seconds of aftermath worth holding the replay for.
 export const LENGTH = 1.4;
@@ -28,7 +29,7 @@ export function falls(s) {
 const taken = (f) => f.fallers !== undefined || f.contactReplay !== undefined || f.deadFor !== undefined;
 
 export function createAftermath(core) {
-  const kept = { state: null, id: 0, dt: 0, last: 0, onward: false };
+  const kept = { state: null, id: 0, dt: 0, last: 0, onward: false, rolled: false };
   let news = null, run = null, clock = null, armed = null, slotWas = null;
   let live = null; // { of, s, at }: when the live aftermath of a play began
   // However the time after the whistle is shown, the man who made the
@@ -54,11 +55,21 @@ export function createAftermath(core) {
     tell(n) {
       news = null; kept.state = null;
       const s = n && n.state;
-      if (!s || !falls(s)) return 0;
+      if (s && !falls(s)) {
+        // Nobody brought down: only played on off the end of the tape.
+        const len = runsOn(s);
+        if (!len) return 0;
+        armed ||= s.offense;
+        if (n.keep) return len;
+        if (!n.rolled) return 0;
+        news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: false, rolled: true });
+        return len;
+      }
+      if (!s) return 0;
       if (n.frames) keepFrames(s, n.frames);
       arm(s);
       if (n.keep) return LENGTH;
-      news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: !!n.onward });
+      news = Object.assign(kept, { state: s, id: n.id, dt: n.dt, last: n.last, onward: !!n.onward, rolled: false });
       // Carrying straight on from the live picture, only what is left.
       if (n.onward && live && live.of === s.offense && clock !== null) return Math.max(0.01, LENGTH - (clock - live.at));
       return LENGTH;
@@ -96,6 +107,8 @@ export function createAftermath(core) {
           ? { id: n.id, on: true, state: live.s === of ? of : { ...of, down: live.down, togo: live.togo, los: live.los }, fallers: whoFalls(of), t: clock - live.at, now: clock }
           : { id: n.id, state: { ...of, result: { ...of.result } }, fallers: whoFalls(of), t: 0, now: clock === null ? now : clock };
         live = null;
+        // The tape's last step has already carried everyone to the whistle.
+        if (n.rolled) setRunOn(run.state, f.cut ? 0 : step);
         if (on || !f.cut) { run.t += step; run.now += step; }
       } else { run.t += step; run.now += step; }
       clock = run.now;

@@ -669,7 +669,8 @@ const CARRY_T = { back: 0.56, front: 0.45 };
 // k, slid)`, the same kind of carry for a man down by himself; `out(carrier,
 // far)`, the share kept of the `far` yards downfield a man run out of
 // bounds goes; `coast(man, vy, dt)`, the speed downfield left to one who
-// pulls up; `ids`, the men who stay down; `stays`, those who remain where
+// pulls up; `runOut(state, deadFor)`, a way out of bounds of its own in
+// place of shoveEase's; `ids`, the men who stay down; `stays`, those who remain where
 // they stop. Without one, nothing here changes.
 const spots = new WeakMap();
 let staying = null; // the men of the play being posed who stay down
@@ -2772,6 +2773,8 @@ const SHORT = 0.5; // and how far inside it the defender does
 const ACROSS = [5, 7.5];
 const shoved = [{ id: "", dx: 0, dy: 0, vx: 0, vy: 0 }, { id: "", dx: 0, dy: 0, vx: 0, vy: 0 }];
 export function shoveEase(state, deadFor) {
+  const own = spots.get(state.result);
+  if (own && own.runOut && state.phase === "dead") return own.runOut(state, deadFor);
   const r = asPlayed(state.result);
   const c = state.carrier ? state.byId[state.carrier] : null;
   if (state.phase !== "dead" || !r || !r.oob || !c) return null;

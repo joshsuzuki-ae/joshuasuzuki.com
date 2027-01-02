@@ -18,6 +18,12 @@ const ends = (s) => {
   // An interception ends in a fall only where the struggle was played out.
   return !!r && (KINDS.has(r.kind) || (r.kind === "int" && !!s.tackle && !r.pick6)) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
 };
+// Run out of bounds or over the goal line, where the renderer may let
+// everyone pull up off the end of the tape.
+const runsOn = (s) => {
+  const r = s && s.phase === "dead" ? asPlayed(s.result) : null;
+  return !!r && KINDS.has(r.kind) && !r.fumble && !!(r.oob || r.td) && !s.incompleteTail;
+};
 const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);
 
 function sideOf(game) {
@@ -63,7 +69,7 @@ export function createAftermath(game) {
   let rolling = false; // it was playing short of its end
   let liveOf = null; // the play whose live aftermath the film camera showed
   let count = 0;
-  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false, frames: null };
+  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false, frames: null, rolled: false };
   const keep = { state: null, keep: true, frames: null };
 
   const tell = (n) => { told = !!n; return side.tell(n); };
@@ -97,7 +103,8 @@ export function createAftermath(game) {
     const now = sideOf(game);
     if (now !== side) { end(); side = now; told = false; }
     const calm = typeof game.calm === "function" && !!game.calm();
-    if (!side || calm || !ends(s) || app.runFilm || app.sitSnap || app.sideline) {
+    const onFeet = !ends(s) && runsOn(s);
+    if (!side || calm || !(onFeet || ends(s)) || app.runFilm || app.sitSnap || app.sideline) {
       end(); quiet();
       seen = lp; rolling = false; liveOf = null;
       return;
@@ -123,8 +130,8 @@ export function createAftermath(game) {
         on.real += step; on.own -= step;
         hold();
       }
-    } else if (rests && open && !carried && !lp.paused && (fresh || rolling)) {
-      Object.assign(news, { state: s, id: ++count, dt: step, last, onward: fresh && liveOf === s });
+    } else if (rests && open && !carried && !lp.paused && (fresh || rolling) && !(onFeet && fresh)) {
+      Object.assign(news, { state: s, id: ++count, dt: step, last, onward: fresh && liveOf === s, rolled: onFeet });
       const len = show();
       if (len > 0) {
         on = { lp, s, id: count, len, real: 0, own: lp.hold, set: 0, onward: news.onward };
