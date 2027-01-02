@@ -334,7 +334,7 @@ export function fitRun(state, runType, side, kept = null) {
       for (const q of line) {
         if (q === m || !q.on || q.job === "combo" || q.job === "pull" || Math.abs(q.l - m.l) > 1.9 * w) continue;
         const d = front.find((e) => e.id === q.on);
-        if (!inner(d) || Math.abs(d.l - m.l) > 2.4 * w) continue;
+        if (!d || !inner(d) || Math.abs(d.l - m.l) > 2.4 * w) continue;
         pairs.push({ m, q, d, w: Math.abs(d.l - 1.2) + Math.abs(d.l - m.l) * 0.5 });
       }
     }

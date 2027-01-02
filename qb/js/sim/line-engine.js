@@ -57,10 +57,10 @@ export const LINE = {
   ranNear: 6,
   // The shovel. Its man crosses just behind the line and turns up through
   // the middle, so the line gets up over his path and opens that lane.
-  shovel: { floor: -0.15, top: 0.9, push: 1.3, lane: 0.2, wide: 1.3, open: 1.8, 
+  shovel: { floor: -0.15, top: 0.9, push: 1.3, lane: 0.2, wide: 1.15, open: 1.6, 
     // Seconds a block is kept after the flip, [end chased, end sat], and
     // the same where the screen rules hold its man behind the line.
-    keep: [0.95, 1.3], keepLegal: [0.97, 0.7] },
+    keep: [1.1, 1.3], keepLegal: [1.08, 0.7] },
   room: 1.0, // yards a pair keeps off the faking back
 };
 
@@ -302,12 +302,14 @@ export function lineFoe(state, d, dt) {
       face(d, b.x, b.y);
       // He comes to meet the block, squeezing with the run.
       const far = f.up ? LINE.comeFar : LINE.come;
-      const tx = d.x + clamp(b.x - d.x, -1, 1) * 0.5 + P.side * F.flow * 0.25;
+      // An end lined up wide squeezes in to meet his man.
+      const wide = Math.abs(f.x - state.ballX) > 3.6;
+      const tx = d.x + clamp(b.x - d.x, -2, 2) * (wide ? 1 : 0.5) + (wide ? 0 : P.side * F.flow * 0.25);
       const ty = Math.max(b.y + 0.5, state.los + (shovel ? S.floor : LINE.floor) + LINE.gap);
       if (f.up) {
         GO.speed = far;
         steer(d, b.x + (d.x - b.x) * 0.2, b.y, dt, GO);
-      } else go(d, tx, ty, far * o.k, dt, 1, 9);
+      } else go(d, tx, ty, (wide ? far * 1.4 : far) * o.k, dt, 1, 9);
       return true;
     }
     engage(state, F, o, f);
@@ -335,7 +337,8 @@ export function lineFoe(state, d, dt) {
   }
   const two = f.two && manOf(F, f.two).rec >= 0;
   const fade = clamp(1.2 - age / LINE.flowFor, 0.25, 1);
-  let vx = P.side * F.flow * o.k * fade + LINE.sway * sin(t * 5.2 + o.ph);
+  const out = Math.abs(f.x - state.ballX) > 3.6 && (f.x - state.ballX) * P.side > 0 ? 0.5 : 1;
+  let vx = P.side * F.flow * o.k * fade * out + LINE.sway * sin(t * 5.2 + o.ph);
   let vy = ((shovel ? S.push : LINE.push) + o.push + (two ? 0.3 : 0)) * clamp(1.3 - age / LINE.pushFor, 0.15, 1.3) + LINE.sway * 0.8 * sin(t * 4.1 + o.ph * 2);
   // Where the blocker may stand.
   const over = air ? 0 : Math.max(0, t - LINE.late);
@@ -539,12 +542,12 @@ export function lineMan(state, b, dt) {
     if (Math.abs(off) < S.wide) tx = F.lane + (Math.abs(b.x - F.lane) < 0.05 ? P.side : Math.sign(b.x - F.lane)) * S.wide;
   }
   // Keep off neighbours.
-  for (const o of F.men) {
+  for (let pass = 0; pass < 2; pass++) for (const o of F.men) {
     if (o === m) continue;
     const q = state.byId[o.id];
-    const dx = b.x - q.x;
-    const g = dist(b, q);
-    if (g < 1.1) tx += (Math.sign(dx) || P.side) * (1.1 - g) * 2;
+    if (Math.abs(q.y - ty) > 1.2 || Math.abs(tx - q.x) >= 1.1) continue;
+    if (o.rec < 0 && F.men.indexOf(o) > F.men.indexOf(m)) continue;
+    tx = q.x + (Math.sign(b.x - q.x) || P.side) * 1.1;
   }
   const drift = 0.25 * sin(t * 3 + m.ph);
   face(b, b.x + P.side * 1.5, b.y + 4);
@@ -653,7 +656,7 @@ export function quickRush(state, r, b, dt) {
       return true;
     }
     GO.speed = g > 3.5 ? 5.5 : QUICK.come;
-    steer(r, b.x + (r.x - b.x) * 0.3, b.y + 0.5, dt, GO);
+    steer(r, b.x + (r.x - b.x) * (rs.edge ? 0.1 : 0.4), b.y + 0.5, dt, GO);
     return true;
   }
   if (rs.phase !== "engaged") return false;
@@ -713,12 +716,15 @@ export function quickBlock(state, b, r, dt) {
     }
   }
   face(b, near ? near.x : b.x, near ? near.y : b.y + 4);
-  if (!near) {
-    go(b, home.x, home.y - QUICK.set, 2, dt, 0, 8);
-    return true;
+  let tx = home.x;
+  let ty = home.y - QUICK.set;
+  const mate = near && state.byId[near.rush.blockerId];
+  if (mate && mate !== b) {
+    const side = Math.sign(home.x - (mate.home || mate).x) || 1;
+    tx = (side > 0 ? Math.max(near.x, mate.x) : Math.min(near.x, mate.x)) + side * 1.0;
+    ty = Math.min(near.y - 0.6, home.y + 0.4);
   }
-  const side = Math.sign(home.x - near.x) || 1;
-  go(b, near.x + side * 0.75, Math.min(near.y - 0.75, home.y + 0.4), 3, dt, 0, 8);
+  go(b, tx, ty, 3, dt, 0, 8);
   return true;
 }
 
