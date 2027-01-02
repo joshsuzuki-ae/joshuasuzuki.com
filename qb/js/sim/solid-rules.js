@@ -121,6 +121,13 @@ export function pairRule(state, a, b, how, out) {
 // no stricter than the rule's own first test, so a rule that widens what
 // it covers has to widen its line here too.
 const SCRAMBLE = 1, CATCH = 2, CARRY = 4, SCREENS = 8, BACKFIELD = 16, FIGHT = 32, COVER = 64, ROUTES = 128, ALL = 255;
+// How near two men in one block may come before their rule is asked: no
+// area rule keeps such a pair further apart than RULES.hold, except on a
+// screen.
+export function holdGap(state, how) {
+  return !RULES.on || !RULES.pick || (state.screen && how === "play") ? 1 : RULES.hold;
+}
+
 export function rulesNow(state, how) {
   if (!RULES.on || !RULES.pick) return ALL;
   const ph = state.phase;
@@ -129,7 +136,7 @@ export function rulesNow(state, how) {
   if (how !== "struggle" && !T && state.backfield) k |= BACKFIELD;
   if (how === "carry") return state.runWay ? k | CARRY : k;
   if (how !== "play") return k;
-  if (state.qbBody && state.qbBody.on) k |= SCRAMBLE;
+  if (state.qbBody && (state.qbBody.on || state.qbBody.back)) k |= SCRAMBLE;
   const ball = state.ball;
   if (ball && ball.targetId && !ball.throwaway && (ph === "air" || (ph === "yac" && ball.meet && ball.meet.def && !T))) k |= CATCH;
   if (ph === "yac" && !state.struggle) k |= CARRY;
@@ -140,6 +147,16 @@ export function rulesNow(state, how) {
     if (!T && !state.screen) k |= ROUTES;
   }
   return k;
+}
+
+// Whether an area rule for this pair goes by how hard the two meet, so
+// that it is asked again as they touch.
+export function freshAt(state, a, b) {
+  if (state.solidBare) return false;
+  const ra = a.solid.role;
+  const rb = b.solid.role;
+  if (ra === ROLE.target || rb === ROLE.target || ra === ROLE.ball || rb === ROLE.ball) return true;
+  return !!state.screen && (a.pos === "OL" || b.pos === "OL");
 }
 
 // pairRule, asking only the rules in `k`.
@@ -213,6 +230,7 @@ const MOST = 64;
 const TIE = new Array(MOST).fill(null), WAS = new Array(MOST).fill(null), SEEK = new Array(MOST).fill(null);
 const PART = new Int8Array(MOST);
 const NOW = new Int32Array(MOST);
+const ATI = new Int32Array(MOST);
 const WHO = new Array(MOST).fill(null);
 let marked = 0;
 function touch(p) {
@@ -267,6 +285,7 @@ export function noteTies(state, how) {
       const y = touch(yi < no ? O[yi] : D[yi - no]);
       if (open) {
         TIE[x] = TIE[y] = r.on;
+        ATI[x] = ATI[y] = y;
       } else if (WAS[x] === null) {
         WAS[x] = r.on;
         if (WAS[y] === null) WAS[y] = r.on;
@@ -281,7 +300,12 @@ export function noteTies(state, how) {
       const sb = O[i].screenBlock;
       if (!sb || !sb.engaged || !O[i].solid || TIE[O[i].solid.i] !== null) continue;
       const y = byId[sb.engaged];
-      if (y && y.solid && y.blockedUntil > t) TIE[touch(O[i])] = TIE[touch(y)] = y.id;
+      if (y && y.solid && y.blockedUntil > t) {
+        const xi = touch(O[i]);
+        const yi = touch(y);
+        TIE[xi] = TIE[yi] = y.id;
+        ATI[xi] = ATI[yi] = yi;
+      }
     }
   }
   const fit = state.runFit;
@@ -312,6 +336,10 @@ export function noteTies(state, how) {
     const i = L[k];
     if (WHO[i] !== null) continue;
     const s = (i < no ? O[i] : D[i - no]).solid;
+    if (s.tie !== null) {
+      N.next = 0;
+      N.tied[i] = -1;
+    }
     s.tie = null;
     s.was = null;
     s.seek = null;
@@ -320,11 +348,16 @@ export function noteTies(state, how) {
   for (let k = 0; k < marked; k++) {
     const i = NOW[k];
     const s = WHO[i];
-    L[k] = i;
-    s.tie = TIE[i];
-    s.was = WAS[i];
-    s.seek = SEEK[i];
-    s.role = PART[i];
+    if (L[k] !== i) L[k] = i;
+    if (s.tie !== TIE[i]) {
+      // Out of a block, he may come up against the man he held.
+      if (s.tie !== null) N.next = 0;
+      s.tie = TIE[i];
+      N.tied[i] = TIE[i] === null ? -1 : ATI[i];
+    }
+    if (s.was !== WAS[i]) s.was = WAS[i];
+    if (s.seek !== SEEK[i]) s.seek = SEEK[i];
+    if (s.role !== PART[i]) s.role = PART[i];
     TIE[i] = WAS[i] = SEEK[i] = null;
     PART[i] = 0;
     WHO[i] = null;
@@ -334,17 +367,16 @@ export function noteTies(state, how) {
 
 // What about `p` decides the rules of his pairs: when it changes they are
 // asked again.
-export function standing(state, p, s) {
+export function standing(state, p, s, tied) {
   let k = s.role;
-  if (s.tie !== null) {
-    const q = state.byId[s.tie];
-    k += 8 + 64 * (q && q.solid ? q.solid.i : 0);
-  } else if (s.was !== null) k += 16;
+  if (tied >= 0) k += 8 + 64 * tied;
+  else if (s.was !== null) k += 16;
   if (s.seek !== null) k += 32;
   if (p.down > 0) k += 4096;
   if (p.blockedUntil > state.t) k += 8192;
   if (p.rush && p.rush.phase === "free") k += 16384;
   if (s.blind || s.fixed) k += 32768;
+  if (s.role === ROLE.target && state.ball.meet) k += 65536;
   return k;
 }
 

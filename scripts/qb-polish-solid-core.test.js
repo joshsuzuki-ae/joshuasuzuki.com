@@ -7,7 +7,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createPlayer, steer, brake, integrate } from "../qb/js/sim/players.js";
 import { SOLID, startSolid, bodiesStep, ruleFor, endSolid } from "../qb/js/sim/solid.js";
-import { RULES, noteTies, grounded } from "../qb/js/sim/solid-rules.js";
+import { RULES, noteTies, grounded, createPair, clearPair, settlePair, rulesNow } from "../qb/js/sim/solid-rules.js";
 import { gapOf, bumpAt, swerveAt } from "../qb/js/sim/solid-read.js";
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -140,17 +140,16 @@ test("a glancing touch carries on round", () => without(SOLID, "steer", () => {
 
 test("a man pinned against a wall of bodies works free", () => without(SOLID, "steer", () => {
   const wall = [-1.4, -0.7, 0, 0.7, 1.4].map((dx) => ({ x: 20 + dx, y: 24, pos: "OL" }));
-  const go = () => {
-    const F = field([{ x: 20, y: 22.5, vy: 4, pos: "RB" }, ...wall]);
+  for (const dx of [-0.2, 0, 0.2]) {
+    const F = field([{ x: 20 + dx, y: 22.5, vy: 4, pos: "RB" }, ...wall]);
     for (const p of F.men.slice(1)) p.solid.fixed = true;
     let out = false;
-    const { least } = run(F, 3, { each: () => { if (F.men[0].solid.w && F.men[0].solid.w.out > 0) out = true; } });
-    return { out, least, p: F.men[0] };
-  };
-  const r = go();
-  assert.ok(r.out);
-  assert.ok(r.p.y > 25, `got to ${r.p.x}, ${r.p.y}`);
-  assert.ok(r.least > 0.44);
+    const { least } = run(F, 4, { each: () => { if (F.men[0].solid.w && F.men[0].solid.w.out > 0) out = true; } });
+    const p = F.men[0];
+    assert.ok(out);
+    assert.ok(p.y > 25, `got to ${p.x}, ${p.y}`);
+    assert.ok(least > 0.44);
+  }
 }));
 
 test("a crowd meeting in one spot stays apart and settles", () => without(SOLID, "steer", () => {
@@ -209,6 +208,45 @@ test("after a miss only the carrier who beat him comes close, unless he is reall
   assert.ok(Math.abs(ruleFor(F.s, mate, d, "play").gap - gapOf(mate, d) * RULES.down) < 1e-9);
   F.s.t = 3.05;
   assert.ok(!grounded(F.s, d));
+});
+
+test("a man run into is not thrown aside in one step", () => without(SOLID, "steer", () => {
+  // The light man is told to take nearly all of it.
+  const F = field([{ x: 20, y: 20, vy: 9, pos: "RB" }, { x: 20, y: 25, pos: "WR" }]);
+  const [runner, stood] = F.men;
+  runner.solid.firm = 20;
+  let most = 0;
+  const { least } = run(F, 1, { each: () => { most = Math.max(most, Math.hypot(stood.solid.dvx, stood.solid.dvy)); } });
+  assert.ok(F.s.bumps.length === 1);
+  assert.ok(most > 0.5 && most <= SOLID.most + 1e-6, `${most}`);
+  assert.ok(least > gapOf(runner, stood) * 0.8, `${least}`);
+}));
+
+test("a place or pace that is no number spreads to nobody", () => {
+  const go = () => {
+    for (const [key, bad] of [["x", NaN], ["y", Infinity], ["vx", NaN], ["vy", -Infinity]]) {
+      for (const when of [0, 0.3, 0.52, 0.6, 0.65, 0.7]) {
+        const F = field([{ x: 20, y: 20, vy: 7 }, { x: 20.1, y: 30, vy: -7 }, { x: 21.5, y: 25 }]);
+        const [a, b, c] = F.men;
+        run(F, when);
+        b[key] = bad;
+        const y0 = a.y;
+        for (let k = 0; k < 90; k++) {
+          F.s.t += DT;
+          a.vy = Math.max(a.vy, 5);
+          bodiesStep(F.s, DT);
+          for (const p of [a, c]) {
+            integrate(p, DT);
+            assert.ok([p.x, p.y, p.vx, p.vy, p.solid.dvx, p.solid.dvy, p.solid.ox, p.solid.oy].every(Number.isFinite), `${key} at ${when}`);
+          }
+          assert.equal(a.solid.touch, 0, `${key} at ${when}`);
+        }
+        assert.ok(a.y > y0 + 6);
+      }
+    }
+  };
+  go();
+  without(SOLID, "steer", go);
 });
 
 test("endSolid closes every open record", () => {
@@ -272,3 +310,43 @@ test("the same snap plays out the same, and the switch turns bodies off", () => 
   const off = without(SOLID, "on", () => play(1));
   assert.ok(!off.solid);
 });
+
+test("asking only the rules that can apply gives the same answers", () => {
+  const one = createPair();
+  const two = createPair();
+  let asked = 0;
+  for (const i of [0, 4]) {
+    let n = 0;
+    play(i, (s) => {
+      if (s.phase === "dead" || n++ % 15) return;
+      const how = s.struggle ? "struggle" : "play";
+      const k = rulesNow(s, how);
+      const all = [...s.offense, ...s.defense];
+      for (let a = 0; a < all.length; a++) for (let b = a + 1; b < all.length; b++) {
+        const g = gapOf(all[a], all[b]);
+        if (dist(all[a], all[b]) > 6) continue;
+        settlePair(s, all[a], all[b], how, clearPair(one, g), k);
+        without(RULES, "pick", () => settlePair(s, all[a], all[b], how, clearPair(two, g)));
+        assert.deepEqual(one, two, `${all[a].id} ${all[b].id} at ${s.t}`);
+        asked++;
+      }
+    });
+  }
+  assert.ok(asked > 300);
+});
+
+test("a block let go between looks over the field still keeps the two apart", () => without(SOLID, "steer", () => {
+  const F = field([{ x: 20, y: 20, pos: "OL" }, { x: 20, y: 20.55, side: "D", pos: "DL" }]);
+  const [o, d] = F.men;
+  F.s.blocks.push({ by: o.id, on: d.id, t0: 0, t1: null });
+  run(F, 0.5);
+  assert.equal(o.solid.tie, d.id);
+  assert.ok(dist(o, d) < 0.56);
+  F.s.blocks[0].t1 = F.s.t;
+  run(F, 0.1);
+  assert.equal(o.solid.tie, null);
+  assert.equal(o.solid.was, d.id);
+  assert.ok(dist(o, d) > 0.6, `${dist(o, d)}`);
+  run(F, 1);
+  assert.equal(o.solid.was, null);
+}));

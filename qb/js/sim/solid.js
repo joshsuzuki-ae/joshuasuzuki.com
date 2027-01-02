@@ -5,7 +5,7 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
-import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, ROLE } from "./solid-rules.js";
+import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, holdGap, freshAt, ROLE } from "./solid-rules.js";
 import { bulkOf } from "./solid-read.js";
 import { cos, sin } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
@@ -15,7 +15,10 @@ export const SOLID = {
   // Seeing it coming.
   steer: true,
   look: 0.8, // seconds ahead a crossing is seen
-  every: 4, // steps between looks for new crossings
+  every: 8, // steps between looks over the whole field, for crossings and for pairs that may meet
+  slack: 0.3, // yards allowed for a change of course between two such looks
+  pace: 4, // steps between fresh sums of how hard each swerve pushes
+  refuse: 40, // steps before a pair that would not steer round each other is asked again
   room: 0.12, // yards of daylight aimed for beyond touching
   see: 0.04, // a crossing nearer than gap + this starts a swerve
   least: 1.5, // yd/s of relative speed under which nobody plans round anyone
@@ -35,7 +38,6 @@ export const SOLID = {
   longest: 1.1, // seconds before a swerve is given up
   turn: 0.6, // cosine of the turn off his line at which a swerve is dropped
   note: 0.3, // yards off his line worth recording
-  owed: 0.8, // most yd/s bending takes off his pace (0: taken again each step)
   gather: 4, // yd/s under which a man checking his pace still gathers speed
   // Meeting.
   bounce: 0.12, // restitution
@@ -46,7 +48,8 @@ export const SOLID = {
   full: 11, // closing speed of force 1
   cost: 0.3, // share of speed a full hit costs
   knock: 1.6, // yd/s a full hit throws the lighter man off his line
-  knockMost: 6, // most yd/s one touch changes a man's velocity by, beyond stopping
+  shove: 2, // most yd/s a touch drives a man back beyond stopping him, where the other can take the rest
+  most: 3.5, // most yd/s one touch changes a man's velocity by, unless stopping takes more
   recover: 0.4, // seconds a full hit takes to shake off
   daze: 0.75, // share of his own steering lost at the moment of a full hit
   // Keeping apart.
@@ -54,7 +57,7 @@ export const SOLID = {
   pushMost: 2.2,
   nudge: 0.6, // most yd/s of overlap taken out by moving him outright
   passes: 4,
-  ask: 16, // steps a pair's rule is kept while nothing about either changes
+  ask: 32, // steps a pair's rule is kept while nothing about either changes
   // Stuck.
   slide: 1.8, // yd/s a man held up works round the other at
   stuck: 0.25, // seconds held up before he turns his shoulders
@@ -90,11 +93,16 @@ export function startSolid(state) {
   state.reaches = [];
   state.ballTouch = null;
   state.carryLanes = [];
-  // `marked`, `bk`, `from`, `bph`, `bhow` belong to noteTies.
-  const N = (state.solidNow = { n: 0, ways: [], meets: [], holds: [], live: [], no: [], era: 0, ph: "", how: "", key: 0, marked: [], bk: [], from: 0, bph: "", bhow: "", rad: [] });
-  let i = 0;
-  for (const p of state.offense) N.rad.push(body(p, i++).r);
-  for (const p of state.defense) N.rad.push(body(p, i++).r);
+  // `marked`, `bk`, `from`, `bph`, `bhow`, `tied` belong to noteTies.
+  const N = (state.solidNow = { n: 0, ways: [], meets: [], live: [], no: [], era: 0, ph: "", how: "", key: 0, marked: [], bk: [], from: 0, bph: "", bhow: "", rad: [], big: 0, watch: [], next: 0, tied: [], line: [], men: [...state.offense, ...state.defense] });
+  for (let i = 0; i < N.men.length; i++) {
+    const p = N.men[i];
+    const r = body(p, i).r;
+    N.rad.push(r);
+    N.tied.push(-1);
+    N.line.push(p.pos === "OL" ? 1 : 0);
+    if (r > N.big) N.big = r;
+  }
 }
 
 // What the solver keeps on each man, and what others may set there. Keys
@@ -133,7 +141,8 @@ function work(s) {
   return s.w || (s.w = {
     ix: 0, iy: 0, // velocity he means
     hx: 0, hy: 1, rv: 0, // his line while swerving
-    keep: 0.5, own: false, owed: 0,
+    keep: 0.5, own: false,
+    tx: 0, ty: 0, busy: 0, // where his swerves push him
     pin: 0, // seconds he has been pinned
     out: 0, // seconds left of working free
     px: 0, py: 0, pt: -9, // where and when last pinned
@@ -173,24 +182,24 @@ export function ruleFor(state, a, b, how, out = PAIR) {
 
 // Scratch for one call only.
 const CAP = 64;
-const MEN = new Array(CAP).fill(null);
-const BOD = new Array(CAP).fill(null);
 const X = new Float64Array(CAP), Y = new Float64Array(CAP), VX = new Float64Array(CAP), VY = new Float64Array(CAP);
 const CX = new Float64Array(CAP), CY = new Float64Array(CAP); // velocity as it stands
 const IX = new Float64Array(CAP), IY = new Float64Array(CAP);
 const RAD = new Float64Array(CAP);
 const ORD = new Int32Array(CAP);
 const SX = new Float64Array(CAP), SY = new Float64Array(CAP); // in that order
-const TIED = new Int32Array(CAP).fill(-1);
+const TIED = new Int32Array(CAP);
+const CAN = new Int32Array(CAP);
 const SIG = new Int32Array(CAP).fill(-1);
-const AWAKE = new Uint8Array(CAP);
-const CAN = new Uint8Array(CAP);
-const WX = new Float64Array(CAP), WY = new Float64Array(CAP), WN = new Int32Array(CAP);
-const AT = new Int32Array(CAP * CAP); // where a pair's encounter or hold is kept
+const IN = new Int32Array(CAP); // 1 once read in, 2 once awake, 3 left out
+const GOT = new Int32Array(CAP); // men read in on a step between looks
+const FOUND = new Int32Array(CAP * 8), SEEN = new Float64Array(CAP * 8); // pairs a look found
 const HITS = [];
 let count = 0;
 let sorted = 0; // how many ORD holds; only a place to start sorting from
 let asks = -1; // rulesNow() for this call
+let got = -1; // how many GOT holds; -1 when everyone is in
+let MEN = null, RADS = null;
 
 function askFor(state, i, j, how) {
   if (asks < 0) asks = rulesNow(state, how);
@@ -199,119 +208,211 @@ function askFor(state, i, j, how) {
 }
 function sigOf(state, i) {
   let k = SIG[i];
-  if (k < 0) k = SIG[i] = standing(state, MEN[i], BOD[i]);
+  if (k < 0) {
+    const p = MEN[i];
+    k = SIG[i] = standing(state, p, p.solid, state.solidNow.tied[i]);
+  }
   return k;
 }
 
 const weight = (state, p, s) => (s.fixed ? 0 : 1 / (s.mass * s.firm * firmness(state, p)));
 
 function wake(N, s, i) {
-  if (AWAKE[i]) return;
-  AWAKE[i] = 1;
+  if (IN[i] === 2) return;
+  IN[i] = 2;
   s.lx = VX[i];
   s.ly = VY[i];
   N.live.push(i);
 }
 
+// What about the play makes every rule be asked afresh.
+function keyOf(state) {
+  const q = state.qbBody;
+  return (state.tackle ? 1 : 0) + (state.qbRunner ? 2 : 0) + (state.scramble ? 4 : 0) + (q && q.on ? 8 : 0) + (q && q.back ? 16 : 0);
+}
+
 function collide(state, dt, how) {
   const N = state.solidNow;
-  const O = state.offense;
-  const D = state.defense;
-  const no = O.length;
-  const n = no + D.length;
-  if (n > CAP || !N.rad || N.rad.length !== n) return;
+  const n = N.rad.length;
+  if (n > CAP) return;
+  const now = ++N.n;
+  let full = now >= N.next;
+  if (!full && (N.ph !== state.phase || N.how !== how)) full = true;
+  const L = N.live;
+  if (!full && N.watch.length === 0 && L.length === 0 && N.ways.length === 0) return;
   count = n;
   asks = -1;
-  N.n++;
-  // A new phase asks every rule afresh.
-  const key = (state.tackle ? 1 : 0) + (state.qbRunner ? 2 : 0) + (state.scramble ? 4 : 0) + (state.qbBody && state.qbBody.on ? 8 : 0) + (state.ball && state.ball.meet ? 16 : 0);
-  if (N.ph !== state.phase || N.how !== how || N.key !== key) {
-    N.ph = state.phase;
-    N.how = how;
-    N.key = key;
-    N.era = N.n;
-    N.holds.length = 0;
-  }
-  gather(O, D, no, n, N.rad);
-  const M = N.marked;
-  for (let k = 0; k < M.length; k++) {
-    const i = M[k];
-    const tie = BOD[i].tie;
-    if (tie !== null) {
-      const q = state.byId[tie];
-      if (q && q.solid) TIED[i] = q.solid.i;
+  MEN = N.men;
+  RADS = N.rad;
+  if (full) {
+    const key = keyOf(state);
+    if (N.ph !== state.phase || N.how !== how || N.key !== key) {
+      N.ph = state.phase;
+      N.how = how;
+      N.key = key;
+      N.era = now;
     }
+    got = -1;
+    gather(MEN, RADS, N.tied, n);
+  } else {
+    got = 0;
+    for (let k = 0; k < L.length; k++) fetch(L[k]);
   }
-  const L = N.live;
   for (let k = 0; k < L.length; k++) {
     const i = L[k];
     const p = MEN[i];
-    const s = BOD[i];
-    AWAKE[i] = 1;
+    const s = p.solid;
+    if (IN[i] === 3) {
+      lose(state, N, s, i);
+      L[k] = L[L.length - 1];
+      L.pop();
+      k--;
+      continue;
+    }
+    IN[i] = 2;
     if (s.shake > 0) shaken(p, s, dt);
     if (s.on) intent(p, s, dt);
     if (s.w !== null && s.w.out > 0) workFree(state, p, s, dt, how);
-    s.touch = 0;
-    WX[i] = 0;
-    WY[i] = 0;
-    WN[i] = 0;
+    if (s.touch !== 0) s.touch = 0;
   }
-  order(n);
 
-  if (SOLID.steer) {
-    if (N.n % SOLID.every === 1 % SOLID.every) scan(state, N, n, how);
-    if (N.ways.length || L.length) swerve(state, N, dt, how);
+  if (full) {
+    order(n);
+    if (SOLID.steer) scan(state, N, n, how);
   }
-  for (let k = 0; k < L.length; k++) {
-    const i = L[k];
-    CX[i] = MEN[i].vx;
-    CY[i] = MEN[i].vy;
+  if (SOLID.steer && (N.ways.length || L.length)) {
+    if (N.ways.length && (full || now % SOLID.pace === 0)) swerve(state, N, dt, how, full);
+    for (let k = 0; k < L.length; k++) {
+      const i = L[k];
+      const p = MEN[i];
+      const s = p.solid;
+      if (s.on) drive(p, s, dt);
+      CX[i] = p.vx;
+      CY[i] = p.vy;
+    }
+  } else {
+    for (let k = 0; k < L.length; k++) {
+      const i = L[k];
+      CX[i] = MEN[i].vx;
+      CY[i] = MEN[i].vy;
+    }
   }
-  meet(state, N, n, dt, how);
+  if (full) {
+    // Looks fall on the same steps whatever came between.
+    const left = SOLID.every - ((now - 1) % SOLID.every);
+    N.next = now + left;
+    if (N.meets.length) forget(state, N.meets);
+    survey(state, N, n, left * dt, dt, how);
+  }
+  if (N.watch.length) meet(state, N, dt, how);
+  if (L.length) after(state, L, dt, how);
+  if (got < 0) {
+    for (let i = 0; i < n; i++) {
+      SIG[i] = -1;
+      IN[i] = 0;
+    }
+  } else {
+    for (let k = 0; k < got; k++) {
+      SIG[GOT[k]] = -1;
+      IN[GOT[k]] = 0;
+    }
+  }
+  MEN = RADS = null;
+}
 
+function after(state, L, dt, how) {
   for (let k = L.length - 1; k >= 0; k--) {
     const i = L[k];
     const p = MEN[i];
-    const s = BOD[i];
+    const s = p.solid;
     const w = s.w;
-    s.dvx = p.vx - VX[i];
-    s.dvy = p.vy - VY[i];
-    s.lx = p.vx;
-    s.ly = p.vy;
-    if (!s.on && (s.ox !== 0 || s.oy !== 0)) {
-      const f = Math.max(0, 1 - 2.5 * dt);
-      s.ox *= f;
-      s.oy *= f;
-      if (s.ox * s.ox + s.oy * s.oy < 1e-4) s.ox = s.oy = 0;
+    const vx = p.vx;
+    const vy = p.vy;
+    const dvx = vx - VX[i];
+    const dvy = vy - VY[i];
+    if (s.dvx !== dvx) s.dvx = dvx;
+    if (s.dvy !== dvy) s.dvy = dvy;
+    s.lx = vx;
+    s.ly = vy;
+    if (s.on) {
+      if (s.turn > 0 && s.touch === 0) s.turn = Math.max(0, s.turn - 2 * dt);
+      if (w.pin > 0) pinned(state, p, s, i, dt, how);
+      continue;
     }
+    if (s.ox !== 0 || s.oy !== 0) s.ox = s.oy = 0;
     const out = w !== null && w.out > 0;
     if (s.turn > 0 && s.touch === 0 && !out) s.turn = Math.max(0, s.turn - 2 * dt);
     if (w !== null && (w.pin > 0 || out)) pinned(state, p, s, i, dt, how);
-    if (!s.on && s.touch === 0 && s.shake <= 0 && s.turn <= 0 && (w === null || (w.pin <= 0 && w.out <= 0)) && s.ox === 0 && s.oy === 0 && s.dvx === 0 && s.dvy === 0) {
+    if (s.touch === 0 && s.shake <= 0 && s.turn <= 0 && (w === null || (w.pin <= 0 && w.out <= 0)) && dvx === 0 && dvy === 0) {
       L[k] = L[L.length - 1];
       L.pop();
     }
   }
-  for (let i = 0; i < n; i++) {
-    MEN[i] = null;
-    BOD[i] = null;
-    TIED[i] = -1;
-    SIG[i] = -1;
-    AWAKE[i] = 0;
-  }
 }
 
-function gather(O, D, no, n, rad) {
+// False for NaN and infinities.
+const finite = (v) => v - v === 0;
+
+function gather(men, rad, tied, n) {
+  let sum = 0;
   for (let i = 0; i < n; i++) {
-    const p = i < no ? O[i] : D[i - no];
-    MEN[i] = p;
-    BOD[i] = p.solid;
-    X[i] = p.x;
-    Y[i] = p.y;
-    CX[i] = VX[i] = p.vx;
-    CY[i] = VY[i] = p.vy;
+    const p = men[i];
+    const x = p.x;
+    const y = p.y;
+    const vx = p.vx;
+    const vy = p.vy;
+    X[i] = x;
+    Y[i] = y;
+    CX[i] = VX[i] = vx;
+    CY[i] = VY[i] = vy;
     RAD[i] = rad[i];
+    TIED[i] = tied[i];
+    IN[i] = 1;
+    sum += x + y + vx + vy;
   }
+  if (!finite(sum)) for (let i = 0; i < n; i++) if (!finite(X[i] + Y[i] + VX[i] + VY[i])) aside(i);
+}
+
+function fetch(i) {
+  if (IN[i] !== 0) return;
+  const p = MEN[i];
+  GOT[got++] = i;
+  IN[i] = 1;
+  const x = p.x;
+  const y = p.y;
+  const vx = p.vx;
+  const vy = p.vy;
+  X[i] = x;
+  Y[i] = y;
+  CX[i] = VX[i] = vx;
+  CY[i] = VY[i] = vy;
+  RAD[i] = RADS[i];
+  if (!finite(x + y + vx + vy)) aside(i);
+}
+
+// A man whose place or pace is no number is left out of everything, so
+// that it spreads to nobody else.
+function aside(i) {
+  IN[i] = 3;
+  X[i] = 1e6 + 100 * i;
+  Y[i] = 1e6;
+  CX[i] = VX[i] = CY[i] = VY[i] = 0;
+}
+function lose(state, N, s, i) {
+  const W = N.ways;
+  for (let k = W.length - 1; k >= 0; k--) {
+    if (W[k].i !== i && W[k].j !== i) continue;
+    endWay(state, W[k]);
+    W.splice(k, 1);
+  }
+  rest(MEN[i]);
+  s.lx = s.ly = 0;
+}
+
+// Everyone, for what looks round a man between looks.
+function everyone() {
+  if (got < 0) return;
+  for (let i = 0; i < count; i++) fetch(i);
 }
 
 // In order across the field, and by index where level, so that where the
@@ -412,7 +513,7 @@ function pinned(state, p, s, i, dt, how) {
   let gx = goal ? GOAL.x - p.x : s.w.gx;
   let gy = goal ? GOAL.y - p.y : s.w.gy;
   const g = len(gx, gy);
-  if (g < 1e-4) {
+  if (!(g >= 1e-4) || !finite(g)) {
     s.w.pin = 0;
     return;
   }
@@ -422,11 +523,14 @@ function pinned(state, p, s, i, dt, how) {
 }
 
 function beside(i) {
+  const x = X[i];
+  const y = Y[i];
   for (let j = 0; j < count; j++) {
     if (j === i) continue;
-    const dx = X[j] - X[i];
+    const q = MEN[j];
+    const dx = q.x - x;
     if (dx > 1.3 || dx < -1.3) continue;
-    const dy = Y[j] - Y[i];
+    const dy = q.y - y;
     if (dx * dx + dy * dy < 1.7) return true;
   }
   return false;
@@ -436,6 +540,7 @@ function beside(i) {
 const TRIES = [[1, 0, 0], [0.82, 0.57, 0.25], [0.82, -0.57, 0.25], [0.42, 0.91, 0.6], [0.42, -0.91, 0.6], [-0.17, 0.98, 1.1], [-0.17, -0.98, 1.1]];
 
 function leave(state, p, s, i, gx, gy) {
+  everyone();
   let best = 1e9;
   for (let k = 0; k < TRIES.length; k++) {
     const T = TRIES[k];
@@ -450,7 +555,7 @@ function leave(state, p, s, i, gx, gy) {
       if (along < 0.1 || along > 2.4) continue;
       const off = Math.abs(dx * uy - dy * ux);
       const need = RAD[i] + RAD[j];
-      if (off < need) c += (need - off) * (BOD[j].tie !== null || BOD[j].fixed ? 5 : 3) * (1.3 - along * 0.3);
+      if (off < need) c += (need - off) * (MEN[j].solid.tie !== null || MEN[j].solid.fixed ? 5 : 3) * (1.3 - along * 0.3);
     }
     const x = p.x + ux * 1.5;
     if (x < 0.8 || x > FIELD_WIDTH - 0.8) c += 5;
@@ -470,7 +575,7 @@ function leave(state, p, s, i, gx, gy) {
 function workFree(state, p, s, dt, how) {
   if (!canLeave(p, s)) return;
   // Bending back toward where he means to go as he clears.
-  if (s.touch === 0 && goalOf(state, p, how, GOAL)) {
+  if (s.touch === 0 && goalOf(state, p, how, GOAL) && finite(GOAL.x + GOAL.y)) {
     const gx = GOAL.x - p.x;
     const gy = GOAL.y - p.y;
     const g = len(gx, gy) || 1;
@@ -518,11 +623,8 @@ function intent(p, s, dt) {
   const along = (p.vx - s.lx) * s.w.hx + (p.vy - s.ly) * s.w.hy;
   const f = p.vx * s.w.hx + p.vy * s.w.hy;
   const sf = s.sx * s.w.hx + s.sy * s.w.hy;
-  if (sf > -0.05) {
-    // What bending took off him is still pace he means to have.
-    if (s.w.owed > 0 && (along < 0 || s.touch > 0)) s.w.owed = s.touch > 0 ? 0 : Math.max(0, s.w.owed + along);
-    s.w.rv = Math.max(0, f + s.w.owed);
-  } else if (f > s.w.rv) s.w.rv = f;
+  if (sf > -0.05) s.w.rv = Math.max(0, f);
+  else if (f > s.w.rv) s.w.rv = f;
   else if (along < 0) s.w.rv = Math.max(0, s.w.rv + along);
   else if (s.w.rv < SOLID.gather && along > 0.5 * dt) s.w.rv = Math.min(SOLID.gather, s.w.rv + along);
   else if (along < 0.5 * dt) s.w.rv = Math.max(f, s.w.rv - 6 * dt); // his legs no longer push on
@@ -542,11 +644,11 @@ function refused(N, key) {
   for (let k = 0; k < R.length; k += 2) if (R[k] === key) return R[k + 1] > N.n;
   return false;
 }
-function refuse(N, key, steps = 16) {
+function refuse(N, key, steps = SOLID.refuse) {
   if (steps <= SOLID.every) return;
   const R = N.no;
   for (let k = R.length - 2; k >= 0; k -= 2) {
-    if (R[k + 1] <= N.n) {
+    if (R[k] === key || R[k + 1] <= N.n) {
       R[k] = key;
       R[k + 1] = N.n + steps;
       return;
@@ -555,44 +657,32 @@ function refuse(N, key, steps = 16) {
   R.push(key, N.n + steps);
 }
 
-function scan(state, N, n, how) {
+// Pairs whose courses cross within `look`, into FOUND. Numbers only, here
+// and in nearing(), so that these loops stay quick whatever the men are.
+function crossings(n, look, least, see, most) {
   let lo = 1e9;
-  let any = false;
-  for (let k = 0; k < n; k++) {
-    const s = BOD[k];
-    if (s.on) {
-      IX[k] = s.w.ix;
-      IY[k] = s.w.iy;
-    } else {
-      IX[k] = VX[k];
-      IY[k] = VY[k];
-    }
-    CAN[k] = TIED[k] < 0 && canSteer(MEN[k]) ? 1 : 0;
-    if (CAN[k]) any = true;
-    if (IX[k] < lo) lo = IX[k];
-  }
-  if (!any) return;
-  const look = SOLID.look;
-  const most = 1 + 18 * look;
-  const least = SOLID.least * SOLID.least;
-  const see = SOLID.see + 0.05;
+  for (let k = 0; k < n; k++) if (IX[k] < lo) lo = IX[k];
+  const far = 1 + 18 * look;
+  let c = 0;
   for (let x = 0; x < n; x++) {
     const i0 = ORD[x];
     const ax = SX[x];
     const ay = SY[x];
     const avx = IX[i0];
     const avy = IY[i0];
+    const ca = CAN[i0];
     // Nobody further across can close in time.
-    const reach = Math.min(most, 1 + Math.max(0, avx - lo) * look);
+    const reach = Math.min(far, most + Math.max(0, avx - lo) * look);
     for (let y = x + 1; y < n; y++) {
       const dx = SX[y] - ax;
       if (dx > reach) break;
       const j0 = ORD[y];
       const wx = IX[j0] - avx;
-      if (dx + wx * look > 1) continue;
+      if (dx + wx * look > most) continue;
+      if (ca !== 2 && CAN[j0] !== 2) continue;
       const dy = SY[y] - ay;
-      if (dy > most || dy < -most) continue;
       const wy = IY[j0] - avy;
+      if (dy > most ? dy + wy * look > most : dy < -most && dy + wy * look < -most) continue;
       const w2 = wx * wx + wy * wy;
       if (w2 < least) continue;
       const tc = -(dx * wx + dy * wy) / w2;
@@ -601,14 +691,43 @@ function scan(state, N, n, how) {
       const my = dy + wy * tc;
       const g = RAD[i0] + RAD[j0] + see;
       if (mx * mx + my * my > g * g) continue;
-      if (!CAN[i0] && !CAN[j0]) continue;
-      const i = i0 < j0 ? i0 : j0;
-      const j = i0 < j0 ? j0 : i0;
-      if (wayOf(N, i, j) || refused(N, i * CAP + j)) continue;
-      if (!plan(state, N, i, j, how)) refuse(N, i * CAP + j);
+      if (c < FOUND.length) FOUND[c++] = i0 < j0 ? i0 * CAP + j0 : j0 * CAP + i0;
     }
   }
+  return c;
 }
+
+function scan(state, N, n, how) {
+  // Before the catch two men of the trenches never steer round each other.
+  const pocket = how === "play" && (N.ph === "live" || N.ph === "air") && N.key === 0 && !state.screen && !state.runFit && !state.solidBare;
+  const line = N.line;
+  if (N.n === 1) for (let k = 0; k < n; k++) if (MEN[k].rush) line[k] = 2;
+  for (let k = 0; k < n; k++) {
+    IX[k] = VX[k];
+    IY[k] = VY[k];
+    if (!pocket) CAN[k] = TIED[k] >= 0 ? 0 : 2;
+    else CAN[k] = TIED[k] >= 0 || line[k] === 1 || (line[k] === 2 && inRush(MEN[k])) ? 3 : 2;
+  }
+  const L = N.live;
+  for (let k = 0; k < L.length; k++) {
+    const i = L[k];
+    const s = MEN[i].solid;
+    if (s.on) {
+      IX[i] = s.w.ix;
+      IY[i] = s.w.iy;
+    }
+  }
+  const see = SOLID.see + (N.ph === "air" ? 0.05 : 0);
+  const c = crossings(n, SOLID.look, SOLID.least * SOLID.least, see, 2 * N.big + see);
+  for (let k = 0; k < c; k++) {
+    const key = FOUND[k];
+    const i = key >> 6;
+    const j = key & 63;
+    if (refused(N, key) || wayOf(N, i, j)) continue;
+    if (!plan(state, N, i, j, how)) refuse(N, key);
+  }
+}
+const inRush = (p) => !!p.rush && p.rush.phase !== "dropped";
 
 const canSteer = (p) => {
   const s = p.solid;
@@ -742,7 +861,7 @@ function plan(state, N, i, j, how) {
   if (look <= 0) return false;
   // Not asked again before it can be in sight.
   if (tc > look) {
-    refuse(N, i * CAP + j, Math.min(12, Math.floor((tc - look) * 50)));
+    refuse(N, i * CAP + j, Math.min(20, Math.floor((tc - look) * 50)));
     return true;
   }
   const mx = rx + wx * tc;
@@ -784,7 +903,7 @@ function plan(state, N, i, j, how) {
       const long = R.long >= 0 ? R.long : SOLID.longest;
       best = { i, j, nx, ny, g, clear, t0: state.t, at: state.t + tc, end: state.t + Math.min(long, tc + 0.35), look, clear0: 0,
         ax: MA.ex, ay: MA.ey, ak: MA.k, sa: MA.side, bx: MB.ex, by: MB.ey, bk: MB.k, sb: MB.side,
-        ra: -1, rb: -1, ma: 0, mb: 0, ka: sigOf(state, i), kb: sigOf(state, j) };
+        ra: -1, rb: -1, ma: 0, mb: 0, ka: sigOf(state, i), kb: sigOf(state, j), till: N.n + 32, t: state.t };
     }
   }
   if (!best) return false;
@@ -798,16 +917,11 @@ function begin(N, p, o, side, keep) {
   const s = p.solid;
   const i = s.i;
   work(s);
-  if (!AWAKE[i]) {
-    wake(N, s, i);
-    WX[i] = WY[i] = 0;
-    WN[i] = 0;
-  }
+  wake(N, s, i);
   if (!s.on) {
     const v = len(p.vx, p.vy);
     s.on = true;
     s.still = v < 1.5;
-    s.w.owed = 0;
     s.w.rv = v;
     s.w.ix = p.vx;
     s.w.iy = p.vy;
@@ -815,8 +929,9 @@ function begin(N, p, o, side, keep) {
       s.w.hx = p.vx / v;
       s.w.hy = p.vy / v;
     } else {
-      s.w.hx = cos(p.facing || 0);
-      s.w.hy = sin(p.facing || 0);
+      const face = finite(p.facing) ? p.facing : 0;
+      s.w.hx = cos(face);
+      s.w.hy = sin(face);
       s.w.ix = s.w.iy = 0;
     }
     s.sx = s.sy = 0;
@@ -825,6 +940,7 @@ function begin(N, p, o, side, keep) {
     s.w.own = homes(p);
   }
   s.w.keep = keep;
+  s.w.busy = 0;
   s.rest = 0;
   s.of = o.id;
   s.side = side;
@@ -835,18 +951,31 @@ function endWay(state, W) {
   if (W.rb >= 0) state.swerves[W.rb].t1 = state.t;
 }
 
-function swerve(state, N, dt, how) {
+function swerve(state, N, dt0, how, full) {
   const W = N.ways;
+  const L = N.live;
   const t = state.t;
+  for (let k = 0; k < L.length; k++) {
+    const w = MEN[L[k]].solid.w;
+    if (w !== null && w.busy !== 0) {
+      w.tx = w.ty = 0;
+      w.busy = 0;
+    }
+  }
   for (let k = W.length - 1; k >= 0; k--) {
     const E = W[k];
     const a = MEN[E.i];
     const b = MEN[E.j];
-    let done = t > E.end || (E.g > 0.02 && !canSteer(a)) || (E.g < 0.98 && !canSteer(b)) || turned(a) || turned(b);
-    if (!done) {
+    const A = a.solid;
+    const B = b.solid;
+    const dt = Math.max(dt0, t - E.t);
+    E.t = t;
+    let done = t > E.end || !finite(a.x + a.y + a.vx + a.vy + b.x + b.y + b.vx + b.vy) || (E.g > 0.02 && !canSteer(a)) || (E.g < 0.98 && !canSteer(b)) || turned(a) || turned(b);
+    if (!done && full) {
       const ka = sigOf(state, E.i);
       const kb = sigOf(state, E.j);
-      if (N.era === N.n || ka !== E.ka || kb !== E.kb || (N.n + k) % 12 === 0) {
+      if (N.era === N.n || ka !== E.ka || kb !== E.kb || N.n >= E.till) {
+        E.till = N.n + 32;
         E.ka = ka;
         E.kb = kb;
         const R = askFor(state, E.i, E.j, how);
@@ -875,30 +1004,22 @@ function swerve(state, N, dt, how) {
     const left = Math.min(1.5, E.clear - miss);
     // Arrive a little early, then hold.
     const rate = left > 0 && E.clear0 === 0 ? left / Math.max(0.2, tt * 0.85) : 0;
-    if (E.g > 0.02) {
+    if (E.g > 0.02 && A.w !== null) {
       const v = (rate * E.g) / E.ak;
-      WX[E.i] += E.ax * v;
-      WY[E.i] += E.ay * v;
-      WN[E.i]++;
-      E.ma += Math.max(0, a.solid.sx * E.ax + a.solid.sy * E.ay) * dt;
+      A.w.tx += E.ax * v;
+      A.w.ty += E.ay * v;
+      A.w.busy++;
+      E.ma += Math.max(0, A.sx * E.ax + A.sy * E.ay) * dt;
       E.ra = noteWay(state, E, E.ra, a, b, E.sa, E.ma, E.ma + (Math.max(0, left) * E.g) / E.ak);
     }
-    if (E.g < 0.98) {
+    if (E.g < 0.98 && B.w !== null) {
       const v = (rate * (1 - E.g)) / E.bk;
-      WX[E.j] += E.bx * v;
-      WY[E.j] += E.by * v;
-      WN[E.j]++;
-      E.mb += Math.max(0, b.solid.sx * E.bx + b.solid.sy * E.by) * dt;
+      B.w.tx += E.bx * v;
+      B.w.ty += E.by * v;
+      B.w.busy++;
+      E.mb += Math.max(0, B.sx * E.bx + B.sy * E.by) * dt;
       E.rb = noteWay(state, E, E.rb, b, a, E.sb, E.mb, E.mb + (Math.max(0, left) * (1 - E.g)) / E.bk);
     }
-  }
-  const L = N.live;
-  for (let k = 0; k < L.length; k++) {
-    const i = L[k];
-    const p = MEN[i];
-    const s = p.solid;
-    if (!s.on) continue;
-    drive(p, s, i, dt);
   }
 }
 
@@ -944,15 +1065,16 @@ function toward(s, tx, ty, lim) {
   s.sy += ey;
 }
 
-function drive(p, s, i, dt) {
-  const busy = WN[i] > 0;
-  const hx = s.w.hx;
-  const hy = s.w.hy;
+function drive(p, s, dt) {
+  const w = s.w;
+  const busy = w.busy > 0;
+  const hx = w.hx;
+  const hy = w.hy;
   let tx = 0;
   let ty = 0;
   if (busy) {
-    tx = WX[i];
-    ty = WY[i];
+    tx = w.tx;
+    ty = w.ty;
     if (s.still) {
       const v = len(tx, ty);
       if (v > SOLID.step) {
@@ -1027,18 +1149,10 @@ function drive(p, s, i, dt) {
       if (l * home > 0) l -= home * Math.min(l * home, step);
     }
     if (sf < -0.02 && f > s.w.rv + sf) f = Math.max(s.w.rv + sf, f - Math.max(SOLID.checkAcc, SOLID.acc) * dt);
-    // Bending costs a little of the pace ahead, once.
+    // Bending costs a little of the pace ahead.
     const top = Math.sqrt(Math.max(0, s.w.rv * s.w.rv - (1 - s.w.keep) * l * l));
-    if (SOLID.owed > 0) {
-      const more = Math.min(SOLID.owed, s.w.rv - top) - s.w.owed;
-      if (more > 0 && sf > -0.02 && Math.abs(sl) > 0.05 && f > 0) {
-        const d = Math.min(more, step, f);
-        f -= d;
-        s.w.owed += d;
-      }
-    } else if (f > top && Math.abs(sl) > 0.05) f = Math.max(top, f - step);
+    if (f > top && Math.abs(sl) > 0.05) f = Math.max(top, f - step);
   } else {
-    s.w.owed = 0;
     if (turned(p) || s.w.rv < 1 || s.blind) return finish(s);
     // Let the bend out, and lead him home if his own legs don't.
     const home = ol > 0 ? -1 : 1;
@@ -1069,16 +1183,16 @@ function finish(s) {
   s.side = 0;
   s.sx = s.sy = 0;
   s.rest = 0;
-  s.w.owed = 0;
-  if (s.rail) s.ox = s.oy = 0;
+  s.w.busy = 0;
+  s.w.tx = s.w.ty = 0;
+  s.ox = s.oy = 0;
 }
 
 // ------------------------------------------------------------ meeting
 
 // Yards beyond two bodies' gap inside which a pair is looked at (a rule
 // may keep them a little further apart).
-const NEAR = 0.08;
-const HOLD = 6; // numbers kept for each pair held in one block
+const NEAR = 0.06;
 
 // The pair's rule, kept on their encounter for a while.
 function ask(state, N, E, how) {
@@ -1092,18 +1206,27 @@ function ask(state, N, E, how) {
   E.ka = sigOf(state, i);
   E.kb = sigOf(state, j);
   E.gap = R.gap > 0 ? R.gap : 0;
-  E.give = R.give >= 0 ? clamp(R.give, 0, 1) : -1;
+  E.give = giveOf(state, i, j, R.give >= 0 ? clamp(R.give, 0, 1) : -1);
   E.kind = R.kind == null ? null : R.kind;
   E.soft = R.soft >= 0 ? R.soft : quiet ? 0 : 1;
   E.slip = R.slip === -1 || R.slip === undefined ? !quiet : !!R.slip;
-  E.free = R.free === -1 || R.free === undefined ? !bound(state, MEN[i], MEN[j], how) : !!R.free;
+  E.free = R.free === -1 || R.free === undefined ? -1 : R.free ? 1 : 0;
+  E.fresh = freshAt(state, MEN[i], MEN[j]);
   E.squeeze = R.squeeze >= 0 ? R.squeeze : SOLID.squeeze;
 }
 
+// Whether one pinned against the other may work free.
+function freeOf(state, E, how) {
+  if (E.free < 0) E.free = bound(state, MEN[E.i], MEN[E.j], how) ? 0 : 1;
+  return E.free > 0;
+}
+
+const leaving = (p) => p.solid.w !== null && p.solid.w.out > 0;
+
 // Share of a correction man i takes.
 function giveOf(state, i, j, give) {
-  const A = BOD[i];
-  const B = BOD[j];
+  const A = MEN[i].solid;
+  const B = MEN[j].solid;
   if (A.fixed) return 0;
   if (B.fixed) return 1;
   if (give >= 0) return give;
@@ -1111,87 +1234,139 @@ function giveOf(state, i, j, give) {
   return wa / (wa + weight(state, MEN[j], B));
 }
 
-// Two men in one block, when their rule only keeps them a little apart:
-// that is asked once for as long as the block lasts. Returns where it is
-// kept in N.holds, or -1 when the pair goes the usual way.
-function holdOf(state, N, i, j, how) {
-  const H = N.holds;
-  const key = i * CAP + j;
-  const ka = sigOf(state, i);
-  const kb = sigOf(state, j);
-  let h = AT[key] < 0 ? -AT[key] - 1 : -1;
-  if (h >= 0 && H[h + 4] === ka && H[h + 5] === kb) return H[h + 2] < 0 ? -1 : h;
-  const R = askFor(state, i, j, how);
-  const plain = R.kind === "" && !(R.soft > 0) && R.slip !== true && R.free !== true;
-  if (h < 0) {
-    h = H.length;
-    AT[key] = -h - 1;
-    H.push(i, j, 0, 0, 0, 0);
-  }
-  H[h + 2] = plain ? Math.max(0, R.gap) : -1;
-  H[h + 3] = giveOf(state, i, j, R.give >= 0 ? clamp(R.give, 0, 1) : -1);
-  H[h + 4] = ka;
-  H[h + 5] = kb;
-  return plain ? h : -1;
-}
-
 let hits = 0;
+const WATCH = 4; // numbers kept for each pair watched: key, where kept, reach squared, reach squared with a step's closing
 
-function meet(state, N, n, dt, how) {
-  const M = N.meets;
-  const H = N.holds;
-  hits = 0;
-  for (let k = 0; k < M.length; k++) AT[M[k].i * CAP + M[k].j] = k + 1;
-  for (let k = 0; k < H.length; k += HOLD) AT[H[k] * CAP + H[k + 1]] = -k - 1;
-  near(state, N, n, dt, how);
-  for (let k = 0; k < M.length; k++) AT[M[k].i * CAP + M[k].j] = 0;
-  for (let k = 0; k < H.length; k += HOLD) AT[H[k] * CAP + H[k + 1]] = 0;
-  if (hits > 0) settle(state, dt);
-  if (M.length) forget(state, M);
-}
-
-// Finds the pairs that come near each other in this step.
-function near(state, N, n, dt, how) {
+// Pairs that may come within `more` of touching in the next T seconds,
+// into FOUND, and how near (squared) into SEEN. Two men in one block count
+// only within `held`.
+function nearing(n, T, more, big, held) {
   let lo = 1e9;
-  let big = 0;
-  for (let i = 0; i < n; i++) {
-    if (CX[i] < lo) lo = CX[i];
-    if (RAD[i] > big) big = RAD[i];
-  }
+  for (let i = 0; i < n; i++) if (CX[i] < lo) lo = CX[i];
+  let c = 0;
   for (let x = 0; x < n; x++) {
     const i0 = ORD[x];
     const ax = SX[x];
     const ay = SY[x];
     const avx = CX[i0];
     const avy = CY[i0];
-    const ra = RAD[i0] + NEAR;
-    // As far across as anyone could close from in this step.
-    const reach = ra + big + (avx > lo ? (avx - lo) * dt : 0);
+    const ra = RAD[i0] + more;
+    const reach = ra + big + (avx > lo ? (avx - lo) * T : 0);
+    const far = ra + big + 24 * T;
+    const ta = TIED[i0];
     for (let y = x + 1; y < n; y++) {
       const dx = SX[y] - ax;
       if (dx > reach) break;
-      const j0 = ORD[y];
       const dy = SY[y] - ay;
-      const lim = ra + RAD[j0];
+      if (dy > far || dy < -far) continue;
+      const j0 = ORD[y];
+      const lim = ta >= 0 && ta === TIED[j0] ? held : ra + RAD[j0];
       const wx = CX[j0] - avx;
+      if (dx > lim && dx + wx * T > lim) continue;
       const wy = CY[j0] - avy;
-      if (dx > lim && dx + wx * dt > lim) continue;
-      if (dy > lim ? dy + wy * dt > lim : dy < -lim && dy + wy * dt < -lim) continue;
-      // Nearest they come in this step.
+      if (dy > lim ? dy + wy * T > lim : dy < -lim && dy + wy * T < -lim) continue;
       const bb = dx * wx + dy * wy;
       let mx = dx;
       let my = dy;
       if (bb < 0) {
-        const u = Math.min(dt, -bb / (wx * wx + wy * wy));
+        const u = Math.min(T, -bb / (wx * wx + wy * wy));
         mx += wx * u;
         my += wy * u;
       }
       const m2 = mx * mx + my * my;
-      if (m2 > lim * lim) continue;
-      if (i0 < j0) pair(state, N, i0, j0, dx, dy, wx, wy, bb, m2, dt, how);
-      else pair(state, N, j0, i0, -dx, -dy, -wx, -wy, bb, m2, dt, how);
+      if (m2 > lim * lim || c >= FOUND.length) continue;
+      FOUND[c] = i0 < j0 ? i0 * CAP + j0 : j0 * CAP + i0;
+      SEEN[c++] = m2;
     }
   }
+  return c;
+}
+
+function meetOf(M, i, j) {
+  for (let k = 0; k < M.length; k++) if (M[k].i === i && M[k].j === j) return k;
+  return -1;
+}
+
+// Lists in N.watch the pairs that may touch in the next T seconds. Steps
+// until the next such look see only those.
+function survey(state, N, n, T, dt, how) {
+  const M = N.meets;
+  const W = N.watch;
+  const slack = SOLID.slack;
+  const held = holdGap(state, how);
+  const c = nearing(n, T, NEAR + slack, N.big, held + slack);
+  let w = 0;
+  for (let q = 0; q < c; q++) {
+    const key = FOUND[q];
+    const i = key >> 6;
+    const j = key & 63;
+    let at = meetOf(M, i, j);
+    let E;
+    if (at < 0) {
+      if (MEN[i].solid.fixed && MEN[j].solid.fixed) continue;
+      E = { i, j, at: -1, till: 0, ka: 0, kb: 0, gap: 0, give: 0.5, kind: null, soft: 1, slip: true, free: -1, fresh: false, squeeze: 1, last: -9, rec: -1, recT: -9, seen: state.t, held: 0, sq: 0, side: 0 };
+      ask(state, N, E, how);
+      at = M.length;
+      M.push(E);
+    } else {
+      E = M[at];
+      if (E.at < N.era || N.n >= E.till || E.ka !== sigOf(state, i) || E.kb !== sigOf(state, j)) ask(state, N, E, how);
+      E.seen = state.t;
+    }
+    const gap = E.gap;
+    if (gap <= 0) continue;
+    const g = gap + slack;
+    if (SEEN[q] > g * g) continue;
+    const wx = CX[j] - CX[i];
+    const wy = CY[j] - CY[i];
+    const o = gap + 0.1 + (Math.abs(wx) + Math.abs(wy)) * dt;
+    W[w] = key;
+    W[w + 1] = at;
+    W[w + 2] = gap * gap;
+    W[w + 3] = o * o;
+    w += WATCH;
+  }
+  if (W.length > w) W.length = w;
+}
+
+function meet(state, N, dt, how) {
+  const W = N.watch;
+  hits = 0;
+  for (let k = 0; k < W.length; k += WATCH) {
+    const c = W[k];
+    const i = c >> 6;
+    const j = c & 63;
+    let dx;
+    let dy;
+    if (IN[i] !== 0 && IN[j] !== 0) {
+      dx = X[j] - X[i];
+      dy = Y[j] - Y[i];
+    } else {
+      const a = MEN[i];
+      const b = MEN[j];
+      dx = b.x - a.x;
+      dy = b.y - a.y;
+    }
+    if (!(dx * dx + dy * dy <= W[k + 3])) continue;
+    fetch(i);
+    fetch(j);
+    if (IN[i] === 3 || IN[j] === 3) continue;
+    const wx = CX[j] - CX[i];
+    const wy = CY[j] - CY[i];
+    // Nearest they come in this step.
+    const bb = dx * wx + dy * wy;
+    let mx = dx;
+    let my = dy;
+    if (bb < 0) {
+      const u = Math.min(dt, -bb / (wx * wx + wy * wy));
+      mx += wx * u;
+      my += wy * u;
+    }
+    const m2 = mx * mx + my * my;
+    if (!(m2 <= W[k + 2])) continue;
+    pair(state, N, N.meets[W[k + 1]], i, j, dx, dy, wx, wy, bb, m2, dt, how);
+  }
+  if (hits > 0) settle(state, dt, how);
 }
 
 function addHit(i, j, E, nx, ny, g, gap, d, dx, dy, dt) {
@@ -1212,6 +1387,15 @@ function addHit(i, j, E, nx, ny, g, gap, d, dx, dy, dt) {
   return H;
 }
 
+// The share man i takes of `close` yd/s, moved so that neither is driven
+// back harder than SOLID.shove where the other can take it.
+function shareOut(i, j, nx, ny, g, close) {
+  const ma = (Math.max(0, CX[i] * nx + CY[i] * ny) + SOLID.shove) / close;
+  const mb = (Math.max(0, -(CX[j] * nx + CY[j] * ny)) + SOLID.shove) / close;
+  if (ma + mb < 1) return ma / (ma + mb);
+  return g > ma ? ma : 1 - g > mb ? 1 - mb : g;
+}
+
 // When within the step they come to `gap`, or -1.
 function touchAt(d2, gap, bb, w2, dt) {
   if (bb >= 0) return -1;
@@ -1221,60 +1405,21 @@ function touchAt(d2, gap, bb, w2, dt) {
   return toi > dt ? -1 : toi;
 }
 
-function pair(state, N, i, j, dx, dy, wx, wy, bb, m2, dt, how) {
-  const A = BOD[i];
-  const B = BOD[j];
-  if (A.fixed && B.fixed) return;
-  const key = i * CAP + j;
+function pair(state, N, E, i, j, dx, dy, wx, wy, bb, m2, dt, how) {
+  const A = MEN[i].solid;
+  const B = MEN[j].solid;
   const d2 = dx * dx + dy * dy;
   const w2 = wx * wx + wy * wy;
-
-  if (TIED[i] >= 0 && TIED[i] === TIED[j] && AT[key] <= 0) {
-    const h = holdOf(state, N, i, j, how);
-    if (h >= 0) {
-      const gap = N.holds[h + 2];
-      if (gap <= 0 || m2 > gap * gap) return;
-      let nx;
-      let ny;
-      const d = Math.sqrt(d2);
-      if (d > gap) {
-        const toi = touchAt(d2, gap, bb, w2, dt);
-        if (toi < 0) return;
-        nx = (dx + wx * toi) / gap;
-        ny = (dy + wy * toi) / gap;
-      } else if (d > 1e-4) {
-        nx = dx / d;
-        ny = dy / d;
-      } else {
-        nx = cos(i * 2.4 + j);
-        ny = sin(i * 2.4 + j);
-      }
-      wake(N, A, i);
-      wake(N, B, j);
-      A.touch++;
-      B.touch++;
-      addHit(i, j, null, nx, ny, N.holds[h + 3], gap, d, dx, dy, dt).took = 0;
-      return;
-    }
-    // The usual way from here; the hold's entry only remembers that.
-  }
-
   const t = state.t;
-  let E;
-  const at = AT[key];
-  if (at > 0) E = N.meets[at - 1];
-  else {
-    if (at < 0) dropHold(N, -at - 1);
-    E = { i, j, at: -1, till: 0, ka: 0, kb: 0, gap: 0, give: -1, kind: null, soft: 1, slip: true, free: true, squeeze: 1, last: -9, rec: -1, recT: -9, seen: t, held: 0, sq: 0, side: 0 };
-    N.meets.push(E);
-    AT[key] = N.meets.length;
+  // Some rules go by how hard they meet.
+  if (E.fresh && E.at !== N.n && t - E.last > SOLID.part) {
+    ask(state, N, E, how);
+    if (E.gap <= 0) return;
   }
-  if (E.at < N.era || N.n >= E.till || E.ka !== sigOf(state, i) || E.kb !== sigOf(state, j)) ask(state, N, E, how);
-  E.seen = t;
-  if (E.gap <= 0) return;
   let gap = E.gap;
-  const oa = E.free && A.w !== null && A.w.out > 0;
-  const ob = E.free && B.w !== null && B.w.out > 0;
+  let oa = A.w !== null && A.w.out > 0;
+  let ob = B.w !== null && B.w.out > 0;
+  if ((oa || ob) && !freeOf(state, E, how)) oa = ob = false;
   if (E.sq > 0) gap *= 1 - (1 - E.squeeze) * E.sq;
   if (oa || ob) gap = Math.min(gap, Math.max(SOLID.outLeast, E.gap * (1 - (1 - SOLID.outGap) * Math.max(oa ? A.turn : 0, ob ? B.turn : 0))));
   if (m2 > gap * gap) return;
@@ -1293,7 +1438,7 @@ function pair(state, N, i, j, dx, dy, wx, wy, bb, m2, dt, how) {
     nx = cos(i * 2.4 + j);
     ny = sin(i * 2.4 + j);
   }
-  let g = giveOf(state, i, j, E.give);
+  let g = A.fixed ? 0 : B.fixed ? 1 : E.give;
   if (!A.fixed && !B.fixed) {
     if (oa && !ob && g > 0) g = Math.min(g, SOLID.outGive);
     else if (ob && !oa && g < 1) g = Math.max(g, 1 - SOLID.outGive);
@@ -1303,9 +1448,20 @@ function pair(state, N, i, j, dx, dy, wx, wy, bb, m2, dt, how) {
   const H = addHit(i, j, E, nx, ny, g, gap, d, dx, dy, dt);
   const close = -(wx * nx + wy * ny);
   H.took = H.min + close;
+  if (close > SOLID.shove && g > 0 && g < 1) g = H.g = shareOut(i, j, nx, ny, g, close);
   A.touch++;
   B.touch++;
-  if (t - E.last > SOLID.part) strike(state, H, close, wx, wy, w2, oa || ob, how);
+  if (t - E.last > SOLID.part) {
+    if (E.rec >= 0) {
+      state.bumps[E.rec].t1 = Math.max(state.bumps[E.rec].t0, E.last);
+      E.rec = -1;
+      E.recT = E.last;
+    }
+    E.held = E.sq = 0;
+    strike(state, H, close, wx, wy, w2, oa || ob, how);
+    // A knock sends him where the last look did not expect.
+    if (close > SOLID.hitFrom) N.next = 0;
+  }
   E.last = t;
   // Held up against him.
   if (close > 0.5 || E.held > 0) E.held = close > 0.08 ? E.held + dt : Math.max(0, E.held - dt * 0.5);
@@ -1318,18 +1474,7 @@ function pair(state, N, i, j, dx, dy, wx, wy, bb, m2, dt, how) {
   }
 }
 
-function dropHold(N, h) {
-  const H = N.holds;
-  const end = H.length - HOLD;
-  AT[H[h] * CAP + H[h + 1]] = 0;
-  if (h !== end) {
-    for (let k = 0; k < HOLD; k++) H[h + k] = H[end + k];
-    AT[H[h] * CAP + H[h + 1]] = -h - 1;
-  }
-  H.length = end;
-}
-
-function settle(state, dt) {
+function settle(state, dt, how) {
   for (let k = 0; k < (hits > 1 ? SOLID.passes : 1); k++) {
     let any = false;
     for (let q = 0; q < hits; q++) {
@@ -1369,12 +1514,12 @@ function settle(state, dt) {
         b.y += H.ny * m * (1 - H.g);
       }
     }
-    if (SOLID.escape && H.E !== null && H.E.free && H.took > 0.04) {
+    if (SOLID.escape && H.E.free !== 0 && H.took > 0.04) {
       // Whoever was pushing into the other and is going nowhere.
       const pa = VX[i] * H.nx + VY[i] * H.ny;
       const pb = -(VX[j] * H.nx + VY[j] * H.ny);
-      if (H.g > 0.15 && pa > 0.05 && CX[i] * CX[i] + CY[i] * CY[i] < 4 && !(BOD[i].w !== null && BOD[i].w.out > 0)) holdUp(state, a, BOD[i], H.nx * H.took, H.ny * H.took);
-      if (H.g < 0.85 && pb > 0.05 && CX[j] * CX[j] + CY[j] * CY[j] < 4 && !(BOD[j].w !== null && BOD[j].w.out > 0)) holdUp(state, b, BOD[j], -H.nx * H.took, -H.ny * H.took);
+      if (H.g > 0.15 && pa > 0.05 && CX[i] * CX[i] + CY[i] * CY[i] < 4 && !leaving(a) && freeOf(state, H.E, how)) holdUp(state, a, a.solid, H.nx * H.took, H.ny * H.took);
+      if (H.g < 0.85 && pb > 0.05 && CX[j] * CX[j] + CY[j] * CY[j] < 4 && !leaving(b) && freeOf(state, H.E, how)) holdUp(state, b, b.solid, -H.nx * H.took, -H.ny * H.took);
     }
     H.E = null;
   }
@@ -1391,8 +1536,7 @@ function forget(state, M) {
       E.rec = -1;
       E.recT = E.last;
     }
-    E.held = 0;
-    E.sq = 0;
+    if (E.held !== 0 || E.sq !== 0) E.held = E.sq = 0;
     if (idle > SOLID.again && t - E.seen > SOLID.part) {
       M[k] = M[M.length - 1];
       M.pop();
@@ -1416,8 +1560,8 @@ function strike(state, H, close, wx, wy, w2, leaving, how) {
   const { i, j, nx, ny, g, E } = H;
   const a = MEN[i];
   const b = MEN[j];
-  const A = BOD[i];
-  const B = BOD[j];
+  const A = MEN[i].solid;
+  const B = MEN[j].solid;
   const kind = E.kind;
   const soft = leaving ? 0 : E.soft;
   const ax0 = a.vx, ay0 = a.vy, bx0 = b.vx, by0 = b.vy;
@@ -1430,7 +1574,7 @@ function strike(state, H, close, wx, wy, w2, leaving, how) {
   E.side = sg;
   if (soft <= 0 && (kind === "" || leaving)) return;
   // Along the normal.
-  const out = Math.min(SOLID.knockMost, close * SOLID.bounce * soft);
+  const out = close * SOLID.bounce * soft;
   const jn = close + out;
   // Across it.
   const jt = Math.min(Math.abs(vt), SOLID.rub * jn * soft) * (vt < 0 ? -1 : 1);
@@ -1447,6 +1591,8 @@ function strike(state, H, close, wx, wy, w2, leaving, how) {
     jolt(a, A, k * Math.min(1.4, g * 2), -tx * sg, -ty * sg);
     jolt(b, B, k * Math.min(1.4, (1 - g) * 2), tx * sg, ty * sg);
   }
+  rein(a, A, ax0, ay0, -nx, -ny, close * g);
+  rein(b, B, bx0, by0, nx, ny, close * (1 - g));
   CX[i] = a.vx;
   CY[i] = a.vy;
   CX[j] = b.vx;
@@ -1484,6 +1630,28 @@ function strike(state, H, close, wx, wy, w2, leaving, how) {
     close: r3(close), force: r3(force),
     da: flip ? db : da, db: flip ? da : db,
   });
+}
+
+// Keeps what a touch did to him beyond stopping (`need` along nx, ny)
+// within SOLID.most.
+function rein(p, s, x0, y0, nx, ny, need) {
+  const dx = p.vx - x0;
+  const dy = p.vy - y0;
+  if (dx * dx + dy * dy <= SOLID.most * SOLID.most) return;
+  const bx = nx * need;
+  const by = ny * need;
+  const ex = dx - bx;
+  const ey = dy - by;
+  // Largest share k of the extra that stays inside the limit.
+  const ee = ex * ex + ey * ey;
+  let k = 0;
+  if (need < SOLID.most && ee > 1e-9) {
+    const be = bx * ex + by * ey;
+    k = Math.min(1, (-be + Math.sqrt(Math.max(0, be * be - ee * (need * need - SOLID.most * SOLID.most)))) / ee);
+  }
+  p.vx = x0 + bx + ex * k;
+  p.vy = y0 + by + ey * k;
+  if (s.shake > 0) s.cap = Math.max(s.cap, Math.max(1.5, len(p.vx, p.vy)) + 0.5);
 }
 
 function jolt(p, s, k, tx, ty) {
@@ -1524,12 +1692,11 @@ export function endSolid(state) {
     for (const W of N.ways) endWay(state, W);
     N.meets.length = 0;
     N.ways.length = 0;
-    if (N.holds) N.holds.length = 0;
-    if (N.live) {
-      N.live.length = 0;
-      N.no.length = 0;
-      N.ph = "";
-    }
+    N.watch.length = 0;
+    N.next = 0;
+    N.live.length = 0;
+    N.no.length = 0;
+    N.ph = "";
     for (const p of state.offense) rest(p);
     for (const p of state.defense) rest(p);
   }
@@ -1547,6 +1714,7 @@ function rest(p) {
   s.still = false;
   s.shake = 0;
   s.touch = 0;
+  s.ox = s.oy = 0;
   if (s.w) s.w = null;
   s.lx = p.vx;
   s.ly = p.vy;
