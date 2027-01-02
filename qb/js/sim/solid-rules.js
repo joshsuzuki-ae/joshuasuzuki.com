@@ -1,4 +1,22 @@
 // Who gives way to whom, and which pairs may come closer than two free
-// bodies: men in one block, a tackler and his carrier, the exchange.
+// bodies. solid.js asks these for each pair near each other.
 
-export const RULES = {};
+export const RULES = {
+  on: true,
+  hold: 0.45, // yards two men in one block or tackle keep at least
+  mesh: 0.5, // and the quarterback and back through the exchange
+};
+
+// Fills `out` for the pair a, b and returns it.
+//   gap    yards their middles keep apart; 0 leaves the pair alone
+//   give   share of any correction `a` takes (0..1); -1 splits it by mass
+//   avoid  whether they steer round each other ahead of time
+//   kind   bump kind to record, or null to let solid.js choose; "" records none
+export const createPair = () => ({ gap: 0, give: -1, avoid: true, kind: null });
+
+export function pairRule(state, a, b, how, out) {
+  return out;
+}
+
+// Once a step before pairs are looked at, to note who is tied to whom.
+export function rulesStep(state, dt, how) {}

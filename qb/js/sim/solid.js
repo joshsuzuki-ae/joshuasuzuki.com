@@ -5,6 +5,8 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
+import { rulesStep, pairRule, createPair } from "./solid-rules.js";
+import { gapOf } from "./solid-read.js";
 
 export const SOLID = {
   on: true,
@@ -29,7 +31,18 @@ export function solidStep(state, dt, how = "play") {
   if (state.phase === "dead") return endSolid(state);
   fightStep(state, dt, how);
   carryLaneStep(state, dt, how);
+  rulesStep(state, dt, how);
   collide(state, dt, how);
+}
+
+const PAIR = createPair();
+// The rule for one pair, with the defaults filled in.
+export function ruleFor(state, a, b, how, out = PAIR) {
+  out.gap = gapOf(a, b);
+  out.give = -1;
+  out.avoid = true;
+  out.kind = null;
+  return pairRule(state, a, b, how, out);
 }
 
 function collide(state, dt, how) {}
