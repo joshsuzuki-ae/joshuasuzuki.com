@@ -13,10 +13,10 @@ export const RUSHES = {
 
 // How a blocker carries himself.
 export const BLOCKS = {
-  anchor: { name: "anchor", lean: 0.03, hip: -0.03, wide: 0.05, stag: 0.0, stride: 1.02, flare: 0.75, cant: 0.04, blade: 0.04, shift: 0.9 },
-  mirror: { name: "mirror", lean: -0.04, hip: 0.0, wide: 0.04, stag: -0.02, stride: 0.92, flare: 0.85, cant: 0.08, blade: 0.08, shift: 1.3 },
-  punch: { name: "punch", lean: -0.06, hip: 0.02, wide: 0.02, stag: 0.03, stride: 0.97, flare: 0.7, cant: 0.06, blade: 0.14, shift: 1.1 },
-  drive: { name: "drive", lean: 0.08, hip: -0.01, wide: 0.04, stag: 0.07, stride: 1.0, flare: 0.9, cant: 0.1, blade: 0.12, shift: 1.1 },
+  anchor: { name: "anchor", lean: 0.03, hip: -0.03, wide: 0.05, stag: 0.0, stride: 1.02, flare: 0.65, cant: 0.0, blade: 0.04, shift: 0.9 },
+  mirror: { name: "mirror", lean: -0.04, hip: 0.0, wide: 0.04, stag: -0.02, stride: 0.92, flare: 0.75, cant: 0.07, blade: 0.08, shift: 1.3 },
+  punch: { name: "punch", lean: -0.06, hip: 0.02, wide: 0.02, stag: 0.03, stride: 0.97, flare: 0.6, cant: -0.04, blade: 0.14, shift: 1.1 },
+  drive: { name: "drive", lean: 0.08, hip: -0.01, wide: 0.04, stag: 0.07, stride: 1.0, flare: 0.8, cant: 0.05, blade: 0.12, shift: 1.1 },
 };
 const NAMES = Object.keys(BLOCKS);
 

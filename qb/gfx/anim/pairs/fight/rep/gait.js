@@ -127,7 +127,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       if (f.t >= 1) {
         const due = f.along > half * 0.7 || f.err > half + 0.14 * k || (st.since > gapT * 1.3 && f.along > -half * 0.2);
         const clear = st.since >= gapT * 0.8 && (g.t >= 1 || g.t > lerp(0.85, 0.45, go) || sp > 3.2 && g.t > 0.35);
-        const urgent = f.err > 0.5 * k && g.t > 0.3;
+        const urgent = f.err > 0.42 * k && g.t > 0.3;
         if ((due && clear && f.down > 0.05) || urgent) lift1(i, x, y, vx, vy, o, false);
       }
       st.chops = 0; st.idle = 0.25;
@@ -138,6 +138,10 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
         if ((st.idle -= DT) <= 0) { st.chops = Math.max(st.chops, 1 + Math.floor(R() * 2.5 * chop)); st.idle = (0.25 + R() * 0.45) / chop; }
         if (f.err > (o.free ? 0.1 : 0.17) * k) lift1(i, x, y, vx, vy, o, false);
         else if (st.chops > 0 && !o.free && f.down > 0.06 && feet[i ^ 1].down > 0.05) lift1(i, x, y, vx, vy, o, true);
+      } else {
+        // Shoved off his feet, he picks the other up before it drags.
+        const j = A.t >= 1 ? i : i ^ 1;
+        if (feet[j].t >= 1 && feet[j].err > 0.42 * k && feet[j ^ 1].t > 0.4) lift1(j, x, y, vx, vy, o, false);
       }
     }
 
@@ -151,8 +155,9 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
         f.tx += (H[0] - f.tx) * adj; f.ty += (H[1] - f.ty) * adj;
         const s = Math.sin(Math.PI * f.t);
         arc = s * s;
-        const e = smooth((f.t - 0.04) / 0.9);
-        const up = smooth(f.t / 0.35) * (1 - smooth((f.t - 0.55) / 0.45));
+        // Off the turf before it travels and down once it has arrived.
+        const e = smooth((f.t - 0.08) / 0.82);
+        const up = smooth(f.t / 0.25) * (1 - smooth((f.t - 0.68) / 0.32));
         gx = lerp(f.fx, f.tx, e); gy = lerp(f.fy, f.ty, e); gz = f.lift * up + f.fz * (1 - e);
         f.yaw = lerpA(f.y0, yaw + f.S.sg * splay * (1 - 0.6 * go), e);
         st.load -= f.S.sg * s; st.bob = Math.max(st.bob, arc);

@@ -19,8 +19,19 @@ export const blankShape = () => ({ off: 0, surge: 0, drive: 0, sway: 0, open: 0,
 // A sharp rise and a slower fall.
 const pulse = (t, up, down) => (t <= 0 ? 0 : t < up ? smooth(t / up) : Math.exp(-(t - up) / down) * (1 - ramp(t, up + down * 2.5, up + down * 4)));
 
-// `onBeat(beat, n)` hears of each new beat.
-export function createGrapple(R, { rush, block, start = 0.2, tempo = 1, force = 1, onBeat }) {
+// How one pair's fight differs from its neighbours': how much goes into
+// rocking sideways and into heaving up and down, and how far sideways
+// the hit throws the blocker.
+export const MANNERS = [
+  { rock: 1.0, heave: 1.0, hit: -1 },
+  { rock: 0.85, heave: 1.2, hit: -0.6 },
+  { rock: 1.1, heave: 0.95, hit: -1.1 },
+  { rock: 0.9, heave: 1.1, hit: -0.8 },
+];
+
+// `onBeat(beat, n)` hears of each new beat. `manner` is one of MANNERS.
+export function createGrapple(R, { rush, block, start = 0.2, tempo = 1, force = 1, manner = MANNERS[0], onBeat }) {
+  const KM = [manner.heave, manner.heave, 1, manner.rock, 1];
   const F = PAIR.map(fol), FA = BODY.map(fol), FB = BODY.map(fol);
   const G = {
     rush, beat: null, n: 0, t0: 0, len: 0, g: 1, strain: 0,
@@ -54,8 +65,8 @@ export function createGrapple(R, { rush, block, start = 0.2, tempo = 1, force = 
     for (let i = 0; i < 5; i++) S[PAIR[i]] = to(F[i], b ? b[PAIR[i]] * (i === 4 ? 1 : i === 1 ? g * 1.3 : g) : 0, i === 4 ? 16 : 14, 0.75);
     for (let i = 0; i < 5; i++) {
       const ka = b && b.by === 0 ? 1 : lag, kb = b && b.by === 1 ? 1 : lag;
-      S.a[BODY[i]] = to(FA[i], b ? wasA[i] + (b.a[i] * g - wasA[i]) * ka : 0, 28, 0.55);
-      S.b[BODY[i]] = to(FB[i], b ? wasB[i] + (b.b[i] * g - wasB[i]) * kb : 0, 28, 0.55);
+      S.a[BODY[i]] = to(FA[i], b ? wasA[i] + (b.a[i] * g * KM[i] - wasA[i]) * ka : 0, 28, 0.55);
+      S.b[BODY[i]] = to(FB[i], b ? wasB[i] + (b.b[i] * g * KM[i] - wasB[i]) * kb : 0, 28, 0.55);
     }
     for (let i = 0; i < 4; i++) { G.ga[i] = b ? b.ga[i] * g : 0; G.gb[i] = b ? b.gb[i] * g : 0; }
     // Strain held between beats.
@@ -67,10 +78,11 @@ export function createGrapple(R, { rush, block, start = 0.2, tempo = 1, force = 
     // The hit. It starts from nothing, so that taking the bodies over
     // carries it through.
     const c = (G.crush = pulse(t - 0.01, 0.07, 0.08) * hit), k = (G.kick = pulse(t - 0.05, 0.1, 0.2) * hit);
+    const sd = manner.hit, up = 1.6 - 0.6 * Math.abs(sd);
     S.open -= 0.07 * c;
-    S.a.pitch += -0.36 * k + 0.06 * c; S.a.rise += 0.18 * k - 0.06 * c; S.a.roll -= 0.32 * k; S.a.turn -= 0.3 * k; S.a.nod += 0.45 * k;
-    S.b.pitch += 0.2 * c - 0.1 * k; S.b.rise += -0.08 * c + 0.05 * k; S.b.roll += 0.2 * k; S.b.turn += 0.25 * k; S.b.nod -= 0.2 * c;
-    S.sway -= 0.08 * k; S.off += 0.08 * k;
+    S.a.pitch += -0.36 * k * up + 0.06 * c; S.a.rise += 0.18 * k * up - 0.06 * c; S.a.roll += 0.32 * k * sd; S.a.turn += 0.3 * k * sd; S.a.nod += 0.45 * k;
+    S.b.pitch += 0.2 * c - 0.1 * k; S.b.rise += -0.08 * c + 0.05 * k; S.b.roll -= 0.2 * k * sd; S.b.turn -= 0.25 * k * sd; S.b.nod -= 0.2 * c;
+    S.sway += 0.08 * k * sd; S.off += 0.04 * k;
     S.stall = Math.max(S.stall, clamp(pulse(t, 0.04, 0.14) * 1.3, 0, 1) * hit);
     return S;
   }
