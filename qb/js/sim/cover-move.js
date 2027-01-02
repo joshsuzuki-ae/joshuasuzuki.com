@@ -21,7 +21,7 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace, spotFor, spotHeld, unstep, roomOf, hipSide, handsOn, JOB, SPACE } from "./cover-space.js";
+import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE } from "./cover-space.js";
 import { gapOf } from "./solid-read.js";
 import { COVERAGES } from "./defense.js";
 
@@ -333,6 +333,7 @@ export function startCover(state, d) {
     reads: !deep && !(state.drop.run || state.drop.rpo || state.drop.option || state.drop.shovel), read: null,
     wound: 0, face: null,
   };
+  if (state.solid) startRoom(state, d);
 }
 
 // Logs a change of gait once it has lasted, and no sooner than `dwell`
@@ -454,12 +455,14 @@ function pressStep(state, d, r, dt) {
   const J = SPACE.jam;
   const L = d.legs;
   const t = state.t;
-  const R = J.on ? roomOf(state, d) : null;
-  if (!R) return false;
+  if (!J.on || (L.room && L.room.jam && L.room.jam.press === 3)) return false;
+  const room = roomOf(state, d);
+  if (!room) return false;
+  const R = room.jam || jamOf(state, d, room);
   if (R.press === 0) {
     const g = hypot(d.x - r.x, d.y - r.y);
     R.press = g < J.press && !(r.startAt > 0.9) ? 1 : 3;
-    R.pressSide = Math.abs(d.x - r.x) > 0.1 ? Math.sign(d.x - r.x) : L.inside;
+    R.side = Math.abs(d.x - r.x) > 0.1 ? Math.sign(d.x - r.x) : L.inside;
   }
   if (R.press === 3) return false;
   unstep(d);
@@ -467,9 +470,9 @@ function pressStep(state, d, r, dt) {
   const body = gapOf(d, r) + J.ride;
   if (R.press === 1 && g < handsOn(d, r)) {
     R.press = 2;
-    R.pressT = t;
+    R.at = t;
   }
-  if (state.ball.state !== "held" || state.scramble || r.status !== "route" || (R.press === 1 && (t > J.by || d.y - r.y < -0.3)) || (R.press === 2 && (t - R.pressT > J.hold || g > handsOn(d, r) + 0.5))) {
+  if (state.ball.state !== "held" || state.scramble || r.status !== "route" || (R.press === 1 && (t > J.by || d.y - r.y < -0.3)) || (R.press === 2 && (t - R.at > J.hold || g > handsOn(d, r) + 0.5))) {
     R.press = 3;
     L.sq = false;
     L.t = -1;
@@ -478,7 +481,7 @@ function pressStep(state, d, r, dt) {
   }
   const sx = Math.min(J.side, body * 0.9);
   const sy = Math.sqrt(Math.max(0, body * body - sx * sx));
-  const tx = r.x + R.pressSide * sx;
+  const tx = r.x + R.side * sx;
   const ty = r.y + sy;
   let wx = r.vx + (tx - d.x) * 4;
   let wy = r.vy + (ty - d.y) * 5;
@@ -761,7 +764,7 @@ export function manStep(state, d, r, dt, trail) {
     }
   }
   if (state.solid) {
-    const q = spotFor(state, d, JOB.man, r, tx, ty, dt);
+    const q = spotFor(state, d, JOB.man, r, tx, ty);
     tx = q.x;
     ty = q.y;
   }
@@ -879,7 +882,7 @@ export function deepStep(state, d, r, tx, floor, over, dt) {
   tx = clamp(tx, 1, FIELD_W - 1);
   if (state.solid) {
     const y0 = Math.max(floor, (up ? r.y : p.y) + over);
-    const q = spotFor(state, d, JOB.deep, r, tx, y0, dt);
+    const q = spotFor(state, d, JOB.deep, r, tx, y0);
     tx = q.x;
     over += q.y - y0;
     if (q.y > y0) floor += q.y - y0;
@@ -956,7 +959,7 @@ export function carryStep(state, d, r, tx, floor, most, over, dt) {
   let ty = clamp(r.y + over, floor, most);
   tx = clamp(tx, 1, FIELD_W - 1);
   if (state.solid) {
-    const q = spotFor(state, d, JOB.carry, r, tx, ty, dt);
+    const q = spotFor(state, d, JOB.carry, r, tx, ty);
     tx = q.x;
     over += q.y - ty;
     ty = q.y;
@@ -1042,15 +1045,9 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   L.y = ty;
   L.t = t;
   if (state.solid && !(opts && opts.own)) {
-    const R = roomOf(state, d);
-    if (R) {
-      const tagged = R.tagT === t;
-      const job = tagged ? R.tag : JOB.idle;
-      const r = tagged && R.tagOn ? state.byId[R.tagOn] : null;
-      const q = spotFor(state, d, job, r, tx, ty, dt);
-      tx = q.x;
-      ty = q.y;
-    }
+    const q = spotTagged(state, d, tx, ty);
+    tx = q.x;
+    ty = q.y;
   }
   const sv = hypot(L.vx, L.vy);
   const ex = tx - d.x;
@@ -1282,7 +1279,7 @@ export function biteStep(state, d, r, dt) {
   let tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
   let ty = Math.max(state.los + 6, p.y - uy * lag);
   if (state.solid) {
-    const q = spotFor(state, d, JOB.bite, r, tx, ty, dt);
+    const q = spotFor(state, d, JOB.bite, r, tx, ty);
     tx = q.x;
     ty = q.y;
   }

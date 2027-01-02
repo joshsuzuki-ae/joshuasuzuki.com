@@ -5,8 +5,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { FIELD_WIDTH } from "../qb/js/sim/field.js";
-import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll } from "../qb/js/sim/cover-space.js";
+import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
+import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep } from "../qb/js/sim/cover-space.js";
 import { COVER_RULES, coverRule } from "../qb/js/sim/solid-cover.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
@@ -35,11 +35,12 @@ function settle(s, ask) {
   for (let i = 1; i <= 60; i++) {
     s.t = t0 + i / 60;
     out = ask();
+    spaceAll(s, 1 / 60);
   }
   s.t = t0;
   return out;
 }
-const at = (s, d, job, r, x, y) => ({ ...spotFor(s, d, job, r, x, y, 1 / 60) });
+const at = (s, d, job, r, x, y) => ({ ...spotFor(s, d, job, r, x, y) });
 
 test("two defenders sent to one spot take different ones", () => {
   const s = until(snap("smash", "cover3", 3), 1.5);
@@ -54,7 +55,7 @@ test("two defenders sent to one spot take different ones", () => {
   assert.ok(dist(p, q) > SPACE.spots.apart - 0.1, `spots ${dist(p, q)} apart`);
   assert.ok(dist(p, { x, y }) < 0.05, "the nearer man keeps the spot");
   // The man with the lesser job gives way.
-  for (const d of men(s)) Object.assign(d.legs.room, { t: -9, with: null });
+  for (const d of men(s)) Object.assign(d.legs.room, { t: -9, gave: null });
   const [m, n] = settle(s, () => [at(s, b, JOB.man, null, x, y), at(s, a, JOB.idle, null, x, y)]);
   assert.ok(dist(m, { x, y }) < 0.05 && dist(m, n) > SPACE.spots.apart - 0.1);
 });
@@ -70,7 +71,7 @@ test("two deep men bracket one receiver from opposite sides", () => {
   a.x = r.x - 3;
   b.x = r.x + 3;
   a.y = b.y = r.y + 3;
-  for (const d of men(s)) Object.assign(d.legs.room, { t: -9, with: null });
+  for (const d of men(s)) Object.assign(d.legs.room, { t: -9, gave: null });
   const [p, q] = settle(s, () => [at(s, a, JOB.deep, r, r.x + 0.5, r.y + 2.4), at(s, b, JOB.deep, r, r.x + 0.5, r.y + 2.4)]);
   assert.ok(p.x < r.x - 0.8 && q.x > r.x + 0.4, `bracket at ${p.x - r.x} and ${q.x - r.x}`);
 });
@@ -89,7 +90,7 @@ test("a defender stays on the hip he is on when there is no room to cross", () =
   const r = s.receivers[0];
   d.x = r.x - 1;
   d.y = r.y + 0.5;
-  d.legs.room.hipOn = null;
+  d.legs.room.hip = 0;
   assert.equal(hipSide(s, d, r, 1), -1);
   d.y = r.y + 6;
   assert.equal(hipSide(s, d, r, 1), 1, "with room he goes back across");
@@ -163,11 +164,38 @@ test("two defenders going the same way spread apart", () => {
   for (const [d, x] of [[a, 20], [b, 21]]) {
     Object.assign(d, { x, y: s.los + 40, vx: 0, vy: 5 });
     d.solid.of = null;
-    Object.assign(d.legs.room, { t: s.t, job: JOB.zone, on: null, sx: 0, sy: 0, wx: 0, wy: 0, held: false, look: 0 });
+    Object.assign(d.legs.room, { t: s.t, job: JOB.zone, on: null, sx: 0, sy: 0, wx: 0, wy: 0, held: false });
   }
+  s.spacing.next = s.spacing.scan = 0;
+  s.spacing.busy.length = 0;
   spaceAll(s, 1 / 60);
   assert.ok(a.vx < 0 && b.vx > 0, `they move apart (${a.vx}, ${b.vx})`);
   assert.ok(a.legs.room.held && b.legs.room.held);
+});
+
+test("no step aside carries a defender over the end line", () => {
+  const s = until(snap("verts", "cover3", 2, { los: 95, togo: 5 }), 1.5);
+  const [a, b, ...rest] = men(s);
+  for (const d of rest) d.legs.room.t = -9;
+  // b is over a, with his back to the end line.
+  for (const [d, y] of [[a, END_LINE_OPP - 2], [b, END_LINE_OPP - 1.1]]) {
+    Object.assign(d, { x: 20, y, vx: 0, vy: 0 });
+    d.solid.of = null;
+    Object.assign(d.legs.room, { t: s.t, job: JOB.zone, on: null, sx: 0, sy: 0, wx: 0, wy: 0, held: false });
+  }
+  s.spacing.next = s.spacing.scan = 0;
+  s.spacing.busy.length = 0;
+  for (let i = 0; i < 90; i++) {
+    for (const d of [a, b]) {
+      unstep(d);
+      d.legs.room.t = s.t;
+    }
+    spaceAll(s, 1 / 60);
+    for (const d of [a, b]) d.y += d.vy / 60;
+    s.t += 1 / 60;
+  }
+  assert.ok(b.y <= END_LINE_OPP - SPACE.room.end + 0.01, `stepped back to ${b.y}`);
+  assert.ok(a.y < END_LINE_OPP - 2.3, `the man under him gives way (${a.y})`);
 });
 
 test("defenders crowd each other less, and none of it runs without solid bodies", () => {
@@ -196,6 +224,6 @@ test("defenders crowd each other less, and none of it runs without solid bodies"
   const s = until(snap("verts", "cover1", 2), 0.5);
   const d = men(s)[0];
   delete s.solid;
-  assert.deepEqual({ ...spotFor(s, d, JOB.zone, null, d.x, d.y, 1 / 60) }, { x: d.x, y: d.y });
+  assert.deepEqual({ ...spotFor(s, d, JOB.zone, null, d.x, d.y) }, { x: d.x, y: d.y });
   assert.equal(spareZone(s, d), s.zones.hookMid);
 });
