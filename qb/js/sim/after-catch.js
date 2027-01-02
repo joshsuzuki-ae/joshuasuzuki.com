@@ -63,6 +63,7 @@ export const APART = {
   berth: 3, // yards he keeps off a teammate
   fore: 0.8, // seconds ahead he looks for one
   give: 1.4, // how hard he bends off him
+  steady: 3, // yd/s under which he keeps his facing until he reads the catch
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -170,7 +171,7 @@ export function afterStep(state, c, dt) {
     }
     if (m.kind === "run") runStep(m, p, c, since, dt, APART.on && state.solid ? state : null);
     else shift(p, 0, 0, m.kind === "qb" ? AFTER.stopQb : AFTER.stop, dt);
-    faceUp(m, p, c, since, dt);
+    faceUp(m, p, c, since, dt, APART.on && state.solid ? APART.steady : 0);
   }
 }
 
@@ -363,9 +364,17 @@ function roomAhead(p, sp) {
 }
 
 // Once slowed, he turns his chest to the play.
-function faceUp(m, p, c, since, dt) {
-  if (m.kind === "run" && since < m.read) return;
+function faceUp(m, p, c, since, dt, steady) {
   const sp = len(p.vx, p.vy);
+  if (m.kind === "run" && since < m.read) {
+    // Left to his drift he would whip round before turning to the play.
+    if (sp < steady) {
+      m.look.x = p.x + p.vx * dt + cos(p.facing) * 5;
+      m.look.y = p.y + p.vy * dt + sin(p.facing) * 5;
+      p.faceTarget = m.look;
+    } else if (steady && p.faceTarget === m.look) p.faceTarget = null;
+    return;
+  }
   const watch = sp < (m.kind === "run" ? AFTER.face : 3);
   const to = watch ? atan2(c.y - p.y, c.x - p.x) : atan2(p.vy, p.vx);
   const f = rotateToward(p.facing, to, (watch ? AFTER.spin : 10) * dt);

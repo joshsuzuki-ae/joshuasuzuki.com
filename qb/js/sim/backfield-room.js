@@ -83,6 +83,15 @@ export const ROOM = {
     bend: 2.4, // yd/s sideways at most going round him
     hitch: 0.25, // yards beyond touching inside which a pocket step stops short
   },
+  // A receiver who sits down after the ball has gone to someone else opens
+  // toward where it is going and no longer turns back to the quarterback.
+  watch: {
+    on: true,
+    spin: 5, // rad/s he turns at
+    most: 1.3, // most radians he opens from the way he came in
+    slack: 0.5, // radians short of square to the play he stops
+    near: 2.5, // yards from where it comes down inside which he keeps his facing
+  },
   // RPOs, zone reads and shovels.
   rpo: {
     on: true,
