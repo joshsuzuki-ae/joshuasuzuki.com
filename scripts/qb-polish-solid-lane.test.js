@@ -139,14 +139,14 @@ test("the passer lifts a ball over a helmet he can clear", () => {
     put(p, at, 0.05, true);
     const T = fire(S, dist).T;
     const t = (T * at) / dist;
-    const z = topOf(p) - 0.1 - 0.5 * 10.73 * t * (T - t);
+    const z = topOf(p) + 0.02 - 0.5 * 10.73 * t * (T - t);
     const b = fire(S, dist, 1, z, true);
     assert.ok(S.s.throwInfo.lane && S.s.throwInfo.lane.lift > 0, `${at}`);
-    assert.ok(b.catchZ <= Math.max(z, FLIGHT_BODY.skimTo) + 1e-9);
+    assert.ok(b.T > T && b.catchZ - z <= FLIGHT_BODY.skimLift + 1e-9);
     assert.equal(fly(S, p), null);
     park(p);
   };
-  over(S.lb, 12, 14);
+  over(S.lb, 11, 14);
   S.dl.rush.phase = "free";
   over(S.dl, 4, 6);
   // One the passer couldn't clear, a free rusher bats.
@@ -155,6 +155,19 @@ test("the passer lifts a ball over a helmet he can clear", () => {
   assert.equal(fly(S, S.dl).kind, "batted");
   assert.equal(S.s.ballTouch.kind, "bat");
   assert.equal(S.s.reaches[0].hit, true);
+});
+
+test("a chaser with his back turned near the catch may look round and get a hand up", () => {
+  const S = stage();
+  put(S.lb, 15.5, 0.1, true);
+  const b = fire(S, 18, 3, 1.4);
+  const m = b.lane.men.find((q) => q.id === S.lb.id);
+  Object.assign(m, { u: 0.999, looks: true, guards: true });
+  assert.equal(fly(S, S.lb).kind, "tipped");
+  assert.equal(S.s.ballTouch.kind, "tip");
+  assert.equal(S.s.reaches[0].look, true);
+  assert.equal(S.s.reaches[0].hit, true);
+  assert.ok(S.s.reaches[0].t - S.s.reaches[0].t0 > 0.15);
 });
 
 test("hands go up early, and whether they get there follows reach, facing and time", () => {
