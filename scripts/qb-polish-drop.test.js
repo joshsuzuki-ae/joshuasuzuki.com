@@ -1,0 +1,145 @@
+// The under-center drop camera, the huddle break and the armed-snap cue.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { command, createSnap, step, readyToSnap } from "../qb/js/sim/engine.js";
+import { CLOCK_PLANS, createFlow, advanceFlow, skipCall } from "../qb/js/app/call-flow.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
+import * as v from "../qb/fp/js/view.js";
+import { straightDrop, dropHides, dropBridge } from "../qb/fp/js/camera/under-drop.js";
+import { BREAK, createBreak, breakClock, stepBreak } from "../qb/fp/js/motion/huddle-break.js";
+import { createWait, readWait, waitLeft } from "../qb/fp/js/hud/snap-wait-model.js";
+
+const DT = 1 / 60;
+const make = (more = {}) => {
+  const s = createSnap({ seed: 11, knobs: KNOBS, los: 40, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "ucDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, ...SNAP_OPTIONS, playerEyes: true, ...more });
+  command(s, { type: "set" });
+  return s;
+};
+
+// The page's handling of his eyes through a drop.
+function drop(s, each = () => {}, lean = () => 0.15) {
+  for (let i = 0; i < 900 && !readyToSnap(s); i++) step(s);
+  const view = v.createView(), cam = {};
+  const ctx = { eye: [s.qb.x, s.qb.y, 1.75], qbX: s.qb.x, qbY: s.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: true, ball: [0, 0, 0], deadFor: 0, calm: true, glide: true, polish: true, lead: 0, aspect: 16 / 9 };
+  let hid = false, off = null;
+  const frame = () => {
+    v.cameraOf(v.updateView(view, s, ctx, DT), 0, cam, 16 / 9);
+    const h = dropHides(view, s, s.phase === "presnap" ? cam.y < s.qb.y - 0.15 : s.phase === "live" && !s.qbSet && cam.y < s.qb.y - (hid ? 0.05 : 0.25) && (hid || s.t < 0.1));
+    if (h) { ctx.eye = [s.qb.x, s.qb.y, 1.75]; off = null; }
+    else {
+      const me = [s.qb.x, s.qb.y + lean(s), 1.75];
+      if (hid) off = dropBridge(view, s, [0, cam.y - me[1], 0]);
+      else if (off) off[1] *= Math.exp(-DT * 10);
+      ctx.eye = off ? [me[0], me[1] + off[1], me[2]] : me;
+    }
+    hid = h;
+  };
+  frame(); frame();
+  while (s.phase === "presnap") { command(s, { type: "hut" }); if (s.phase === "presnap") step(s); }
+  const rows = [];
+  while (s.phase === "live" && s.t < s.drop.setTime + 0.8) {
+    each(s);
+    step(s);
+    frame();
+    rows.push({ t: s.t, y: view.y, fov: view.fov, qb: s.qb.y, c: s.byId.o_C.y, hid, set: !!s.qbSet });
+  }
+  return rows;
+}
+const size = (r) => 1 / ((r.c - r.y) * Math.tan((r.fov * Math.PI) / 360));
+
+test("a straight under-center drop moves back from the snap and the center recedes", () => {
+  const s = make();
+  assert.ok(straightDrop(s));
+  const rows = drop(s), at = (t) => rows.find((r) => r.t >= t);
+  assert.ok(Math.abs(rows[0].y - (s.los - v.UC_FRAMING.back)) < 0.02, "starts where the pre-snap view stood");
+  assert.ok(rows[0].y - at(0.4).y > 0.25, "under way by 0.4 s");
+  assert.ok(at(0.5).fov > 72, "the lens holds wide early");
+  const most = Math.max(...rows.filter((r) => !r.set).map(size));
+  assert.ok(most < size(rows[0]) * 1.15, `center grows to ${(most / size(rows[0])).toFixed(2)}`);
+  for (let i = 1; i < rows.length; i++) assert.ok(Math.abs(rows[i].y - rows[i - 1].y) < 0.12, `smooth at ${rows[i].t}`);
+  const end = rows[rows.length - 1];
+  const prev = rows[rows.length - 2];
+  assert.ok(!end.hid && Math.abs(end.y - (prev.qb + 0.15)) < 0.01, `ends on his eyes (${end.y - prev.qb - 0.15})`);
+  assert.ok(Math.abs(end.fov - 66) < 0.5);
+});
+
+test("steering out of the drop hands the view back; a hitch before the set does not jolt", () => {
+  const rows = drop(make(), (s) => { if (s.t > 0.7 && !s.free) command(s, { type: "move", x: 1, y: 0, manual: true, pace: 1 }); });
+  const last = rows[rows.length - 1];
+  assert.ok(!last.hid && Math.abs(last.y - (last.qb + 0.15)) < 0.05);
+
+  // His head comes forward as he plants. On a fake, which keeps its wait,
+  // and on a straight drop alike the view follows without a jump.
+  const lean = (q) => Math.max(-0.2, Math.min(0.2, -0.2 + (q.t - q.drop.setTime + 0.2) * 4));
+  for (const s of [make({ formation: "iPro", concept: "yankee" }), make()]) {
+    const r = drop(s, undefined, lean);
+    assert.equal(straightDrop(s), s.concept === "verts");
+    for (let i = 1; i < r.length; i++) if (r[i].t > s.drop.setTime - 0.1) assert.ok(r[i].y - r[i - 1].y < 0.1, `${s.concept}: no jolt at ${r[i].t}`);
+  }
+});
+
+test("the huddle breaks in its own time at a jog, and skipping still works", () => {
+  for (const skip of [false, true]) {
+    const s = make();
+    s.playClock = 30;
+    const script = { lines: [{ kind: "concept", text: "Verts", speak: "Verts", start: 0, end: 0.5 }], seconds: 0.8, speech: "Verts" };
+    const flow = createFlow(CLOCK_PLANS.standard, script);
+    const B = createBreak(s, flow.plan.jog);
+    if (skip) skipCall(flow, s);
+    let was = null, top = 0, turn = 0, cuts = 0, n = 0;
+    const starts = B.men.map(() => -1);
+    while (flow.stage !== "line" && n++ < 1000) {
+      advanceFlow(flow, s, DT);
+      if (flow.stage === "line") break;
+      const t = breakClock(flow, B);
+      const cut = stepBreak(B, t);
+      if (cut) { cuts++; assert.ok(B.dip > 0.9, "the cut is hidden"); }
+      const now = B.men.map((m) => [m.x, m.y, m.face]);
+      if (was && !cut) now.forEach((p, i) => {
+        const sp = Math.hypot(p[0] - was[i][0], p[1] - was[i][1]) / DT;
+        top = Math.max(top, sp);
+        turn = Math.max(turn, Math.abs(v.angleDiff(was[i][2], p[2])) / DT);
+        if (sp > 0.3 && starts[i] < 0) starts[i] = t;
+      });
+      was = now;
+    }
+    assert.equal(flow.stage, "line");
+    assert.equal(s.playClock, CLOCK_PLANS.standard.lineAt);
+    assert.equal(cuts, 1);
+    assert.equal(B.early > 0, !skip);
+    assert.ok(top < 6, `peak ${top} yd/s`);
+    assert.ok(turn < 8, `peak turn ${turn} rad/s`);
+    const st = starts.filter((t, i) => !B.men[i].qb);
+    assert.ok(Math.max(...st) - Math.min(...st) > 0.15, "staggered starts");
+    stepBreak(B, B.total);
+    assert.ok(B.dip < 0.05);
+    for (const m of B.men) if (!m.qb) assert.ok(Math.hypot(m.x - m.x1, m.y - m.y1) < 1e-6 && Math.abs(v.angleDiff(m.face, m.f1)) < 1e-6);
+    assert.ok(BREAK.arrive < flow.plan.jog);
+  }
+});
+
+test("an armed snap says what it waits for", () => {
+  const s = make({ motion: { type: "across" } });
+  assert.ok(s.motionMan, "a motion was called");
+  for (let i = 0; i < 60; i++) step(s);
+  const W = readWait(createWait(), s);
+  assert.equal(W.show, false);
+  command(s, { type: "hut" });
+  command(s, { type: "hut" });
+  readWait(W, s);
+  assert.ok(W.show && W.text.includes(W.who) && W.who);
+  const guess = waitLeft(s), t0 = s.t, x0 = W.x;
+  let k = 0, moved = 0;
+  const stages = new Set();
+  while (s.phase === "presnap" && s.t < 15) {
+    const t = s.t;
+    readWait(W, s);
+    assert.ok(W.k >= k);
+    k = W.k; stages.add(W.stage); moved = Math.max(moved, Math.abs(W.x - x0));
+    step(s);
+    if (s.phase !== "presnap") assert.ok(Math.abs(t - t0 - guess) < 0.8, `guessed ${guess}, took ${t - t0}`);
+  }
+  assert.ok(k > 0.9 && moved > 3 && stages.has("go") && stages.has("set"));
+  assert.equal(readWait(W, s).show, false);
+});

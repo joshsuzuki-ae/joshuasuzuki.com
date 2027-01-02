@@ -2,7 +2,7 @@
 // The simulation keeps the real alignment; only the picture moves.
 import { createBreak, breakClock, stepBreak } from "./huddle-break.js";
 
-// `before`: the element the dip goes under. Returns { place, restore, now }.
+// `before`: the element the dip goes under.
 export function createHuddleWalk({ app, view, before }) {
   const saved = [];
   let B = null, of = null, on = null, dip = null, shown = 0;
@@ -27,7 +27,7 @@ export function createHuddleWalk({ app, view, before }) {
     get now() { return on; },
     place(s) {
       const flow = app.flow;
-      if (!B || B.of !== s.offense || of !== flow) { B = createBreak(s, flow.plan.jog || 1); of = flow; }
+      if (!B || B.of !== s.offense || of !== flow) { B = createBreak(s, flow.plan.jog || 1, view.mode === "helmet"); of = flow; }
       const t = breakClock(flow, B);
       if (stepBreak(B, t)) {
         view.snapped = true;

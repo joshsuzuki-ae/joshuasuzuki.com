@@ -11,7 +11,7 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smooth = (k) => { const c = clamp(k, 0, 1); return c * c * (3 - 2 * c); };
 const wrap = (a) => { a = (a + Math.PI) % (Math.PI * 2); return (a < 0 ? a + Math.PI * 2 : a) - Math.PI; };
 
-// Seconds and yards a second.
+// In seconds and yards a second.
 export const BREAK = Object.freeze({
   early: 0.7, // the most taken from the end of the relay, once "break" is called
   arrive: 0.58, // shown after the cut
@@ -92,7 +92,8 @@ export function breakClock(flow, B) {
 const gone = (t, v) => (t <= 0 ? 0 : t < BREAK.ramp ? (v * t * t) / (2 * BREAK.ramp) : v * (t - BREAK.ramp / 2));
 const pace = (t, v) => (t <= 0 ? 0 : v * Math.min(1, t / BREAK.ramp));
 
-export function createBreak(s, jog = 1.6) {
+// `eyes`: seen from the quarterback's helmet.
+export function createBreak(s, jog = 1.6, eyes = true) {
   const seed = (Math.round(s.los * 10) * 31 + Math.round(s.ballX * 10) * 7 + (s.down || 1) * 131 + ((s.setup && s.setup.seed) | 0)) | 0;
   const B = { of: s.offense, men: [], by: new Map(), early: 0, heard: 0, fixed: false, total: jog, t: -1, cut: false, laid: -1, dip: 0 };
   const q = huddleSpot(s, s.qb);
@@ -101,8 +102,8 @@ export function createBreak(s, jog = 1.6) {
     const dx = p.x - h.x, dy = p.y - h.y, D = Math.hypot(dx, dy);
     const u = dice(seed, i), w = dice(seed, i + 40), z = dice(seed, i + 80);
     // Under center the view stops a step short of him, so that is where he walks to.
-    const y1 = qb && p.y > s.los - 2.2 ? Math.min(p.y, s.los - 1.6) : p.y;
-    const m = { id: p.id, qb, big, x0: h.x, y0: h.y, x1: p.x, y1, D: Math.hypot(dx, y1 - h.y), f0: h.facing, f1: Number.isFinite(p.facing) ? p.facing : DOWNFIELD,
+    const y1 = eyes && qb && p.y > s.los - 2.2 ? Math.min(p.y, s.los - 1.6) : p.y;
+    const m = { id: p.id, qb, x0: h.x, y0: h.y, x1: p.x, y1, D: Math.hypot(dx, y1 - h.y), f0: h.facing, f1: Number.isFinite(p.facing) ? p.facing : DOWNFIELD,
       ox: D > 1e-3 ? dx / D : 0, oy: D > 1e-3 ? dy / D : 1, ix: 0, iy: 0, way: 0, swing: 0, t0: 0, tT: 0.5, go: 0, v: 0, land: 0, end: 0, span: 0, late: 0,
       x: h.x, y: h.y, vx: 0, vy: 0, face: h.facing, lead: h.facing, moving: false, there: false, going: false, u: 0 };
     // The way out. A back, whose spot is near the huddle, keeps ahead of the line.
@@ -145,6 +146,8 @@ function lay(B) {
   }
 }
 
+const turned = (m, t) => wrap(m.f0 + m.swing * smooth((t - m.t0) / m.tT));
+
 // Places every man `t` seconds into the break. Returns whether this frame
 // crossed the cut.
 export function stepBreak(B, t) {
@@ -157,14 +160,13 @@ export function stepBreak(B, t) {
   for (const m of B.men) {
     if (t < 0) { m.x = m.x0; m.y = m.y0; m.vx = m.vy = 0; m.face = m.lead = m.f0; m.moving = m.there = m.going = false; m.u = 0; continue; }
     m.going = t >= m.t0;
-    const turned = (a) => m.f0 + m.swing * smooth((a - m.t0) / m.tT);
     let sp = 0;
     if (!B.cut) {
       const a = t - m.go, d = gone(a, m.v);
       sp = pace(a, m.v);
       m.x = m.x0 + m.ox * d; m.y = m.y0 + m.oy * d;
       m.vx = m.ox * sp; m.vy = m.oy * sp;
-      m.face = wrap(turned(t)); m.lead = wrap(turned(t + 0.15));
+      m.face = turned(m, t); m.lead = turned(m, t + 0.15);
       m.there = false; m.u = 0.3 * clamp(a / Math.max(0.1, cutAt - m.go), 0, 1);
     } else {
       const left = Math.max(0, m.end - t), k = left / m.span;

@@ -62,7 +62,7 @@ function dropOf(view, s, ctx, back) {
 
 // Before the snap: the next drop starts anew.
 export function dropReset(view) {
-  if (drops.has(view)) drops.delete(view);
+  drops.delete(view);
 }
 
 // Called each frame of an under-center drop. Moves `out.y`.
@@ -73,25 +73,22 @@ export function dropBack(view, s, ctx, out, back) {
   if (d.own && !d.out) {
     if (steered(s) || view.snapped) {
       // His feet are the player's now: the page closes the gap as it always has.
+      if (d.done) heldBack(view, s, was, was);
       d.out = true;
       d.done = true;
       d.t = s.t;
       return letGo(view, s, ctx, out);
-    } else {
-      const gap = dropGap(d.gap, t, d.T);
-      const body = s.qb.y + (s.qb.vy || 0) * (t - s.t);
-      d.t = s.t;
-      if (!d.done) {
-        d.y = Math.min(d.y, body - gap);
-        d.left = Math.max(0, body - d.y);
-        out.y = d.y;
-        heldBack(view, s, out.y, was);
-        // Past this the page shows his body.
-        if (gap < 0.04 && t > d.T * DROP.from) { d.done = true; d.join = t; d.left = 0; }
-        return out;
-      }
-      return join(d, s, out, body, t);
     }
+    const body = s.qb.y + (s.qb.vy || 0) * (t - s.t);
+    d.t = s.t;
+    if (d.done) return join(d, out, body, t);
+    const gap = dropGap(d.gap, t, d.T);
+    d.y = Math.min(d.y, body - gap);
+    out.y = d.y;
+    heldBack(view, s, out.y, was);
+    // Past this the page shows his body.
+    if (gap < 0.04 && t > d.T * DROP.from) { d.done = true; d.join = t; }
+    return out;
   }
   if (d.own) {
     d.t = s.t;
@@ -123,7 +120,7 @@ export function dropBack(view, s, ctx, out, back) {
 }
 
 // From riding his body onto his eyes.
-function join(d, s, out, body, t) {
+function join(d, out, body, t) {
   if (d.join < 0) return out;
   if (Number.isNaN(d.off)) {
     // The world has yet to say where his eyes are.
@@ -154,12 +151,11 @@ export function dropOver(view, s, ctx, out) {
     // Whatever else closes the gap keeps it.
     const mine = !d.own && !s.free && out.y === was && s.phase === "live" && !s.qbRunner && d.left > 0.01 && d.left < DROP.most && s.t - d.t < 0.2;
     d.rest = mine ? clamp(was - d.y, 0, DROP.most) : 0;
-    if (d.own && (s.phase !== "live" || s.free || s.qbRunner || out.y !== was)) d.join = -1;
   }
   d.t = s.t;
   if (d.own && d.join >= 0) {
     if (s.phase !== "live" || s.free || s.qbRunner) d.join = -1;
-    else return join(d, s, out, s.qb.y + (s.qb.vy || 0) * (t - s.t), t);
+    else return join(d, out, s.qb.y + (s.qb.vy || 0) * (t - s.t), t);
   }
   if (d.rest > 0) {
     const k = (t - d.at) / DROP.close;
@@ -193,7 +189,7 @@ export function dropHides(view, s, hide) {
 export function dropBridge(view, s, off) {
   const d = drops.get(view);
   if (!d || !d.own || d.out || s.free || d.of !== (s.offense || s)) return off;
-  if (s.phase === "live" && d.join < 0) return off;
+  if (s.phase === "live" ? d.join < 0 : s.phase !== "air" || d.done) return off;
   d.mine = true;
   off[1] = 0;
   return off;

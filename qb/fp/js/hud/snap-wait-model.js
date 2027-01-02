@@ -71,7 +71,7 @@ export function readWait(W, s) {
     W.stage = stage;
     W.title = "Snap armed";
     W.what = what;
-    W.text = stage === "soon" ? `${W.who} ${what} is about to start` : stage === "go" ? (type === "jet" ? `Snaps as ${W.who} crosses` : `Waiting on ${W.who} ${what}`) : stage === "adjust" ? "Defense is adjusting" : p ? `${W.who} is getting set` : "Getting set";
+    W.text = stage === "soon" ? `${W.who} ${what} is about to start` : stage === "go" ? (type === "jet" ? `Snaps as ${W.who} crosses` : `Waiting on ${W.who} ${what}`) : stage === "adjust" ? "Snapping any moment" : p ? `${W.who} is getting set` : "Getting set";
   }
   if (!p) return W;
   if (m && !W.known) {
