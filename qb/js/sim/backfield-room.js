@@ -92,6 +92,18 @@ export const ROOM = {
     leave: 3, // yards inside the read end a stalk blocker on a zone read climbs to
     give: 0.8, // share the shovel's end takes going round the man it is flipped to
   },
+  // A man snapped in jet motion on one of those under center: the
+  // quarterback lets him cross behind him before going back to the mesh.
+  jet: {
+    on: true,
+    most: 0.45, // latest seconds after the snap the quarterback waits
+    pace: 4.6, // most yd/s the shorter drop averages
+    late: 0.05, // seconds before the mesh that drop ends
+    least: 1.8, // yards back the quarterback still goes
+    by: 1.5, // yards off the quarterback a back behind him goes round
+    up: 1.2, // yards upfield of his spot that back is out by
+    hold: 5, // yards along his route he holds that line
+  },
 };
 
 export const roomy = (state) => state.solid === 1 && ROOM.on;
