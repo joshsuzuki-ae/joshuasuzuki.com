@@ -1,9 +1,10 @@
 // Reading the lane a throw has to travel, on solid bodies (state.solid).
 // ball-body.js laneRisk says how likely a throw is touched on the way. From
-// that the passer picks the ball that gets past a body, moves his lead a
-// little inside what the receiver can still catch, and counts what risk is
-// left against how open the man is. engine.js autoThrowType, leadPoint,
-// catchContest and readSnapshot ask here.
+// that the passer may take the ball that gets past a body, or move his lead
+// a little inside what the receiver can still catch, and what risk is left
+// counts against how open the man is. He does it sparingly: a throw into a
+// plainly covered window goes in as it is. engine.js autoThrowType,
+// leadPoint, catchContest and readSnapshot ask here.
 
 import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
@@ -11,47 +12,60 @@ import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { solveArc, throwFeel, feelZ } from "./ball.js";
 import { laneRisk, flightOn } from "./ball-body.js";
 import { contestRoom } from "./catch-body.js";
-import { raceTo, roomAt, reactOf, lateFor, readLanesWith, inLane } from "./ball-read.js";
+import { raceTo, roomAt, reactOf, lateFor, readLanesWith, inLane, shortOf } from "./ball-read.js";
 
 export const LANE_READ = {
   on: true,
   // Where the risk comes from (a test may put its own here).
   risk: laneRisk,
-  // Risk under `from` leaves the throw as it is. From `flag` up the man in
-  // the way is named (catchContest's `lane`, throwInfo.lane).
-  from: 0.08,
+  // Risk under `from` leaves the throw as it is, and so does risk over
+  // `shut`: that window is plainly covered, and a throw pressed into it
+  // stays as it is through the windup. From `flag` up the man in the way is
+  // named (catchContest's `lane`, throwInfo.lane).
+  from: 0.12,
+  shut: 0.5,
   flag: 0.1,
-  // Share of the risk charged to the picture, and risk let go free.
+  // Nor is a throw worked round a body when the defender at the catch is
+  // there this many seconds early.
+  covered: -0.12,
+  // Share of the risk charged to the picture, risk let go free, and what
+  // the chance of a pick on the way costs on top.
   charge: 1,
   free: 0,
+  pick: 1,
   lift: 0, // added to every picture, to hold the scale where it was
-  pick: 1, // what the chance of a pick on the way costs on top
   // How often a throw at each point of the picture's scale is caught.
   scale: [-0.3, 0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.8],
   odds: [0.02, 0.12, 0.22, 0.36, 0.52, 0.69, 0.78, 0.84, 0.88, 0.93],
   // Another ball. What each costs in odds beyond the race to the catch, and
   // how much better it has to be.
-  cost: { bullet: 0.01, touch: 0.015, lob: 0.04 },
-  gain: 0.03,
-  lobFrom: 10, // yards of throw under which nobody lobs it over a man
+  cost: { bullet: 0.03, touch: 0.03, lob: 0.08 },
+  gain: 0.05,
+  otherFrom: 4, // yards downfield under which the ball stays the same
+  lobFrom: 9, // and under which nobody lobs it over a man
   // Moving the lead: yards tried either way, the odds each yard costs, and
   // how much better the spot has to be.
   // (Measured: up to a yard costs a man in stride about a catch in fifty,
   // and 0.7 yards costs a settled one about three.)
-  steps: [0.5, 0.9],
-  perYard: 0.03,
-  perYardSet: 0.06,
-  shiftGain: 0.03,
-  shiftFrom: 0.3, // seconds of flight under which the lead stays
-  reach: 1.5, // yards a second of flight he can give
-  least: 0.45, // yards he can always give
-  mostSet: 0.7, // and most for a man standing or jogging
-  back: 0.75, // share of a step taken behind a man in stride
-  edge: 1.5, // yards inside the sideline a moved lead keeps
+  steps: [0.4, 0.7],
+  perYard: 0.04,
+  perYardSet: 0.08,
+  shiftGain: 0.04,
+  shiftFrom: 0.4, // seconds of flight under which the lead stays
+  reach: 1.1, // yards a second of flight he can give
+  mostSet: 0.45, // most for a man standing or jogging
+  back: 0.7, // share of a step taken behind a man in stride
+  short: 0.25, // most yards further off the ball he may be left
+  tangled: 0.15, // seconds held up by another body past which his throw stays
+  edge: 3, // yards inside the sideline a lead moved outward keeps
+  deep: 3, // and inside the end line
+  // The answer key's scan: one look at the plain throw, less `eased` of
+  // the risk where the passer would work round it.
+  eased: 0.4,
   // The answer key (oracle.js). A moment is judged with `steady` of what the
   // lane costs at the moments beside it, so a gap open for an instant isn't
-  // chosen. A throw touched on the way `blocked` of the time gives way to
-  // one touched `clear` of the time or less, worth up to `give` less.
+  // chosen. A beat touched on the way `blocked` of the time gives way to the
+  // other beat, touched `clear` of the time or less and worth up to `give` less.
   steady: 0.5,
   blocked: 0.375,
   clear: 0.125,
@@ -63,7 +77,7 @@ const KINDS = ["bullet", "touch", "lob"];
 const FIXED = new Set(["bubble", "screen", "tunnel", "shovel"]);
 const CLEAR = { risk: 0, pick: 0, by: null, t: 0, x: 0, y: 0, z: 0 };
 
-export const readsLanes = (state) => LANE_READ.on && flightOn(state) && state.phase === "live" && !!state.qb && !!state.defense;
+export const readsLanes = (state) => LANE_READ.on && flightOn(state) && state.phase === "live" && !!state.qb && !!state.defense && !!state.pressure;
 
 // ------------------------------------------------------------ the scale
 
@@ -94,8 +108,9 @@ export function throughLane(open, risk, pick = 0) {
 const memo = { s: null, t: -1, print: 0, src: null, men: new Map() };
 
 function printOf(state) {
-  let h = state.pressure && state.pressure.level === "hurried" ? 7 : 3;
+  let h = state.pressure.level === "hurried" ? 7 : state.pressure.level === "muddy" ? 5 : 3;
   if (state.platform === "dropping") h += 11;
+  if (state.laneShut) h += 101;
   if (state.qbEyes && state.qbEyes.angle) h += state.qbEyes.angle;
   const D = state.defense;
   for (let i = 0; i < D.length; i++) {
@@ -130,9 +145,17 @@ function arcTo(state, r, P, type, how) {
 }
 
 // laneRisk for a throw to `r` coming down at `P`.
+const FROM = { x: 0, y: 0 };
+const TO = { x: 0, y: 0, z: 0, id: null, T: 0 };
 export function riskTo(state, r, P, type, arc) {
-  const qb = state.qb;
-  const out = LANE_READ.risk(state, { x: qb.x, y: qb.y }, { x: P.x, y: P.y, z: arc.catchZ, id: r.id, T: arc.T }, type);
+  FROM.x = state.qb.x;
+  FROM.y = state.qb.y;
+  TO.x = P.x;
+  TO.y = P.y;
+  TO.z = arc.catchZ;
+  TO.id = r.id;
+  TO.T = arc.T;
+  const out = LANE_READ.risk(state, FROM, TO, type);
   return out && out.risk > 0 ? { risk: Math.min(1, out.risk), pick: clamp(out.pick || 0, 0, 1), by: out.by ?? null, t: out.t || 0, x: out.x || 0, y: out.y || 0, z: out.z || 0 } : CLEAR;
 }
 
@@ -142,27 +165,43 @@ function fixed(state, r) {
   const sc = state.screen;
   return !!sc && (sc.targetId === r.id || !!(sc.men && sc.men[r.id]) || !!(sc.rules && sc.rules.id === r.id));
 }
+// A man held up by another body has no yards to give.
+function tangled(state, r) {
+  const run = r.route && r.route.run;
+  if ((r.contact && r.contact.until > state.t) || (r.held !== undefined && r.held < 1)) return true;
+  const G = run && run.give;
+  return !!G && (G.stuck > LANE_READ.tangled || !!G.slip);
+}
+// Whether he has the time and the feet to work a throw round a body.
+const canShape = (state, r) => state.pressure.level !== "hurried" && !state.scramble && !(state.laneShut && state.laneShut === r.id) && !fixed(state, r) && !tangled(state, r);
+const worthShaping = (risk) => risk >= LANE_READ.from && risk <= LANE_READ.shut;
 
 // Seconds late, as the contest at the catch now plays out (catch-body.js).
 const lateNow = (room, air) => lateFor(contestRoom(room, air), air);
+function raceOf(state, r, c) {
+  const got = raceTo(state, c.P, c.arc.T, r.id, c.type);
+  if (got.by !== null) got.late = lateNow(got.room, c.P.y - state.los);
+  return got;
+}
 function race(state, r, c) {
-  if (!c.race) {
-    c.race = raceTo(state, c.P, c.arc.T, r.id, c.type);
-    if (c.race.by !== null) c.race.late = lateNow(c.race.room, c.P.y - state.los);
-  }
+  if (!c.race) c.race = raceOf(state, r, c);
   return c.race;
 }
 const worth = (late, lane) => oddsAt(scaleOf(late)) * (1 - Math.min(1, lane.risk + lane.pick * LANE_READ.pick));
+
+function plainKind(state, r, type, how) {
+  const P = how.lead(state, r, type);
+  const arc = arcTo(state, r, P, type, how);
+  const lane = riskTo(state, r, P, type, arc);
+  return { type, P, arc, lane, was: lane, shift: null, race: null, plain: P, plainArc: arc };
+}
 
 // The throw of one kind, its lead moved where that finds a cleaner lane.
 function kindOf(state, r, m, type, how) {
   let c = m.kinds[type];
   if (c) return c;
-  const P = how.lead(state, r, type);
-  const arc = arcTo(state, r, P, type, how);
-  const lane = riskTo(state, r, P, type, arc);
-  c = m.kinds[type] = { type, P, arc, lane, was: lane, shift: null, race: null, plain: P, plainArc: arc };
-  if (lane.risk >= LANE_READ.from && arc.T >= LANE_READ.shiftFrom && !fixed(state, r)) moveLead(state, r, c, how);
+  c = m.kinds[type] = plainKind(state, r, type, how);
+  if (worthShaping(c.lane.risk) && c.arc.T >= LANE_READ.shiftFrom && canShape(state, r) && !(how.moving && how.moving(state, r, type))) moveLead(state, r, c, how);
   return c;
 }
 
@@ -170,6 +209,8 @@ function moveLead(state, r, c, how) {
   const K = LANE_READ;
   const qb = state.qb;
   const P = c.P;
+  const base = race(state, r, c);
+  if (base.late < K.covered) return;
   const dist = c.arc.dist || 1;
   // Across the line of the throw, away from the man in it first.
   let ax = -(P.y - qb.y) / dist;
@@ -181,30 +222,36 @@ function moveLead(state, r, c, how) {
   }
   const v = hypot(r.vx || 0, r.vy || 0);
   const runs = v > 3;
-  const most = Math.min(runs ? Infinity : K.mostSet, Math.max(K.least, K.reach * c.arc.T));
+  const most = Math.min(runs ? Infinity : K.mostSet, K.reach * c.arc.T);
   const per = runs ? K.perYard : K.perYardSet;
-  const base = race(state, r, c);
   const d = base.by != null ? state.byId[base.by] : null;
   const air = P.y - state.los;
   const near = d && base.room < 6;
-  const own = near ? roomAt(state, d, P, c.arc.T, reactOf(d), r.id, c.type) : 0;
+  let own = null;
+  let off = null;
   const edge = Math.min(K.edge, P.x, FIELD_WIDTH - P.x);
+  const end = Math.max(P.y, END_LINE_OPP - K.deep);
   let best = worth(base.late, c.lane) + K.shiftGain;
   let got = null;
   const tryAt = (dx, dy, len) => {
     const Q = { x: P.x + dx, y: P.y + dy };
-    if (Q.x < edge || Q.x > FIELD_WIDTH - edge || Q.y > Math.max(P.y, END_LINE_OPP - 1)) return;
+    if (Q.x < edge || Q.x > FIELD_WIDTH - edge || Q.y > end) return;
     const arc = arcTo(state, r, Q, c.type, how);
     const lane = riskTo(state, r, Q, c.type, arc);
     const cost = per * len;
     if (worth(base.late, lane) - cost <= best) return;
     let late = base.late;
-    if (near) late += lateNow(Math.max(0, base.room + roomAt(state, d, Q, arc.T, reactOf(d), r.id, c.type) - own), air) - lateNow(base.room, air);
-    const w = worth(late, lane) - cost;
-    if (w > best) {
-      best = w;
-      got = { Q, arc, lane, late };
+    if (near) {
+      if (own === null) own = roomAt(state, d, P, c.arc.T, reactOf(d), r.id, c.type);
+      late += lateNow(Math.max(0, base.room + roomAt(state, d, Q, arc.T, reactOf(d), r.id, c.type) - own), air) - lateNow(base.room, air);
     }
+    const w = worth(late, lane) - cost;
+    if (w <= best) return;
+    // He has to get there about as well as he would have.
+    if (off === null) off = shortOf(state, r, P, c.arc.T);
+    if (shortOf(state, r, Q, arc.T) > off + K.short) return;
+    best = w;
+    got = { Q, arc, lane, late };
   };
   let tried = 0;
   for (const s of K.steps) {
@@ -232,28 +279,35 @@ function moveLead(state, r, c, how) {
 }
 
 // The ball to throw, starting from `plain`, the kind the route asks for.
-function pickOf(state, r, m, plain, how) {
-  if (m.pick && m.pick.plain === plain) return m.pick.c;
+// `get(type)` gives the throw of a kind and `peek(type)` its lane.
+function choose(state, r, plain, get, peek) {
   const K = LANE_READ;
-  const first = kindOf(state, r, m, plain, how);
+  const first = get(plain);
   let c = first;
-  if (first.lane.risk >= K.from && !fixed(state, r) && state.pressure.level !== "hurried") {
-    let best = worth(race(state, r, first).late, first.lane) + K.gain;
-    for (const type of KINDS) {
-      if (type === plain || (type === "lob" && first.arc.dist < K.lobFrom)) continue;
-      // (A first look at the same spot saves working out another lead.)
-      const peek = m.kinds[type] ? m.kinds[type].was : riskTo(state, r, first.plain, type, arcTo(state, r, first.plain, type, how));
-      if (peek.risk > first.lane.risk - K.gain) continue;
-      const o = kindOf(state, r, m, type, how);
-      const cost = K.cost[type] || 0;
-      if (worth(first.race.late, o.lane) - cost + 0.05 <= best) continue;
-      const w = worth(race(state, r, o).late, o.lane) - cost;
-      if (w > best) {
-        best = w;
-        c = o;
-      }
+  if (!worthShaping(first.lane.risk) || !canShape(state, r) || first.plain.y - state.los < K.otherFrom) return c;
+  const late = race(state, r, first).late;
+  if (late < K.covered) return c;
+  let best = worth(late, first.lane) + K.gain;
+  for (const type of KINDS) {
+    if (type === plain || (type === "lob" && first.P.y - state.los < K.lobFrom)) continue;
+    // (A first look at the same spot saves working out another lead.)
+    if (peek(first, type).risk > first.lane.risk - K.gain) continue;
+    const o = get(type);
+    const cost = K.cost[type] || 0;
+    if (worth(late, o.lane) - cost + 0.05 <= best) continue;
+    const w = worth(race(state, r, o).late, o.lane) - cost;
+    if (w > best) {
+      if (shortOf(state, r, o.plain, o.plainArc.T) > shortOf(state, r, first.plain, first.plainArc.T) + K.short) continue;
+      best = w;
+      c = o;
     }
   }
+  return c;
+}
+
+function pickOf(state, r, m, plain, how) {
+  if (m.pick && m.pick.plain === plain) return m.pick.c;
+  const c = choose(state, r, plain, (type) => kindOf(state, r, m, type, how), (first, type) => (m.kinds[type] ? m.kinds[type].was : riskTo(state, r, first.plain, type, arcTo(state, r, first.plain, type, how))));
   m.pick = { plain, c };
   return c;
 }
@@ -261,22 +315,25 @@ function pickOf(state, r, m, plain, how) {
 // ------------------------------------------------------------ what the engine asks
 
 // `how`: { lead(state, r, type), arm(state, r, P, type) }, the engine's own
-// lead and arm.
+// lead and arm, and `moving(state, r, type)` when he throws on the run.
 
-// The kind of ball for `r` now, given the kind his route asks for.
+// The kind of ball for a throw to `r` pressed now, given the kind his route
+// asks for.
 export function laneThrow(state, r, plain, how) {
-  if (state.pressure.level === "hurried" || fixed(state, r)) return plain;
+  if (!canShape(state, r)) return plain;
   return pickOf(state, r, lookAt(state, r), plain, how).type;
 }
 
 // Where to put a `type` throw to `r`.
 export function laneLead(state, r, type, how) {
+  if (!canShape(state, r)) return how.lead(state, r, type);
   const c = kindOf(state, r, lookAt(state, r), type, how);
   return { x: c.P.x, y: c.P.y };
 }
 
 // The contest for a throw to `r` now: catchContest's answer, with `risk`
-// the chance it is touched on the way and `type` the ball judged.
+// the chance it is touched on the way, `pick` the part of that which is an
+// interception, and `type` the ball judged.
 export function laneContestFor(state, r, plain, how, type = null) {
   const m = lookAt(state, r);
   const c = type ? kindOf(state, r, m, type, how) : state.pressure.level === "hurried" ? kindOf(state, r, m, "bullet", how) : pickOf(state, r, m, plain, how);
@@ -284,7 +341,24 @@ export function laneContestFor(state, r, plain, how, type = null) {
   return { late, by, T: c.arc.T, C: { x: c.P.x, y: c.P.y }, lane: inLane(state, c.arc, c.P, c.type, r.id), room, risk: c.lane.risk, pick: c.lane.pick, type: c.type };
 }
 
-const named = (lane) => (lane.risk >= LANE_READ.flag ? lane.by : null);
+// The same for the answer key's scan, which asks hundreds of times: one
+// look down the plain throw's lane.
+export function laneGlance(state, r, plain, how) {
+  const type = state.pressure.level === "hurried" ? "bullet" : plain;
+  const c = plainKind(state, r, type, how);
+  const { late, by, room } = raceOf(state, r, c);
+  let risk = c.lane.risk;
+  let pick = c.lane.pick;
+  if (worthShaping(risk) && late >= LANE_READ.covered && canShape(state, r)) {
+    risk *= 1 - LANE_READ.eased;
+    pick *= 1 - LANE_READ.eased;
+  }
+  return { late, by, T: c.arc.T, C: c.P, lane: named(c.lane), room, risk, pick, type };
+}
+
+function named(lane) {
+  return lane.risk >= LANE_READ.flag ? lane.by : null;
+}
 // The man in the way of a throw coming down at `P`.
 export function laneManTo(state, arc, P, type, id) {
   const r = id != null && memo.s === state && memo.t === state.t && state.byId ? state.byId[id] : null;
@@ -295,25 +369,34 @@ export function laneManTo(state, arc, P, type, id) {
 }
 readLanesWith((state, arc, P, type, id) => (readsLanes(state) ? laneManTo(state, arc, P, type, id) : undefined));
 
-// What goes on throwInfo.lane for a `type` throw to `r`: null when the lane
-// was clear. `plain` is the kind his route asks for.
-export function laneRecord(state, r, plain, type, how) {
+// As a throw is pressed: what the lane had to do with it, to keep on the
+// queued throw. { shut } when the window was plainly covered, the change of
+// ball when one was made, or null.
+export function lanePressed(state, r, plain, type, how) {
+  if (!r || !canShape(state, r)) return null;
+  type = type || "bullet";
   const m = lookAt(state, r);
   const c = kindOf(state, r, m, type, how);
-  let from = type;
-  let was = c.was;
-  if (type !== plain && state.pressure.level !== "hurried" && pickOf(state, r, m, plain, how) === c) {
-    from = plain;
-    was = kindOf(state, r, m, plain, how).was;
-  }
-  const shaped = from !== type || !!c.shift;
+  if (c.was.risk > LANE_READ.shut) return { shut: true };
+  if (type === plain || pickOf(state, r, m, plain, how).type !== type) return null;
+  const was = kindOf(state, r, m, plain, how).was;
+  return { from: plain, type, by: was.by, was: was.risk };
+}
+
+// What goes on throwInfo.lane for a `type` throw to `r`: null when the lane
+// was clear. `chose` is what lanePressed kept.
+export function laneRecord(state, r, type, chose, how) {
+  const c = kindOf(state, r, lookAt(state, r), type, how);
+  const other = chose && chose.type === type ? chose : null;
+  const shaped = !!other || !!c.shift;
   if (!shaped && c.lane.risk < LANE_READ.flag) return null;
   const r3 = (x) => Math.round(x * 1000) / 1000;
+  const from = other ? other.from : type;
   return {
-    by: (shaped ? was.by : c.lane.by) ?? c.lane.by,
+    by: (other ? other.by : c.was.by) ?? c.lane.by,
     risk: r3(c.lane.risk),
     over: KINDS.indexOf(type) > KINDS.indexOf(from),
-    was: r3(was.risk),
+    was: r3(other ? other.was : c.was.risk),
     from,
     shift: c.shift ? { x: r3(c.shift.x), y: r3(c.shift.y) } : null,
   };
@@ -337,14 +420,13 @@ export function steadyLanes(curve) {
 }
 
 // Of `others`, a studied throw through a cleaner lane to take in place of
-// `a`, or `a` itself. `answer`: `a` is the key's answer, and giving it up
-// for a lesser throw would leave the key beaten.
-export function clearAnswer(a, others, answer) {
+// `a`, or `a` itself.
+export function clearAnswer(a, others) {
   const K = LANE_READ;
   if (!keysRead() || !((a.touched || 0) >= K.blocked - 1e-9)) return a;
   for (const b of others) {
     if (b === a || (b.touched || 0) > K.clear + 1e-9 || b.out < 1 || b.int > 0 || b.comp < a.comp) continue;
-    if (b.value >= a.value - (answer ? 0 : K.give)) return b;
+    if (b.value >= a.value - K.give) return b;
   }
   return a;
 }
