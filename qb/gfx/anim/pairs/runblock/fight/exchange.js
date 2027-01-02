@@ -12,8 +12,9 @@ const KEYS = ["surge", "sway", "slip", "twist", "open"];
 const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
 // How much of a stance is left once it has been held a while.
 const SETTLE = 0.72;
-// How much of the sideways travel is left: the pair rocks back across.
-const BACK = 0.2;
+// Every exchange also rocks the pair across and back, at least `ROCK`
+// far, so that even a straight shove moves them sideways.
+const ROCK = 0.2, ROCK_T = 0.5;
 
 // Fast out, a little past, and back onto the mark.
 function throwTo(u) {
@@ -28,15 +29,15 @@ function throwTo(u) {
 // exchanges. `wait`: seconds before the blow lands.
 export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = null } = {}) {
   const pool = POOLS[name] || POOLS.drive, openers = OPENERS[name] || OPENERS.drive;
-  const now = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N), vel = new Float64Array(N);
+  const now = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
   const X = {
-    now, vel, name: "", side: 1, count: 0, age: 0, breaking: false,
+    now, rock: 0, name: "", side: 1, breaking: false,
     // The hand move each man began last: { kind, t, n }.
     hands: [{ kind: "hold", t: -9, n: 0 }, { kind: "hold", t: -9, n: 0 }],
     step, stop,
   };
   let t = 0, t0 = 0, span = 0.2, move = null, start = 0, len = 0, answered = true, g = 1, struck = !(hit > 0), tempo = 0.9 + R() * 0.2;
-  let last = "", prev = "", spent = false;
+  let last = "", prev = "", spent = false, rockAt = -9, rockBy = 0, rockFrom = 0;
 
   function aim(D, side, k, hitT) {
     for (let i = 0; i < N; i++) {
@@ -45,13 +46,15 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
       goal[i] = v * k * (SIDED[i] ? side : 1);
     }
     t0 = t; span = hitT / 0.62;
+    const by = goal[SWAY] || side * 0.01;
+    rockFrom = X.rock; rockAt = t; rockBy = Math.sign(by) * Math.max(ROCK * Math.min(1.1, k), Math.abs(by));
     for (let m = 0; m < 2; m++) {
       const h = X.hands[m];
       h.kind = D.hand[m]; h.t = t + (m ? 0.04 : 0) + (D.hand[m] === "club" || D.hand[m] === "swim" ? -0.04 : 0); h.n++;
     }
   }
   function begin(n, side, k) {
-    move = MOVES[n]; X.name = n; X.side = side; X.count++;
+    move = MOVES[n]; X.name = n; X.side = side;
     start = t; len = move.dur * tempo * (0.9 + R() * 0.25); answered = !move.then; g = k;
     aim(move, side, k, move.hit);
     if (n !== "strike") { prev = last; last = n; if (log) log.push(n); }
@@ -79,6 +82,7 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
   function step(go, toward, soon) {
     if (!soon) spent = false;
     if (!struck) { if (t >= wait) { struck = true; begin("strike", R() < 0.5 ? 1 : -1, hit); } }
+    // Held on past the moment he was to come free, they fight on.
     else if (soon && !spent && !X.breaking && t > 0.25) { X.breaking = true; begin("break", toward || X.side, gain); }
     else if (X.breaking && (!soon || t - start > 0.9)) { X.breaking = false; spent = !!soon; }
     else if (!X.breaking) {
@@ -91,19 +95,17 @@ export function createExchange(name, R, { hit = 1, gain = 1, wait = 0.05, log = 
         begin(n, side, gain * (0.85 + R() * 0.3));
       }
     }
-    X.age = t - start;
-    const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4)), back = lerp(1, BACK, smooth((t - t0 - span * 0.75) / 0.25));
-    for (let i = 0; i < N; i++) {
-      const v = from[i] + (goal[i] * (i === SWAY ? back : ease) - from[i]) * u;
-      vel[i] = (v - now[i]) / DT;
-      now[i] = v;
-    }
+    const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
+    for (let i = 0; i < N; i++) now[i] = from[i] + (goal[i] * ease - from[i]) * u;
+    const r = (t - rockAt) / ROCK_T;
+    X.rock = rockFrom * (1 - smooth(r / 0.35)) + rockBy * (r < 0.35 ? smooth(r / 0.35) : 1 - smooth((r - 0.35) / 0.65));
     t += DT;
     return now;
   }
   // Lets every channel fall away once the block is over.
   function stop(k) {
-    for (let i = 0; i < N; i++) { vel[i] = -now[i] * k / DT; now[i] *= 1 - k; }
+    for (let i = 0; i < N; i++) now[i] *= 1 - k;
+    X.rock *= 1 - k;
   }
   return X;
 }

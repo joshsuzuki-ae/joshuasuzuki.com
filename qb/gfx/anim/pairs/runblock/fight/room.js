@@ -87,3 +87,20 @@ export function topAt(P, i, out, fore, lift, p, n) {
   p[0] += n[0] * lift; p[1] += n[1] * lift; p[2] += n[2] * lift;
   return p;
 }
+
+// A hold on the outline of P's pads as seen from outside: on the end of
+// the pads furthest along the ground direction (sx, sy). `u` 0..1 runs
+// from the top of that end round to its side, `fore` toward P's front.
+// The drawn pads reach a little past the capsule.
+const e1 = v3(), e2 = v3(), Z = [0, 0, 1];
+export function rimAt(P, sx, sy, u, fore, lift, p, n) {
+  const c = skinOf(P)[3], r = (c.r + 0.025) * P.k;
+  P.atTo(e1, 4, c.a); P.atTo(e2, 4, c.b);
+  // Blended between the ends, so that the hold never jumps across.
+  const d = ((e2[0] - e1[0]) * sx + (e2[1] - e1[1]) * sy) / (0.2 * P.k), w = d > 1 ? 1 : d < -1 ? 0 : 0.5 + 0.5 * d;
+  const a = 0.3 + 1.4 * u, out = Math.sin(a), up = Math.cos(a);
+  qrotTo(o3, P.q[4], Z);
+  normTo(n, set3(n, sx * out + o3[0] * fore, sy * out + o3[1] * fore, up + o3[2] * fore));
+  for (let k = 0; k < 3; k++) p[k] = e1[k] + (e2[k] - e1[k]) * w + n[k] * (r + lift);
+  return p;
+}

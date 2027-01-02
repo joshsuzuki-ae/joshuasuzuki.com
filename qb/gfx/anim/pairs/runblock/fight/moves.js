@@ -40,8 +40,8 @@ export const MOVES = {
   mirror: { dur: 0.56, hit: 0.17, surge: -0.07, sway: 0.35, slip: 0.07, twist: 0.15, open: 0.03, a: [0.1, 8, 0.25, 0.26], b: [0.11, 8.0, -0.35, -0.29], hand: ["slide", "swat"],
     then: { at: 0.3, hit: 0.17, surge: 0.05, sway: -0.28, slip: -0.04, twist: -0.14, open: -0.01, a: [0.14, 6, -0.25, -0.24], b: [0.0, 4.0, 0.35, 0.24], hand: ["punch", "hold"] } },
   // The blow that opens the block, and the defender digging back in.
-  strike: { dur: 0.4, hit: 0.12, surge: 0.34, sway: 0.2, slip: 0.03, twist: 0.12, open: -0.07, a: [0.2, 8, 0.15, 0.22], b: [-0.34, -8, -0.3, 0.3], hand: ["hold", "hold"],
-    then: { at: 0.2, hit: 0.13, surge: 0.22, sway: -0.06, slip: 0, twist: -0.04, open: 0.01, a: [0.12, 6, -0.1, -0.08], b: [0, 3, -0.1, 0.08], hand: ["hold", "hold"] } },
+  strike: { dur: 0.4, hit: 0.12, surge: 0.34, sway: 0.2, slip: 0.03, twist: 0.12, open: -0.07, a: [0.2, 8, 0.15, 0.22], b: [-0.36, -8, -0.3, 0.26], hand: ["hold", "hold"],
+    then: { at: 0.22, hit: 0.13, surge: 0.22, sway: -0.06, slip: 0, twist: -0.04, open: 0.01, a: [0.12, 6, -0.1, -0.08], b: [0, 3, -0.1, 0.08], hand: ["hold", "hold"] } },
   // About to come free: he works out and stays out.
   break: { dur: 0.6, hit: 0.2, surge: -0.18, sway: 0.20, slip: 0.11, twist: 0.21, open: 0.07, a: [0.18, 6, 0.35, 0.24], b: [0.14, 6.0, -0.55, -0.29], hand: ["hold", "club"] },
 };

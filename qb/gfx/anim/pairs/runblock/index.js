@@ -8,7 +8,7 @@
 // and their hands working (fight/). How they fit depends on the call and
 // on the record the simulation keeps.
 import { Pose, SIDES, tipped, handFrame, finish, upOf, leftOf, fwdOf } from "../rig.js";
-import { SHAPES, GIRTH } from "../body.js";
+import { GIRTH } from "../body.js";
 import { setTrunk, moveTrunk, setLeg, setArm, lookFrame } from "../poser.js";
 import { add, sub, mul, madd, dot, len, mix, norm, clamp, lerp, sat, smooth, smoother, ramp, wrap, dir, rng, hash, reject, clampLen, cross, qa, qrot, qm, qi, slerp } from "../math.js";
 import { trunkAngle } from "../approaches/ik/common.js";
@@ -106,6 +106,8 @@ function to(o, g, w, z = 1) {
   return o.x;
 }
 const pulse = (u) => (u <= 0 || u >= 1 ? 0 : Math.sin(Math.PI * u) ** 2);
+// Where the defender holds the second man of a double team.
+const PAL = { skin: 0.05, out: 0.21, up: 0.03 };
 const mid = (P) => mix(P.p[SIDES[0].arm.a], P.p[SIDES[1].arm.a], 0.5);
 
 export function runBlock(spec) {
@@ -219,17 +221,17 @@ export function runBlock(spec) {
   let t = 0, first = true, out = null, ot = 0, way = 1, how = "", helper = 0, lookAt = null, mate = null, now0 = rec, guess = !!s0 && !spec.tech && !picked && line && name !== "climb" && !sure && !detailed(s0), pal = null, win = 0, due0 = Infinity;
 
   const men = poses.map((P, k) => {
-    const S = SHAPES[P.build], big = P.build === "lineman";
+    const big = P.build === "lineman";
     // Each man's outer foot leads, clear of the other's legs.
     const lead = k ? -lev : lev;
     const width = (k ? 0.33 : T.width) + (big ? 0.01 : 0) + jit(0.02), stag = (k ? 0.1 : T.stag) + jit(0.02);
     return {
-      k, P, s: k ? -1 : 1, lead, width, stag, ru: S[5].r * P.k, rf: S[6].r * P.k,
+      k, P, s: k ? -1 : 1, lead, width, stag,
       feet: createFeet(P, R, { width, stagger: stag, lead, dur: (k ? T.dur + 0.03 : T.dur) + jit(0.012), lift: (k ? T.lift * 0.8 : T.lift) * (0.9 + R() * 0.2), splay: 0.12 + R() * 0.12, rest: k ? 0.06 : 0.02, chop: k ? 0.1 : 0.15, clock: !k && line ? clock : null }),
       lean: (k ? T.leanB : T.lean) + jit(0.03) + dealt * 0.05, knee: T.knee + (k ? -2 : 1) + jit(3), cant: jit(0.07), blade: jit(0.1), tempo: 0.93 + R() * 0.14,
       pitch: fol(), bend: fol(), roll: fol(), turn: fol(), hips: fol(), z: fol(), trim: fol(), drop: fol(), load: fol(), bob: fol(), back: fol(), wide: fol(1), gx: fol(), gy: fol(), up: fol(), look: fol(), yaw: fol(),
       o: { back: 0.1, wide: 1, stag: 1, heel: 0, churn: 0, tempo: 1, others: [], cross: !k && T.cross, free: false, drag: 0.72 },
-      hands: [0, 1].map(() => ({ carry: null, pole: null, q: null, sp: null, tw: null, rel: null, ride: null })),
+      hands: [0, 1].map(() => ({ carry: null, pole: null, q: null, sp: null, tw: null, rel: null, ride: null, pal: 0 })),
       grips: createHands(k, R), wall: [0, 0, 0, 0],
       fig: { pos: [0, 0, 1], hip: null, chest: null, head: null, yaw: 0, reach: 0.6, shrug: k ? 0.12 : 0, hands: [{ at: [0, 0, 0] }, { at: [0, 0, 0] }] },
       at: [0, 0, 0], was: null, y0: 0, span: null,
@@ -239,10 +241,20 @@ export function runBlock(spec) {
   const moves = [];
   const X = createExchange(name, R, { hit: taken ? 0 : T.hit * (1 + 0.25 * dealt), gain: T.fight, wait: 0.08, log: moves });
   const room = createRoom(poses[0], poses[1]);
-  // The hand nearer the other man holds on; the far one works. Those on
-  // the side the defender shows from grip where they can be seen.
+  // The hand nearer the other man holds on; the far one works.
   const lockOf = () => (lev > 0 ? 1 : 0);
-  for (const m of men) m.grips.init(lockOf(), m.k ? lockOf() ^ 1 : name === "stalk" ? -1 : lockOf());
+  // One hand of each man grips on the outline the quarterback sees: the
+  // blocker's where the defender shows past him, the defender's over the
+  // blocker's shoulder on that side. Doubled, both take the side away
+  // from the second man.
+  let view = eye0 ? 1 - ramp(Math.abs(wrap(ax0 - Math.atan2(my0 - eye0[1], mx0 - eye0[0]))), 0.9, 1.5) : 0, shown = -lev;
+  const sideShown = () => (Q.dbl.x > 0.5 ? lev : shown);
+  const showOf = (k) => ((sideShown() > 0) !== !!k ? 0 : 1);
+  for (const m of men) {
+    const a = eye0 ? Math.atan2(my0 - eye0[1], mx0 - eye0[0]) : ax0, s = sideShown();
+    m.grips.sx = -Math.sin(a) * s; m.grips.sy = Math.cos(a) * s;
+    m.grips.init(lockOf(), showOf(m.k), view);
+  }
 
   const api = {
     poses, move: "", moves, tech: name, style: { a: name, b: shedBy }, blendIn: name === "kick" || name === "climb" ? 0.22 : 0.32, blendOut: 0.5, holdOut: 0.25, holdFor: { shed: 0.55, release: 0.25 },
@@ -403,7 +415,7 @@ export function runBlock(spec) {
   function think() {
     const soon = sure ? due0 < 0.45 : Q.pre.x > 0.25;
     X.step(C.go.x, (sure && win) || toBall || -lev, soon);
-    for (const m of men) m.grips.step(X.hands[m.k], lockOf());
+    for (const m of men) m.grips.step(X.hands[m.k], lockOf(), showOf(m.k), view);
   }
 
   const push = [[0, 0], [0, 0]], lane = [1, 1];
@@ -534,7 +546,8 @@ export function runBlock(spec) {
     const calm = to(Q.calm, 1 - 0.35 * ramp(hypot2(C.vx, C.vy), 1.8, 4.5), 6);
     const blow = 1 - ramp(t, 0.35, 0.6), G = lerp(K * calm, 1, blow) * unit, KB = lerp(K, 1, blow);
     const surge = to(Q.surge, V[SURGE] * G + to(Q.push, out ? Q.push.x : T.push * unit * ramp(t, 0.2, 1.4) * (1 - sat(Q.room.x)), 6), 30);
-    const sway = to(Q.sway, V[SWAY] * G * solo * lerp(0.45, 1.35, V[SWAY] > 0 ? Q.left.x : Q.right.x), 30);
+    const across1 = V[SWAY] * 0.5 + X.rock * 0.8;
+    const sway = to(Q.sway, across1 * G * (1 - 0.3 * two) * lerp(0.55, 1.2, across1 > 0 ? Q.left.x : Q.right.x), 30);
     const twist = to(Q.twist, V[TWIST] * K * calm * solo, 30);
     const open = to(Q.open, V[OPEN] * (0.6 + 0.4 * K) * unit + 0.03 * ease, 30);
     const slipX = to(Q.slip, V[SLIP] * G * solo, 30);
@@ -574,6 +587,16 @@ export function runBlock(spec) {
     }
     if (first) Q.side.x = side;
     const shift = to(Q.side, side, 20) * live;
+    if (eye) {
+      const ex = c[0] - eye[0], ey = c[1] - eye[1], el = hypot2(ex, ey) || 1, lat = off1 - lv * half + shift;
+      const by = ((-ey * (F[0] * gap + L[0] * lat) + ex * (F[1] * gap + L[1] * lat)) / el);
+      if (Math.abs(by) > 0.08 * unit) shown = by > 0 ? 1 : -1;
+      view = 1 - ramp(Math.abs(wrap(C.axis.x - Math.atan2(ey, ex))), 0.9, 1.5);
+      for (const m of men) {
+        const G1 = m.grips, s = sideShown(), w = first ? 1 : 0.12;
+        G1.sx += ((-ey / el) * s - G1.sx) * w; G1.sy += ((ex / el) * s - G1.sy) * w;
+      }
+    }
 
     for (const m of men) {
       const k = m.k, P = m.P, I = inp[k], o5 = k ? XB : XA, go = clamp(C.go.x * m.s, -2, 2);
@@ -613,7 +636,7 @@ export function runBlock(spec) {
       }
       const load = to(m.load, out ? 0 : m.feet.load, 14);
       // Held, the blocker keeps driving forward and both keep their knees bent.
-      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.24, 0.4, 1 - blow) : T.lean - 0.07, 0.2, free), 1);
+      const pitch = clamp(lean - m.up.x * (k ? 0.6 : 1) + to(m.pitch, pg, 28, 0.9), lerp(k ? lerp(0.2, 0.4, 1 - blow) : T.lean - 0.07, 0.2, free), 1);
       const bend = clamp(knee + to(m.bend, kg, 22, 0.9), lerp(k ? 46 : T.knee - 4, 40, free), 76);
       const tw = to(m.turn, clamp(turn + tg, -0.95, 0.95), 26, 0.9), hp = to(m.hips, hips, 8);
       // Each tips his shoulders out so the helmets pass.
@@ -731,7 +754,7 @@ export function runBlock(spec) {
       }
       if (!out) o.churn = sat((m.k ? T.churnB : T.churn) * (1 - 0.6 * ease) + ((V[SURGE] > 0.05) === !m.k ? 0.3 : 0));
       o.heel = out ? 0 : (m.k ? 0.06 : 0.12) + 0.12 * sat(m.go);
-      o.tempo = m.tempo; o.drag = out ? 0.8 : 0.72;
+      o.tempo = m.tempo; o.drag = out ? lerp(0.74, 0.8, ramp(ot, 0, 0.3)) : 0.74;
       const feet = m.feet.update(g.pos[0], g.pos[1], vel[0], vel[1], m.base, o);
       if (m.feet.landed >= 0) m.bob.v = Math.max(-1, m.bob.v - 0.7);
       let drop = 0, fit = 0;
@@ -757,12 +780,19 @@ export function runBlock(spec) {
     }
     // Doubled, the defender puts his other hand on the second man.
     const palOn = !!palAt && pal !== mate && !out && line && !!palAt.span;
-    if (palOn) { palX = lerp(palAt.span.a[0], palAt.span.b[0], 0.7); palY = lerp(palAt.span.a[1], palAt.span.b[1], 0.7); }
-    const onPal = sat(to(Q.mate, palOn ? 1 : 0, 9));
+    if (palOn) {
+      const px = lerp(palAt.span.a[0], palAt.span.b[0], 0.8), py = lerp(palAt.span.a[1], palAt.span.b[1], 0.8);
+      if (Q.mate.x < 0.01) { palX = px; palY = py; } else { palX += (px - palX) * 0.3; palY += (py - palY) * 0.3; }
+    }
+    to(Q.mate, palOn ? 1 : 0, 9);
     for (const m of men) {
       const o = men[1 - m.k];
       const face = clamp(trunkAngle(o.P, sub(mid(m.P), o.P.p[4])), -1.2, 1.2);
-      for (const S of SIDES) hand(m, o, S, F, L, face, lv, dbl, onPal);
+      for (const S of SIDES) {
+        const h = m.hands[S.i];
+        if (m.k) h.pal += clamp((palOn && S.sg === Math.sign(lv || 1) ? 1 : 0) - h.pal, -0.06, 0.07);
+        hand(m, o, S, F, L, face, lv, dbl, smooth(h.pal));
+      }
     }
     for (const m of men) finish(m.P);
   }
@@ -777,18 +807,21 @@ export function runBlock(spec) {
       at = [H.p[0], H.p[1], H.p[2]];
       const en = [H.n[0], H.n[1], H.n[2]];
       const n = norm(madd(mul(en, -1), fw, 0.25));
-      const fd = norm(reject(madd(madd(UP, fw, 0.6 + H.top), lat, -0.15 - 0.3 * H.top), n), UP);
-      pole = k ? norm(madd(madd(mul(lat, 1.0), UP, -0.8 + 0.5 * H.busy), fw, -0.2)) : norm(madd(madd(DOWN, lat, 0.45 + 0.3 * H.busy), fw, -0.4));
+      const over = Math.max(H.top, H.rim);
+      const fd = norm(reject(madd(madd(UP, fw, 0.6 + over), lat, -0.15 - 0.3 * over), n), UP);
+      pole = k ? norm(madd(madd(mul(lat, 1.0), UP, -0.8 + 0.5 * H.busy + 0.4 * H.rim), fw, -0.2)) : norm(madd(madd(DOWN, lat, 0.45 + 0.3 * H.busy + 0.6 * H.rim), fw, -0.4));
       // Doubling, the inside arm is tucked against his partner.
       if (!k && dbl > 0.01 && S.sg === -Math.sign(lv || 1) && name !== "stalk") {
         const tuck = P.at(4, [0.16 * S.sg, 0.12, GIRTH[P.build].front + 0.12]);
         at = mix(at, mix(tuck, at, 0.8), dbl * 0.5);
       }
-      if (k && onPal > 0.01 && S.sg === Math.sign(lv || 1)) {
-        const dx = so[0] - palX, dy = so[1] - palY, dl = hypot2(dx, dy) || 1, skin = 0.16 * P.k;
-        at = mix(at, [palX + (dx / dl) * skin, palY + (dy / dl) * skin, so[2] - 0.1 * P.k], onPal);
-      }
       at = madd(madd(madd(madd(at, en, H.off * 0.6 * P.k), fw, -H.off * 0.7 * P.k), UP, H.up * P.k), lat, H.wide * P.k);
+      if (onPal > 0.001) {
+        // Over the outside of his shoulder, working there.
+        const dx = so[0] - palX, dy = so[1] - palY, dl = hypot2(dx, dy) || 1, skin = PAL.skin * P.k, w = Math.sin(t * 7 + i);
+        const on = [palX + (dx / dl) * skin + lat[0] * (PAL.out + 0.04 * w) * P.k, palY + (dy / dl) * skin + lat[1] * (PAL.out + 0.04 * w) * P.k, so[2] + (PAL.up + 0.04 * w) * P.k];
+        at = mix(at, on, onPal);
+      }
       const off = H.off;
       at = add(so, clampLen(sub(at, so), reach));
       q = handFrame(S, fd, n); curl = 0.55 - 0.3 * sat(off * 8);
@@ -817,7 +850,7 @@ export function runBlock(spec) {
     const iq2 = qi(P.q[4]), rel = qrot(iq2, sub(at, P.p[4]));
     if (!h.sp) h.sp = rel.map(fol);
     // A hand that holds on rides with the body it holds.
-    const ride = qrot(iq2, sub(o.P.p[4], P.p[4])), stick = out ? 0 : 0.8 * (1 - sat(m.grips.hands[i].off * 12));
+    const ride = qrot(iq2, sub(o.P.p[4], P.p[4])), stick = out ? 0 : 0.8 * (1 - sat(m.grips.hands[i].off * 12)) * (1 - onPal);
     if (h.ride && stick > 0) for (let j = 0; j < 3; j++) h.sp[j].x += clamp(ride[j] - h.ride[j], -0.06, 0.06) * stick;
     h.ride = ride;
     const hw = out ? 32 : 40;
