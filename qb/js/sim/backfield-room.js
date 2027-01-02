@@ -53,7 +53,7 @@ export const ROOM = {
     see: 0.8, // seconds ahead a body in his way counts
     room: 0.1, // yards beyond touching he would like off a lineman or rusher
     qb: 0.3, // and off the quarterback
-    damp: 0.7, // seconds over which a lineman's motion is taken to ease off
+    damp: 1.2, // seconds over which a lineman's motion is taken to ease off
     hit: 40, // what a yard inside that room costs
     mind: 6, // cost of bodies in his way he lets pass
     gain: 4, // what a new way must save
@@ -63,6 +63,7 @@ export const ROOM = {
     late: 1, // and a yard his way grows
     turn: 1.2, // and turning against the way he runs
     keep: 4, // and leaving the way he had
+    inside: 8, // and each yard a gap lies inside the way he had
     under: 3, // and going out under the end of the line
     tries: 2, // ways checked by running them
     shifts: [0.7, 1.3, 2],

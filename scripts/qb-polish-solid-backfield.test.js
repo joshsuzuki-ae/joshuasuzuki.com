@@ -1,4 +1,4 @@
-// Room in the backfield on solid bodies (qb/js/sim/solid-backfield.js, fake-lane.js, backfield-keep.js).
+// Room in the backfield on solid bodies (qb/js/sim/solid-backfield.js, fake-lane.js, backfield-keep.js, backfield-release.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step, DT } from "../qb/js/sim/engine.js";
@@ -10,6 +10,7 @@ import { gapOf } from "../qb/js/sim/solid-read.js";
 import { createPair, clearPair, pairRule } from "../qb/js/sim/solid-rules.js";
 import { ROOM } from "../qb/js/sim/backfield-room.js";
 import { keepStep, stepRoom } from "../qb/js/sim/backfield-keep.js";
+import { releaseStep } from "../qb/js/sim/backfield-release.js";
 import { BACKFIELD_RULES, backfieldRule } from "../qb/js/sim/solid-backfield.js";
 
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover1Blitz", "cover6", "cover3Match", "fireZone"];
@@ -166,6 +167,105 @@ test("after the throw a teammate steps off the quarterback and goes round him", 
   keepStep(s, s.backfield, DT);
   assert.ok(o.vx > 0, "goes by on his own side");
   assert.deepEqual(plain(s.backfield), s.backfield);
+});
+
+// A checkdown back on his way out, and where he will be half a second on.
+function releasing(formation, i) {
+  const s = snap("verts", formation, i);
+  step(s);
+  const r = s.byId[s.backfield.out[0]];
+  until(s, r.startAt + 0.4);
+  const q = until(copySnap(s), s.t + 0.5);
+  const o = s.offense.find((p) => p.pos === "OL");
+  o.x = q.byId[r.id].x;
+  o.y = q.byId[r.id].y;
+  o.vx = o.vy = 0;
+  return { s, r, o };
+}
+
+test("a checkdown back whose way out has closed takes another", () => {
+  let moved = 0;
+  let clear = 0;
+  for (let i = 0; i < 6; i++) {
+    const { s, r, o } = releasing(i % 2 ? "ucDoubles" : "gunDoubles", i);
+    const W = r.route.run.out;
+    const n = W.n;
+    W.at = 0;
+    releaseStep(s, s.backfield.out);
+    if (W.n === n) continue;
+    moved++;
+    assert.deepEqual(plain(W), W);
+    const end = r.route.pts[r.route.pts.length - 1];
+    assert.ok(end.y > s.los, "still ends past the line");
+    // Half a second on he is clear of where the lineman stood.
+    const q = copySnap(s);
+    const b = q.byId[r.id];
+    q.byId[o.id].x = o.x > 26 ? 2 : 50;
+    until(q, s.t + 0.5);
+    clear += apart(b, o);
+  }
+  assert.ok(moved >= 4, `${moved} of 6 took another way`);
+  assert.ok(clear / moved > 0.3, `${(clear / moved).toFixed(2)} yd off the spot he left`);
+});
+
+test("a pair coming back down on a releasing back gives way", () => {
+  const { s, r, o } = releasing("gunDoubles", 0);
+  o.x = r.x;
+  o.y = r.y + 0.8;
+  o.vy = -1.5;
+  o.solid.tie = "d_LDT";
+  o.solid.seek = r.solid.seek = null;
+  o.solid.was = r.solid.was = null;
+  o.solid.role = 0;
+  const p = ask(s, r, o);
+  assert.equal(p.give, ROOM.out.hold);
+  assert.equal(ask(s, o, r).give, 1 - ROOM.out.hold);
+  assert.ok(p.avoid);
+  o.vy = 0;
+  assert.equal(ask(s, r, o).give, ROOM.out.give);
+});
+
+test("a wheel out of the fake clears the line and gets upfield", () => {
+  let deep = 0;
+  let n = 0;
+  for (let i = 0; i < 6; i++) {
+    const f = i % 2 ? "aceTwins" : "gunDoubles";
+    const s = snap("overWheel", f, i, { protection: "check" });
+    const F = s.playAction;
+    const r = s.byRole.rb;
+    if (!F || F.then !== "route" || r.route.key !== "wheel") continue;
+    let vx = r.vx;
+    let vy = r.vy;
+    let jump = 0;
+    while (s.phase === "live" && s.t < F.out + 0.3) {
+      step(s);
+      jump = Math.max(jump, Math.hypot(r.vx - vx, r.vy - vy));
+      vx = r.vx;
+      vy = r.vy;
+    }
+    assert.ok(jump < 1.2, `${f}: ${jump.toFixed(2)} yd/s in a tick out of the fake`);
+    until(s, 3.3);
+    deep += r.y - s.los;
+    n++;
+  }
+  assert.ok(n >= 4, `${n} wheels`);
+  assert.ok(deep / n > 6, `${(deep / n).toFixed(1)} yd deep at 3.3 s`);
+});
+
+test("on a zone read the man inside the read end leaves him alone", () => {
+  let seen = 0;
+  for (let i = 0; i < 4; i++) {
+    const s = snap("zoneRead", "gunDoubles", i);
+    const e = s.byId[s.conflictId];
+    for (const r of s.receivers) {
+      const inside = (e.x - r.x) * s.readSide;
+      if (!r.route.stalk || r.status === "blocking" || inside < -0.3 || inside > 2.5) continue;
+      seen++;
+      const p = r.route.pts[r.route.pts.length - 1];
+      assert.ok((e.x - p.x) * s.readSide > 2.5, `${r.id} climbs ${((e.x - p.x) * s.readSide).toFixed(1)} yd inside the end`);
+    }
+  }
+  assert.ok(seen > 0, "somebody lines up inside the end");
 });
 
 test("a snap copied mid-play, or studied unseen, ends the same", () => {

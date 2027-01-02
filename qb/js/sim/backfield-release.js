@@ -454,7 +454,9 @@ function through(state, r, run, W, T, low, lost) {
     if (uy < 0.45) continue;
     // On through the gap, straightening up past it.
     const cy = Math.min(top - 2, Math.max(g.y + 1.8, state.los - 0.3));
-    offer(g.x + ux * 1.2, cy, gl + 0.4, 0, 2);
+    // Sooner round the outside of what is in his way than back inside it.
+    const back = lost ? 0 : Math.max(0, (T[FIRST.i * 3] - g.x) * dir) * K.inside;
+    offer(g.x + ux * 1.2, cy, gl + 0.4, back, 2);
   }
   // Or out under the end of the line.
   if (row.length) {
