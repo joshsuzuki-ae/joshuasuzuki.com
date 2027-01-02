@@ -37,6 +37,24 @@ export const DRIVE = {
   way: 0.6, wayMost: 0.45, wayTurn: 0.75,
   helper: { given: 1.15, found: 0.9, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   cover: { leash: 0.45, apart: 1.65, linger: 0.7, reach: 1.2 },
+  // Room between neighbouring blocks and as a block lets go after the
+  // whistle (room.js). Yards between trunks' axes, and the share of the
+  // difference in bulk added to them.
+  room: {
+    on: true, clear: 0.46, bulk: 0.4,
+    // Furthest a pair is held back, and how far past its own spot.
+    most: 0.6, spare: 0.12,
+    // Whether men in their set count, and two of them against each other.
+    set: true, sets: true,
+    // Seconds two men who blocked each other are left alone.
+    grace: 0.8,
+    // After the whistle: the same room, what is asked ahead of it, the
+    // furthest each steps, seconds it comes on over, how lately a block
+    // must have held, and when it is let go.
+    part: 0.5, ahead: 0.04, partMost: 0.3, rise: 0.3, lately: 1, until: 1.8, fade: 0.8,
+    // Stiffness going out and coming back, and top speeds.
+    stiff: 22, back: 7, home: 5, speed: 2.6, slow: 1.2,
+  },
 };
 
 // Whether this snap's fights drive the picture.

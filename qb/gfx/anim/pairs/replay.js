@@ -110,9 +110,15 @@ export function createRecording(scale = 1) {
     },
     // Holds the pose just recorded for `id`, and whatever it is blended
     // with, `dx, dy` off its spot.
-    aside(id, dx, dy) {
+    // `carried`: the same offset runs on through whatever comes before and after.
+    aside(id, dx, dy, carried = false) {
       const tr = open.get(id);
-      if (tr && !tr.edit && tr.n) (tr.aside ||= [])[tr.n - 1] = [dx, dy];
+      if (tr && !tr.edit && tr.n) { (tr.aside ||= [])[tr.n - 1] = [dx, dy]; if (carried) tr.carried = true; }
+    },
+    // Moves the edit just recorded for `id` further off.
+    nudge(id, tick, dx, dy) {
+      const tr = open.get(id);
+      if (tr && tr.edit && tr.from + tr.n === tick + 1) { const r = tr.rows[tr.n - 1]; r[5] += dx; r[6] += dy; tr.carried = true; }
     },
     edit(tick, id, meta, e) {
       const tr = begin(id, meta, tick);
@@ -133,7 +139,7 @@ export function createRecording(scale = 1) {
         if (j < 0) continue;
         let tail = 1;
         if (j >= tr.n && !tr.holds) {
-          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || following(tr)) continue;
+          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || (following(tr) && !(tr.carried && tr.aside && following(tr).edit))) continue;
           const Z = tr.rows[tr.n - 1];
           if (tr.edit ? Z[0] < 0.05 && hypot2(Z[5], Z[6]) < 0.05 : tape.weight(Z) < 0.05) continue;
           tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
@@ -174,16 +180,18 @@ export function createRecording(scale = 1) {
             const P1 = (!end ? tr.aside[j + 1] : !next ? P0 : next.edit ? [next.rows[0][5], next.rows[0][6]] : next.aside && next.aside[0]) || NONE;
             const h = end && !next ? 0 : f;
             if (P0 !== NONE || P1 !== NONE) o.aside = [lerp(P0[0], P1[0], h) * tail, lerp(P0[1], P1[1], h) * tail, 0];
+            if (tr.carried && next && next.edit) o.aside = [P0[0], P0[1], 0];
           }
           if (lone) o.w *= 1 - f;
           if (tr.over && x - tr.from < cross) {
             const u = tr.over, Z = u.rows[u.n - 1];
             o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: tape.weight(Z), age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
+            if (tr.carried && u.edit && tr.aside[0]) o.over.edit.dx = o.over.edit.dy = 0;
           }
         }
         if (this.layer) {
-          if (was && was.tail && o.edit && tr.kind === "space") { was.onto = o.edit; continue; }
-          if (o.pose && tail < 1 && tr.kind === "set") o.tail = true;
+          if (was && was.tail && o.edit && (tr.kind === "space" || was.carried)) { was.onto = o.edit; continue; }
+          if (o.pose && tail < 1 && (tr.kind === "set" || (tr.carried && following(tr)))) { o.tail = true; if (tr.carried && following(tr)) { o.carried = true; o.aside = null; } }
         }
         out.set(tr.id, o);
       }
