@@ -550,7 +550,7 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
   let more = 0;
   if (spaced(state)) {
     more = G.carry[state.screen.kind];
-    if (!k.out) {
+    if (!k.out && G.way) {
       const w = carryWay(state, c, ux, uy, chasers, dt);
       ux = w.x;
       uy = w.y;
@@ -887,8 +887,8 @@ export function closeOn(state, b, d, focus, carrier, dt) {
       b.faceTarget = null;
       return runTo(b, to.x, to.y, to.top, to.vEnd, dt);
     }
-    let want = top;
-    if (!ol && g < K.approachAt && (!carrier || speedOf(d) < 4)) want = lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1));
+    let want = to.top;
+    if (!ol && g < K.approachAt && (!carrier || speedOf(d) < 4)) want = Math.min(want, lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1)));
     b.faceTarget = !ol && g < 2.5 && speedOf(b) < 4.5 ? { x: d.x, y: d.y } : null;
     return runTo(b, to.x, to.y, want, Math.min(want, 3), dt);
   }
@@ -982,6 +982,11 @@ export function letBy(state, free, dt) {
   const G = K.room;
   const sc = state.screen;
   if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
+  if (spaced(state) && !SCREEN_SPACE.by) {
+    // The solver takes the two past each other.
+    for (const b of free) if (b.pos === "OL" && !b.screenBlock.engaged && speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
+    return;
+  }
   for (const b of free) {
     const sb = b.screenBlock;
     if (b.pos !== "OL" || sb.engaged || b.down > 0 || sb.wasX == null) continue;

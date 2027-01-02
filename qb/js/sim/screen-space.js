@@ -10,6 +10,8 @@ import { gapOf } from "./solid-read.js";
 
 export const SCREEN_SPACE = {
   on: true,
+  by: false,
+  way: true,
 
   // The back's way out. `first` and `end`: the least yards outside the ball
   // his two spots are; `sooner`: seconds earlier he leaves; `pace` and
@@ -35,7 +37,9 @@ export const SCREEN_SPACE = {
   behind: 3, // cost of a man already behind the ball
   lead: 0.5, // seconds ahead of the ball that threats are judged
   rest: 0.6, // seconds after a missed block before he goes for that man again
-  replan: 0.1,
+  replan: 0.15,
+  dwell: 0.5, // seconds he stays on a man he has just taken
+  trade: 1.5, // yards two blockers save between them before they trade men
 
   // Lanes, in yards outside the expected catch: the convoy from the tackle
   // in, and spare escorts.
@@ -199,8 +203,6 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     const g = hypot(d.x + (at.x - d.x) * 0.25 - b.x, d.y + (at.y - d.y) * 0.25 - b.y);
     if (g > G.range + (kept ? 2 : 0)) return Infinity;
     let cost = g - (kept ? (carrier ? G.keep : G.keepPre) : 0);
-    // The man right in front of him comes first.
-    if (carrier && g < G.bump) cost -= 4;
     if (!carrier) {
       if (!ol) {
         // A receiver takes the man over him and keeps his width.
@@ -218,7 +220,7 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
       // A man he can't get to before the ball does.
       if (g > danger + 3) cost += (g - danger - 3) * G.hopeless;
       if (segGap(b.x, b.y, d.x, d.y, carrier.x + carrier.vx * 0.4, carrier.y + carrier.vy * 0.4) < 1.3) cost += G.across;
-      if (cost > G.range) return Infinity;
+      if (cost > G.range + (kept ? 3 : 0)) return Infinity;
     }
     return cost;
   };
@@ -229,12 +231,43 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     got.push({ b, d });
   };
   const open = threats.filter((t) => !taken.has(t.d.id) && !(t.d.down > 0)).map((t) => t.d);
+  const gap = (b, d) => hypot(d.x - b.x, d.y - b.y);
+  // A man right in front of a blocker after the catch is his.
+  if (carrier) {
+    for (const b of free) {
+      const sb = b.screenBlock;
+      const had = sb.after ? state.byId[sb.after] : null;
+      if (had && gap(b, had) < G.bump + 1.5 && open.includes(had) && !taken.has(had.id) && costOf(b, had) < Infinity) {
+        take(b, had);
+        continue;
+      }
+      let best = null;
+      let bd = G.bump;
+      for (const d of open) {
+        if (taken.has(d.id) || d.y < carrier.y - 1.5) continue;
+        const g = gap(b, d);
+        if (g < bd && costOf(b, d) < Infinity) {
+          bd = g;
+          best = d;
+        }
+      }
+      if (best) take(b, best);
+    }
+  }
+  // Whoever took a man a moment ago stays on him.
+  for (const b of free) {
+    const sb = b.screenBlock;
+    if (plan.has(b.id) || !sb.after || taken.has(sb.after) || !(sb.since > state.t - G.dwell)) continue;
+    const d = state.byId[sb.after];
+    if (open.includes(d) && costOf(b, d) < Infinity) take(b, d);
+  }
   if (!thrown) {
     // Before the throw receivers pair off with the men over them, nearest first.
     const pairs = [];
     for (const b of free) {
-      if (b.pos === "OL") continue;
+      if (b.pos === "OL" || plan.has(b.id)) continue;
       for (const d of open) {
+        if (taken.has(d.id)) continue;
         const cost = costOf(b, d);
         if (cost < Infinity) pairs.push({ b, d, cost: cost + 0.15 * hypot(d.x - at.x, d.y - at.y) });
       }
@@ -246,26 +279,10 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
   const order = open.filter((d) => !taken.has(d.id)).map((d) => {
     let w = hypot(d.x - at.x, d.y - at.y);
     if (carrier && d.y < carrier.y - 1.5) w += G.behind;
-    if (free.some((b) => b.screenBlock.after === d.id)) w -= 1.5;
+    if (free.some((b) => b.screenBlock.after === d.id)) w -= 2.5;
     return { d, w };
   }).sort((p, q) => p.w - q.w);
-  if (carrier) {
-    for (const b of free) {
-      let best = null;
-      let bd = G.bump;
-      for (const { d } of order) {
-        if (taken.has(d.id) || d.y < carrier.y - 1.5) continue;
-        const g = hypot(d.x - b.x, d.y - b.y);
-        if (g < bd && costOf(b, d) < Infinity) {
-          bd = g;
-          best = d;
-        }
-      }
-      if (best) take(b, best);
-    }
-  }
   for (const { d } of order) {
-    if (taken.has(d.id)) continue;
     let best = null;
     let bc = Infinity;
     for (const b of free) {
@@ -278,18 +295,23 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     }
     if (best) take(best, d);
   }
-  // Two whose paths cross trade men.
+  // Two whose paths cross trade men, when that plainly shortens both ways.
   for (let i = 0; i < got.length; i++) {
     for (let j = i + 1; j < got.length; j++) {
       const p = got[i];
       const q = got[j];
-      if (!crosses(p.b, p.d, q.b, q.d) || costOf(p.b, q.d) === Infinity || costOf(q.b, p.d) === Infinity) continue;
+      if (!crosses(p.b, p.d, q.b, q.d)) continue;
+      if (gap(p.b, q.d) + gap(q.b, p.d) > gap(p.b, p.d) + gap(q.b, q.d) - G.trade) continue;
+      if (costOf(p.b, q.d) === Infinity || costOf(q.b, p.d) === Infinity) continue;
       const d = p.d;
       p.d = q.d;
       q.d = d;
       plan.set(p.b.id, p.d);
       plan.set(q.b.id, q.d);
     }
+  }
+  for (const { b, d } of got) {
+    if (b.screenBlock.after !== d.id) b.screenBlock.since = state.t;
   }
 }
 
