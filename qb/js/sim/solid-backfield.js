@@ -9,6 +9,7 @@ import { hypot } from "./math.js";
 import { gapOf } from "./solid-read.js";
 import { ROOM, roomy } from "./backfield-room.js";
 import { keepStep } from "./backfield-keep.js";
+import { releasers, releaseStep, releaseRule } from "./backfield-release.js";
 
 export const BACKFIELD_RULES = {
   on: true,
@@ -48,7 +49,7 @@ function start(state) {
       }
     }
   }
-  return { side: {}, snap: c, apart: false };
+  return { side: {}, snap: c, apart: false, out: releasers(state) };
 }
 
 // Whether the quarterback and his back are in the exchange.
@@ -78,6 +79,7 @@ export function backfieldStep(state, dt, how) {
   }
   if (how !== "play" || state.tackle) return;
   keepStep(state, B, dt);
+  if (B.out) releaseStep(state, B.out, dt);
 }
 
 // How fast a and b close on each other.
@@ -94,6 +96,7 @@ export function backfieldRule(state, a, b, how, out) {
   if (!B || !K.on || how === "struggle" || state.tackle) return false;
   const qb = state.qb;
   const hasQb = a === qb || b === qb;
+  if (!hasQb && B.out) return how === "play" && releaseRule(state, a, b, out);
   if (!hasQb && (!state.rpoRun || how !== "play")) return false;
   if (a.down > 0 || b.down > 0 || !a.solid || !b.solid) return false;
   const free = out.gap;

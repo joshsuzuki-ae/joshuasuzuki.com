@@ -18,6 +18,44 @@ export const ROOM = {
     tries: 7, // ways checked by running them
     shifts: [0.6, 1, 1.5, 2.1, 2.8],
   },
+  // A back's way out of the backfield, chosen again as he goes.
+  out: {
+    on: true,
+    up: 0.6, // how straight upfield a route's first leg runs to count
+    deep: 1.5, // yards past the line where he is out
+    early: 0.1, // seconds before he goes that he first looks
+    every: 0.15, // seconds between looks
+    again: 0.35, // and after he has changed his way
+    until: 4, // seconds into the snap he stops looking
+    most: 4, // changes of way at most
+    see: 0.8, // seconds ahead a body in his way counts
+    room: 0.1, // yards beyond touching he would like off a lineman or rusher
+    qb: 0.3, // and off the quarterback
+    damp: 0.7, // seconds over which a lineman's motion is taken to ease off
+    hit: 40, // what a yard inside that room costs
+    mind: 6, // cost of bodies in his way he lets pass
+    gain: 4, // what a new way must save
+    lost: 12, // what getting back on his way is worth once knocked off it
+    astray: 1.1, // yards off his way that count as knocked off it
+    end: 1.2, // what a yard his spot moves costs
+    late: 1, // and a yard his way grows
+    turn: 1.2, // and turning against the way he runs
+    keep: 4, // and leaving the way he had
+    under: 3, // and going out under the end of the line
+    tries: 5, // ways checked by running them
+    shifts: [0.6, 1, 1.5, 2.2],
+    near: 0.05, // yards beyond touching inside which he slips off a body
+    slide: 3.2, // yd/s he slips across at
+    acc: 22, // yd/s per second
+    free: 0.2, // seconds wedged before he works free
+    rule: true,
+    avoid: true,
+    gap: 0.85, // share of the free gap he keeps off the line
+    give: 0.6, // share he takes off a pair in a block
+    hold: 0.25, // and off one coming back down on him
+    look: 0.5,
+    soft: 0.3,
+  },
   // Room kept round the quarterback.
   keep: {
     on: true,
