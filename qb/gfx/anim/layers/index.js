@@ -58,8 +58,9 @@ import rush from "./rush.js";
 import runblock from "./runblock.js";
 import takedown from "./takedown.js";
 import drop from "./drop.js";
+import meshBack from "../mesh/back.js";
 
-export const LAYERS = { stance, loco, routes, cover, trench, rush, runblock, line, react, celebrate, catch: reach, carry, pursuit, takedown, freeAnimation, handoff, drop, passer, eyes };
+export const LAYERS = { stance, loco, routes, cover, trench, rush, runblock, line, react, celebrate, catch: reach, carry, pursuit, takedown, freeAnimation, handoff, meshBack, drop, passer, eyes };
 const HOOKS = ["frame", "intent", "loco", "run", "src", "base", "hold", "post", "all"];
 
 // which: true for all, false for none, or a list of names.

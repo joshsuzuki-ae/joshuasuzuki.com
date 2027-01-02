@@ -312,7 +312,7 @@ test("First Person's watching cameras come to rest from contact", () => {
   assert.ok(seen > 0);
 });
 
-test("the helmet view goes down with the drawn body", () => {
+test("the helmet view goes down from contact on", () => {
   for (const kind of ["sack", "scramble"]) for (const falls of [false, true]) {
     const c = camera("helmet"), f = createFeel(), fv = { ...v.createView(), snapped: false };
     let seen = 0;
@@ -327,13 +327,13 @@ test("the helmet view goes down with the drawn body", () => {
       v.updateView(c.view, s, c.ctx, DT);
       v.cameraOf(c.view, 0, c.cam, c.ctx.aspect);
       assert.ok(finite(c.cam));
-      if (kind === "scramble" && s.tackle) assert.equal(fall(f, fv, s, c.ctx, { x: s.qb.x, y: s.qb.y, z: c.ctx.eye[2], yaw: DOWNFIELD, pitch: 0, fov: 66 }, DT, false, KIT), falls || !live);
+      if (kind === "scramble" && s.tackle) assert.equal(fall(f, fv, s, c.ctx, { x: s.qb.x, y: s.qb.y, z: c.ctx.eye[2], yaw: DOWNFIELD, pitch: 0, fov: 66 }, DT, false, KIT), true);
       if (!live) return;
       seen++;
-      // A body that stays up until the whistle keeps the view it had.
-      assert.equal(shakePhase(s) === "down", falls);
-      if (kind === "sack") assert.equal(c.view.sacked, falls);
-      else if (falls) assert.ok(f.fall.time >= 0.55);
+      // Whatever height the drawn body still has.
+      assert.equal(shakePhase(s), "down");
+      if (s.t > s.tackle.t0 + 0.3) assert.ok(c.view.z < 1.75, `down to ${c.view.z}`);
+      if (kind !== "sack") assert.ok(f.fall.time >= 0.45);
     }, 20, (s) => v.updateView(c.view, s, see(c.ctx, s), DT));
     assert.ok(seen > 0);
   }
@@ -342,7 +342,7 @@ test("the helmet view goes down with the drawn body", () => {
 test("a sack knocks once, whenever the page asks for it", () => {
   // The page may ask at the whistle or at contact; the body may go down
   // before the whistle or after it.
-  for (const [asked, falls, when] of [["whistle", false, "dead"], ["whistle", true, "live"], ["contact", false, "live"], ["contact", true, "live"], ["both", true, "live"], ["both", false, "live"]]) {
+  for (const [asked, falls, when] of [["whistle", false, "live"], ["whistle", true, "live"], ["contact", false, "live"], ["contact", true, "live"], ["both", true, "live"], ["both", false, "live"]]) {
     const f = createFeel(), view = { ...v.createView(), snapped: false }, ctx = camera().ctx;
     const knocks = [], blows = [];
     const h = createShake(() => ({ reset() {}, step(i) { for (const e of i.events) if (e.kind === "tackle") blows.push([i.s.phase, e.strength]); } }));

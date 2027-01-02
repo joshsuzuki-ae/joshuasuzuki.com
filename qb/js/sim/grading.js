@@ -6,7 +6,7 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, heldForRide, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, heldForRide, dangerLateBy, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -525,7 +525,9 @@ const beatMinus = (o) => (o.int >= WORSE_INT ? -1.5 : o.int >= DANGER_INT ? -1 :
 // The unsound earlier beat of a read, if it has one.
 const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soundBeat(rd, need) ? rd.other : null);
 
-// A throw this far past LATE (read-ladder.js) is a danger play.
+// A throw this far past LATE (read-ladder.js) is a danger play. For a
+// low-risk checkdown the time runs from the end of the progression at the
+// earliest (read-ladder.js dangerLateBy).
 const LATE_DANGER = 0.8;
 
 // A ball a defender got to without catching it.
@@ -1094,14 +1096,16 @@ function throwGrade(state, checks, ctx, out, lift) {
   if (ctx.none && g > 0) [g, why] = [0, isAnswer ? `${noAnswerWords(state)}. ${state.byId[rd.id].label} was the best of what was left: the expected play.` : `${noAnswerWords(state)}: the expected play.`];
   const wrong = [];
   // Past the window and no longer keeping its worth (checks.keeps): late.
-  if (v === "late" && !checks.keeps) wrong.push(["late", checks.lateBy > LATE_DANGER ? 1 : 0.5]);
+  const ti = state.throwInfo;
+  const far = checks.lateBy > LATE_DANGER && dangerLateBy(state, rd, ti.commandT ?? ti.t, ctx.view) > LATE_DANGER;
+  if (v === "late" && !checks.keeps) wrong.push(["late", far ? 1 : 0.5]);
   // A call the key needs is part of the answer, missed even if the pocket held.
   if (checks.presnap < 0 && (ctx.an.calls || state.pressure.level !== "clean" || state.throwInfo.hit)) wrong.push(["missed the call at the line", 0.5]);
   if (wrong.length) {
     // Minor faults don't add up past -0.5; -1 and below is a danger play (the
     // key's pick chance, or a throw more than LATE_DANGER late).
     const sum = Math.min(g, 0) - wrong.reduce((s, [, d]) => s + d, 0);
-    const danger = g <= -1 || (checks.timing === "late" && checks.lateBy > LATE_DANGER);
+    const danger = g <= -1 || (checks.timing === "late" && far);
     const v = danger ? sum : Math.max(-0.5, sum);
     // Once late the grade only falls: past a later beat the key found
     // unsound, never better than that beat's minus.
