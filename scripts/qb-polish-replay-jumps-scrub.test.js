@@ -25,7 +25,7 @@ function unsolid(fn) {
 }
 
 // A catch with a hop onto the ball of over 0.3 yd, and a sack.
-const PASS = played("2027-01-07", "reid", "best");
+const PASS = played("2026-12-29", "mcvay", "best");
 const SACK = played("2027-01-01", "shanahan", "hold");
 // The same sack without solid bodies, where more of the spacing is drawn.
 const LOOSE = unsolid(() => played("2027-01-01", "shanahan", "hold"));
