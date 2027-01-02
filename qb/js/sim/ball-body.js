@@ -1,9 +1,923 @@
 // The ball in flight meets bodies and raised hands. Recorded in
 // state.reaches and state.ballTouch.
+//
+// Each step the stretch of flight just covered is swept against every man
+// near it: his torso, his helmet and, when he has put them up, his hands.
+// What the touch does follows from where on him the ball met.
 
-export const FLIGHT_BODY = { on: true };
+import { GRAVITY, FIELD_WIDTH, END_LINE_OPP } from "./field.js";
+import { clamp } from "./geom.js";
+import { hypot, sin, cos } from "./math.js";
+import { createRng } from "./rng.js";
+import { bulkOf } from "./solid-read.js";
+import { flightTime, feelArm, feelZ } from "./ball.js";
 
-// How likely a throw from `from` to `to` is touched on the way.
+export const FLIGHT_BODY = {
+  on: true,
+  // The stretch of flight judged here: from `first` seconds after release
+  // to `last` seconds before arrival. The rest is the catch's.
+  first: 0.08,
+  last: 0.12,
+  // The catch settles its contest this long before arrival (catch-body.js
+  // CATCH_BODY.lead) and moves one defender (`b.meet.def`). His play on the
+  // ball from then on is the catch's.
+  meet: 0.55,
+  meetNear: 2.2, // reading ahead: a man expected this near the catch may be that one
+  meetShare: 0.6, // and how often he is
+
+  // Shapes, in yards.
+  ball: 0.08, // the ball's own half width
+  torso: 0.72, // share of his bulk radius that is trunk
+  low: 0.45, // below this the ball goes between legs
+  helmet: 0.15,
+  neck: 0.32, // trunk ends this far under the top of the helmet
+  crouch: 0.3, // how much lower a lineman plays in the rush
+  lean: 0.12, // and a man running hard
+  shoulder: 0.42, // under the top of the helmet
+  high: 0.35, // share of sideways reach left at full height
+  hand: 0.17, // half width one hand covers
+  hands: 0.25, // and two together
+  front: 0.4, // how far ahead of his middle he meets a ball coming at him
+
+  // Seeing it and getting there.
+  react: 0.5, // share of his usual delay before his hands start, eyes on the passer
+  blind: 0.32, // seconds more with his back turned
+  rise: 0.16, // seconds for the hands to come all the way up
+  lead: 0.38, // seconds before the ball that a reach is written
+  after: 0.3, // and how long the hands stay up after it
+  tryWide: 0.45, // yards past his reach at which he still puts a hand out
+  step: 0.5, // most yards he steps toward it
+  stepAcc: 6, // yd/s/s he can turn across his path with
+  stepFrom: 0.35, // yards off the line inside which he doesn't step
+
+  // Whether a hand gets there.
+  sure: 1, // square on, set, with time
+  stretch: 0.6, // share lost at full stretch
+  overhead: 0.25, // share lost at full height
+  turned: 0.55, // share left with his back to the passer
+  hot: [16, 26], // ball speeds (yd/s) over which it gets harder
+  hotCost: 0.2,
+  moving: 0.25, // share lost at a full run
+
+  // Holding on to one square in the hands.
+  both: 0.5, // yards off his middle inside which he uses both hands
+  pick: 0.55,
+  pickHigh: 2.5, // above this it is fingertips
+
+  // Rushers.
+  bat: 0.16, // chance a free rusher under the throw gets his hands up
+  batHeld: 0.012, // and one in a block
+  batScreen: 0.25, // share of that on a screen, where he is chasing the passer
+  batRun: 0.12, // and on a run fake, where he is playing the run
+  batWide: 0.85,
+  batFar: 0.45, // seconds into the flight past which he no longer tries
+  batSure: 0.6,
+  batTop: 0.25, // yards under full reach a rusher's hands get
+  batHeldTop: 0.2, // and more off that in a block
+
+  // Teammates.
+  clear: 0.12, // yards of daylight the passer wants past a teammate
+  lift: 0.45, // most he raises the catch height
+  liftTo: 2.15,
+  slot: 0.12, // most he raises the release
+  hang: 0.1, // most share of flight time he adds
+  round: 0.6, // most yards he moves the aim sideways
+  duck: 0.25, // how far a teammate ducks under a ball
+  give: 0.3, // and how far he leans out of its way
+
+  // Reading a lane ahead of time.
+  carry: 0.25, // seconds past his reaction that he runs on as he was
+  close: 5, // yd/s he is then expected to break on the catch with
+  keep: 0.5, // and the share of his old run he keeps meanwhile
+  blur: 0.3, // yards of doubt in where the ball goes
+  doubt: 0.45, // and more for each second he has to move
+};
+
+const F = FLIGHT_BODY;
+const RELEASE_Z = 2.2;
+const FLIP_Z = 1.0;
+const CATCH_Z = { bullet: 1.5, touch: 1.65, lob: 1.8 };
+
+export const flightOn = (state) => !!state && state.solid === 1 && F.on;
+
+const rushing = (d) => !!d.rush && d.rush.phase !== "dropped";
+const heldUp = (state, d) => (!!d.rush && d.rush.phase === "engaged") || d.blockedUntil > state.t;
+const down = (p) => p.down > 0;
+const speed2 = (p) => (p.vx || 0) * (p.vx || 0) + (p.vy || 0) * (p.vy || 0);
+
+// Top of his helmet as he is playing now.
+export function topOf(p) {
+  const B = bulkOf(p);
+  if (rushing(p) || (p.side === "O" && (p.pos === "OL" || p.status === "blocking"))) return B.tall - F.crouch;
+  const v2 = speed2(p);
+  return B.tall - F.lean * Math.min(1, v2 / 49);
+}
+
+// Sideways reach from his middle at height z, or -1 out of reach.
+export function spanAt(p, z, top) {
+  const B = bulkOf(p);
+  if (z > top || z < F.low) return -1;
+  const sh = B.tall - F.shoulder;
+  if (z <= sh) return z < 0.9 ? B.arm * (0.6 + 0.4 * ((z - F.low) / (0.9 - F.low))) : B.arm;
+  const h = (z - sh) / Math.max(0.1, top - sh);
+  return B.arm * Math.sqrt(1 - (1 - F.high * F.high) * h * h);
+}
+
+const reachOf = (p) => (p.attrs && p.attrs.reach) || bulkOf(p).reach;
+
+// How well he sees a throw coming from (fx, fy): 1 square on, 0 back turned.
+export function sightOf(d, fx, fy) {
+  const dx = fx - d.x;
+  const dy = fy - d.y;
+  const l = Math.sqrt(dx * dx + dy * dy) || 1;
+  const c = (cos(d.facing || 0) * dx + sin(d.facing || 0) * dy) / l;
+  let see = clamp((c + 0.35) / 0.95, 0, 1);
+  const e = d.faceTarget;
+  if (e && see < 0.8 && (e.x - fx) * (e.x - fx) + (e.y - fy) * (e.y - fy) < 16) see = 0.8;
+  return see;
+}
+
+// Seconds after release before his hands start.
+const reactOf = (d, see) => ((d.ai && d.ai.ballReact) || 0.27) * F.react + (1 - see) * F.blind;
+
+// Yards he can step across in `avail` seconds.
+const stepIn = (avail) => (avail <= 0 ? 0 : Math.min(F.step, 0.5 * F.stepAcc * avail * avail));
+
+const hotOf = (vh) => clamp((vh - F.hot[0]) / (F.hot[1] - F.hot[0]), 0, 1);
+
+// Chance a coverage defender gets a hand on a ball passing `off` yards from
+// his middle at height z, `avail` seconds after his hands start.
+function handChance(d, off, z, avail, see, vh) {
+  if (avail <= 0) return 0;
+  const top = reachOf(d);
+  const span = spanAt(d, z, top);
+  if (span <= 0 || off > span) return 0;
+  const k = off / span;
+  const B = bulkOf(d);
+  const sh = B.tall - F.shoulder;
+  const h = clamp((z - sh) / (top - sh), 0, 1);
+  const up = Math.min(1, avail / F.rise);
+  const run = Math.min(1, speed2(d) / 64);
+  return clamp(F.sure * up * (1 - F.stretch * k * k) * (1 - F.overhead * h * h) * (F.turned + (1 - F.turned) * see) * (1 - F.hotCost * hotOf(vh)) * (1 - F.moving * run), 0, 1);
+}
+
+// Chance he holds a ball met `off` yards from his middle, `miss` of the way
+// out to his fingertips.
+function holdChance(state, d, off, z, avail, see, vh, miss) {
+  if (off > F.both || z > F.pickHigh || z < 0.8 || see < 0.4) return 0;
+  const square = (1 - (off / F.both) * (off / F.both)) * (1 - miss * miss);
+  const set = clamp(avail / (F.rise * 2), 0, 1);
+  const hands = d.attrs && d.attrs.hands !== undefined ? d.attrs.hands : 0.55;
+  const hawk = (state.knobs && state.knobs.ballHawk) || 1;
+  return clamp(F.pick * (0.5 + hands) * hawk * square * set * see * (1 - 0.4 * hotOf(vh)), 0, 0.85);
+}
+
+const isScreen = (state, id) => !!state.screen && (!id || !state.screen.targetId || state.screen.targetId === id || !!(state.screen.men && state.screen.men[id]));
+// Share of the usual try a rusher makes on this throw.
+function batShare(state, id) {
+  if (isScreen(state, id)) return F.batScreen;
+  const D = state.drop;
+  return D && (D.rpo || D.option || D.run || D.shovel) ? F.batRun : 1;
+}
+const isFlip = (state, id) => !!(state.drop && state.drop.shovel && id && state.byId && state.byId[id] && state.byId[id].routeKey === "shovel");
+
+// Chance a rusher puts his hands up for a ball passing `off` wide at `t`.
+function batTry(state, d, off, z, t, share) {
+  if (t > F.batFar || off > F.batWide) return 0;
+  const held = heldUp(state, d);
+  if (z > batTop(d, held)) return 0;
+  return (held ? F.batHeld : F.bat) * share;
+}
+const batTop = (d, held) => reachOf(d) - F.batTop - (held ? F.batHeldTop : 0);
+function batChance(d, held, off, z, vh) {
+  const span = Math.min(F.batWide, spanAt(d, z, batTop(d, held)));
+  if (span <= 0 || off > span) return 0;
+  const k = off / span;
+  return F.batSure * (1 - 0.6 * k * k) * (1 - F.hotCost * hotOf(vh));
+}
+
+// ------------------------------------------------------------ reading
+
+// Height of a throw `t` seconds in.
+const zAt = (z0, vz0, t) => z0 + vz0 * t - 0.5 * GRAVITY * t * t;
+const vzFor = (z0, z1, T) => (z1 - z0 + 0.5 * GRAVITY * T * T) / T;
+
+// The share of a spread `w` wide about `off` that falls inside `r`.
+function within(off, r, w) {
+  if (r <= 0) return 0;
+  const lo = Math.max(off - w, -r);
+  const hi = Math.min(off + w, r);
+  return hi > lo ? (hi - lo) / (2 * w) : 0;
+}
+
+// The defender most likely to be the one contesting the catch.
+function contester(D, x, y, T) {
+  let best = null;
+  let least = F.meetNear;
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    if (rushing(d) || down(d)) continue;
+    const ex = d.x + (d.vx || 0) * T - x;
+    const ey = d.y + (d.vy || 0) * T - y;
+    const e = Math.sqrt(ex * ex + ey * ey);
+    if (e < least) { least = e; best = d; }
+  }
+  return best;
+}
+
+// How likely a throw from `from` to `to` is touched on the way. `to` may
+// carry `id` (the receiver), `T` and `z`. `t` is seconds after release.
+// Reads only.
 export function laneRisk(state, from, to, type = "bullet") {
-  return { risk: 0, by: null, t: 0, x: 0, y: 0, z: 0 };
+  const out = { risk: 0, pick: 0, by: null, t: 0, x: 0, y: 0, z: 0 };
+  if (!state || !state.defense || !F.on) return out;
+  let dx = to.x - from.x;
+  let dy = to.y - from.y;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 1) return out;
+  const id = to.id || null;
+  const flip = isFlip(state, id);
+  let T = to.T;
+  let z1 = to.z;
+  if (!(T > 0) || !(z1 > 0)) {
+    const f = id && state.feel ? state.feel[id] : null;
+    if (!(T > 0)) T = flightTime(type, len, ((state.knobs && state.knobs.arm) || 1) * (f ? feelArm(f, type, len) : 1));
+    if (!(z1 > 0)) z1 = f ? feelZ(f, type) : CATCH_Z[type] || CATCH_Z.bullet;
+  }
+  const end = T - F.last;
+  if (end <= F.first) return out;
+  const z0 = flip ? FLIP_Z : RELEASE_Z;
+  const vz0 = vzFor(z0, z1, T);
+  const vh = len / T;
+  dx /= len;
+  dy /= len;
+  const screen = batShare(state, id);
+  let clear = 1;
+  let safe = 1;
+  let worst = 0;
+  const D = state.defense;
+  const theirs = contester(D, to.x, to.y, T);
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    if (down(d)) continue;
+    const rx = d.x - from.x;
+    const ry = d.y - from.y;
+    let al = rx * dx + ry * dy;
+    let off = ry * dx - rx * dy;
+    if (al < -1 || al > len + 3) continue;
+    const rush = rushing(d);
+    if (rush) {
+      if (al > F.batFar * vh + 1 || off > 2 || off < -2) continue;
+    } else if (off > 9 || off < -9) continue;
+    const vx = d.vx || 0;
+    const vy = d.vy || 0;
+    let t = clamp(al / vh, 0, T);
+    let px = rx;
+    let py = ry;
+    let see = 1;
+    let react = 0;
+    if (rush) {
+      px += vx * t * 0.5;
+      py += vy * t * 0.5;
+    } else {
+      see = sightOf(d, from.x, from.y);
+      react = reactOf(d, see);
+      const own = ((d.ai && d.ai.ballReact) || 0.27) + (d.faceTarget ? 0 : 0.18);
+      const c = Math.min(t, own + F.carry);
+      px += vx * c;
+      py += vy * c;
+      const more = t - c;
+      if (more > 0) {
+        // Breaking on the catch point.
+        const gx = dx * len - px;
+        const gy = dy * len - py;
+        const g = Math.sqrt(gx * gx + gy * gy) || 1;
+        const go = Math.min(g, more * F.close) / g;
+        px += gx * go + vx * more * F.keep;
+        py += gy * go + vy * more * F.keep;
+      }
+    }
+    al = px * dx + py * dy;
+    off = Math.abs(py * dx - px * dy);
+    t = al / vh;
+    // (Soft at the edge, where a little doubt puts him on either side.)
+    const edge = rush ? 0.02 : 0.03 + 0.04 * t;
+    if (t < F.first || t > end + edge) continue;
+    const inside = clamp(0.5 + (end - t) / (2 * edge), 0, 1);
+    const z = zAt(z0, vz0, t);
+    const B = bulkOf(d);
+    const w = F.blur * (0.5 + al / len);
+    const top = topOf(d);
+    const ww = rush ? w : w + F.doubt * t * Math.min(1, 0.3 + speed2(d) / 16);
+    const body = z < top + F.ball && z > F.low ? within(off, (z > top - F.neck ? F.helmet : B.r * F.torso) + F.ball, ww) : 0;
+    let hand = 0;
+    let pick = 0;
+    if (rush) {
+      if (!flip) {
+        const held = heldUp(state, d);
+        const span = Math.min(F.batWide, spanAt(d, z, batTop(d, held)));
+        if (span > 0 && off < span + w) {
+          const mid = Math.min(off, span * 0.8);
+          hand = within(off, span, w) * batTry(state, d, mid, z, t, screen) * batChance(d, held, mid, z, vh);
+        }
+      }
+    } else {
+      const avail = t - react;
+      const span = spanAt(d, z, reachOf(d));
+      if (avail > 0 && span > 0) {
+        const near = Math.max(Math.min(off, F.stepFrom), off - stepIn(avail));
+        if (near < span + ww) {
+          const mid = Math.min(near, span * 0.85);
+          hand = within(near, span, ww) * handChance(d, mid, z, avail, see, vh);
+          pick = hand * within(near, F.both, ww) * holdChance(state, d, Math.min(near, F.both * 0.7), z, avail, see, vh, 0.4);
+        }
+      }
+    }
+    const own = inside * (d === theirs && t > T - F.meet ? 1 - F.meetShare : 1);
+    pick *= own;
+    const p = (hand + (1 - hand) * body) * own;
+    if (p <= 0.001) continue;
+    clear *= 1 - p;
+    safe *= 1 - pick;
+    if (p > worst) {
+      worst = p;
+      out.by = d.id;
+      out.t = t;
+      out.x = from.x + dx * al;
+      out.y = from.y + dy * al;
+      out.z = z;
+    }
+  }
+  out.risk = 1 - clear;
+  out.pick = 1 - safe;
+  return out;
+}
+
+// ------------------------------------------------------------ the throw
+
+// Dice for this throw, one stream of their own.
+function diceFor(state, b) {
+  const set = state.setup || {};
+  const which = set.throwSeed !== undefined ? set.throwSeed : `${b.targetId}:${Math.round(b.releaseT * 60)}`;
+  return createRng(`${set.seed ?? 1}:lane:${which}`);
+}
+
+// Where along a throw from (fx, fy) heading (ux, uy) at vh the ball passes
+// `p`, who keeps running as he is. Fills `o`.
+const PASS = { t: 0, al: 0, off: 0, x: 0, y: 0 };
+function passBy(p, fx, fy, ux, uy, vh, T, since, o = PASS) {
+  const vx = p.vx || 0;
+  const vy = p.vy || 0;
+  const rx = p.x - fx;
+  const ry = p.y - fy;
+  const al = rx * ux + ry * uy;
+  const va = vx * ux + vy * uy;
+  // al + va * (t - since) = vh * t
+  const t = (al - va * since) / Math.max(4, vh - va);
+  const dt = clamp(t, 0, T) - since;
+  o.x = p.x + vx * dt;
+  o.y = p.y + vy * dt;
+  o.t = t;
+  o.al = t * vh;
+  o.off = (o.y - fy) * ux - (o.x - fx) * uy; // + to the left of the throw
+  return o;
+}
+
+// Teammates a throw could meet.
+function mates(state, b) {
+  const L = [];
+  for (const p of state.offense || []) {
+    if (p === state.qb || p.id === b.targetId || down(p)) continue;
+    L.push(p);
+  }
+  return L;
+}
+
+// How deep a throw cuts into teammates, in yards (0 clear).
+function cutInto(L, fx, fy, tx, ty, T, z0, z1, pad) {
+  const len = hypot(tx - fx, ty - fy) || 1;
+  const ux = (tx - fx) / len;
+  const uy = (ty - fy) / len;
+  const vz0 = vzFor(z0, z1, T);
+  let worst = 0;
+  for (const p of L) {
+    const o = passBy(p, fx, fy, ux, uy, len / T, T, 0);
+    if (o.t < F.first - 0.02 || o.t > T - F.last + 0.02) continue;
+    const z = zAt(z0, vz0, o.t);
+    const top = topOf(p);
+    const over = top + F.ball + pad - z;
+    if (over <= 0) continue;
+    const wide = bulkOf(p).r * F.torso + F.ball + pad - Math.abs(o.off);
+    if (wide <= 0) continue;
+    worst = Math.max(worst, Math.min(over, wide));
+  }
+  return worst;
+}
+
+// The passer throws over or round his own men where he can.
+function shapeThrow(state, b, opts) {
+  const L = mates(state, b);
+  const { x: fx, y: fy } = b.from;
+  const tx = b.target.x;
+  const ty = b.target.y;
+  const z0 = b.releaseZ;
+  const z1 = b.catchZ;
+  const pad = F.clear;
+  const cut0 = cutInto(L, fx, fy, tx, ty, b.T, z0, z1, pad);
+  if (cut0 <= 0) return null;
+  const fixed = !!state.screen || opts.maxY != null || opts.minY != null || !!opts.flip;
+  const up = Math.max(0, Math.min(F.lift, F.liftTo - z1));
+  const len = hypot(tx - fx, ty - fy) || 1;
+  const nx = -(ty - fy) / len;
+  const ny = (tx - fx) / len;
+  let best = { cut: cut0, cost: cut0 * 10, dz: 0, ds: 0, k: 1, sh: 0 };
+  const weigh = (dz, ds, k, sh) => {
+    const x = tx + nx * sh;
+    const y = ty + ny * sh;
+    if (sh && (x < 0.6 || x > FIELD_WIDTH - 0.6 || y > END_LINE_OPP - 0.4)) return;
+    const cut = cutInto(L, fx, fy, x, y, b.T * k, z0 + ds, z1 + dz, pad);
+    const cost = cut * 10 + dz * 0.6 + ds * 0.5 + (k - 1) * 4 + Math.abs(sh);
+    if (cost < best.cost) best = { cut, cost, dz, ds, k, sh };
+  };
+  const hangs = fixed ? [1] : [1, 1 + F.hang / 2, 1 + F.hang];
+  for (const k of hangs) for (const u of [0, 0.5, 1]) for (const s of [0, 1]) if (k > 1 || u || s) weigh(up * u, F.slot * s, k, 0);
+  if (!fixed && best.cut > 0) {
+    for (const u of [0.4, 0.7, 1]) for (const side of [1, -1]) {
+      weigh(0, 0, 1, side * u * F.round);
+      weigh(up, F.slot, 1, side * u * F.round);
+    }
+  }
+  if (!best.dz && !best.ds && best.k === 1 && !best.sh) return null;
+  b.target.x = tx + nx * best.sh;
+  b.target.y = ty + ny * best.sh;
+  // (He meant it there, so it is no miss.)
+  b.aim.x += nx * best.sh;
+  b.aim.y += ny * best.sh;
+  b.T *= best.k;
+  b.releaseZ = b.z = z0 + best.ds;
+  b.catchZ = b.target.z = z1 + best.dz;
+  b.vz0 = vzFor(b.releaseZ, b.catchZ, b.T);
+  b.apex = b.vz0 > 0 ? b.releaseZ + (b.vz0 * b.vz0) / (2 * GRAVITY) : b.releaseZ;
+  return { lift: best.dz + best.ds + (best.k - 1) * 3, round: best.sh };
+}
+
+// Called as a throw leaves the hand.
+export function launchBody(state, b, opts = {}) {
+  if (!flightOn(state)) return;
+  if (b.throwaway) {
+    for (const r of state.reaches || []) if (r.hit === null) r.hit = false;
+    return;
+  }
+  const shaped = shapeThrow(state, b, opts);
+  const len = hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
+  const g = diceFor(state, b);
+  const men = [];
+  for (const d of state.defense || []) {
+    const see = sightOf(d, b.from.x, b.from.y);
+    men.push({ id: d.id, see, react: reactOf(d, see), rush: rushing(d), held: heldUp(state, d), go: g.next(), u: g.next(), v: g.next(), w: g.next(), keep: g.next(), rec: -1, done: false, sx: 0, sy: 0 });
+  }
+  b.lane = { ux: (b.target.x - b.from.x) / len, uy: (b.target.y - b.from.y) / len, vh: len / b.T, len, at: 0, flip: !!opts.flip, share: batShare(state, b.targetId), men };
+  if (shaped && state.throwInfo) {
+    const ln = state.throwInfo.lane || (state.throwInfo.lane = { by: null, risk: 0, over: false });
+    ln.lift = shaped.lift;
+    ln.round = shaped.round;
+  }
+  // Reaches begun in the wind-up carry on.
+  const R = state.reaches || (state.reaches = []);
+  for (let i = 0; i < R.length; i++) {
+    if (R[i].hit !== null || R[i].kind !== "bat") continue;
+    const m = men.find((q) => q.id === R[i].id);
+    if (m && m.rush) m.rec = i;
+    else R[i].hit = false;
+  }
+}
+
+// ------------------------------------------------------------ hands up
+
+const handFor = (d, x, y, both) => {
+  if (both) return "both";
+  // Left of the way he faces.
+  return cos(d.facing || 0) * (y - d.y) - sin(d.facing || 0) * (x - d.x) >= 0 ? "left" : "right";
+};
+
+// While he winds up, a rusher under the coming throw starts his hands up.
+export function windUpBody(state) {
+  if (!flightOn(state)) return;
+  const q = state.throwQueue;
+  const R = state.reaches;
+  if (!R) return;
+  if (state.ball.state !== "held") return;
+  if (!q || q.releaseT === undefined) {
+    for (const r of R) if (r.hit === null && r.kind === "bat") { r.hit = false; r.t1 = Math.min(r.t1, state.t + 0.15); }
+    return;
+  }
+  const wait = q.releaseT - state.t;
+  if (wait > 0.2 || q.laneSeen) return;
+  q.laneSeen = true;
+  const r = state.byId[q.id];
+  if (!r || isFlip(state, q.id)) return;
+  const qb = state.qb;
+  const type = state.pressure && state.pressure.level === "hurried" ? "bullet" : q.throwType || "bullet";
+  const tx = r.x + (r.vx || 0) * 0.6;
+  const ty = r.y + (r.vy || 0) * 0.6;
+  const len = hypot(tx - qb.x, ty - qb.y);
+  if (len < 2) return;
+  const T = flightTime(type, len, (state.knobs && state.knobs.arm) || 1);
+  const vz0 = vzFor(RELEASE_Z, CATCH_Z[type] || 1.5, T);
+  const ux = (tx - qb.x) / len;
+  const uy = (ty - qb.y) / len;
+  const set = state.setup || {};
+  const g = createRng(`${set.seed ?? 1}:wind:${q.id}:${Math.round(q.t0 * 60)}`);
+  const screen = batShare(state, q.id);
+  for (const d of state.defense) {
+    if (!rushing(d) || down(d)) continue;
+    const roll = g.next();
+    const o = passBy(d, qb.x, qb.y, ux, uy, len / T, T, -wait);
+    if (o.t < F.first || o.t > T - F.last) continue;
+    const z = zAt(RELEASE_Z, vz0, o.t);
+    const off = Math.abs(o.off);
+    if (roll >= batTry(state, d, off, z, o.t, screen)) continue;
+    const held = heldUp(state, d);
+    const x = qb.x + ux * o.al;
+    const y = qb.y + uy * o.al;
+    const t = q.releaseT + o.t;
+    R.push({ id: d.id, t0: state.t, t, t1: t + F.after, kind: "bat", x, y, z, hand: handFor(d, x, y, !held && off < 0.45), hit: null, held });
+  }
+}
+
+// Where on the flight he means to meet it, in seconds after release.
+function meetAt(b, m, o) {
+  const L = b.lane;
+  const ahead = m.rush ? F.front * 0.8 : F.front * (0.3 + 0.7 * m.see);
+  return clamp(o.t - ahead / L.vh, F.first + 0.01, b.T - F.last - 0.01);
+}
+
+function raise(state, b, m, d, s) {
+  const L = b.lane;
+  const R = state.reaches;
+  const o = passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, s);
+  if (o.t < s) return void (m.done = true);
+  if (o.t > b.T - F.last || o.t < F.first) {
+    if (m.rec >= 0) { R[m.rec].hit = false; m.rec = -1; }
+    return;
+  }
+  const t = meetAt(b, m, o);
+  if (t - s > F.lead) return;
+  const z = zAt(b.releaseZ, b.vz0, t);
+  const off = Math.abs(o.off);
+  let rec = m.rec >= 0 ? R[m.rec] : null;
+  let chance;
+  let span;
+  if (m.rush) {
+    if (L.flip) return void (m.done = true);
+    if (!rec) {
+      if (m.go >= batTry(state, d, off, z, o.t, L.share)) {
+        if (t - s < 0.12) m.done = true;
+        return;
+      }
+    }
+    span = Math.min(F.batWide, spanAt(d, z, batTop(d, m.held)));
+    chance = batChance(d, m.held, off, z, L.vh);
+  } else {
+    const avail = t - m.react;
+    if (avail <= 0.03) return;
+    span = spanAt(d, z, reachOf(d));
+    const near = Math.max(Math.min(off, F.stepFrom), off - stepIn(Math.min(avail, t - s + Math.max(0, s - m.react))));
+    if (span <= 0 || near > span + F.tryWide) return;
+    // With his back turned and the ball wide of him he lets it go.
+    if (m.see < 0.2 && near > span * 0.8) return;
+    chance = handChance(d, near, z, avail, m.see, L.vh);
+  }
+  const x = b.from.x + L.ux * L.vh * t;
+  const y = b.from.y + L.uy * L.vh * t;
+  const both = !m.held && off < (m.rush ? 0.45 : F.both) && (m.rush || (m.see > 0.4 && z <= F.pickHigh + 0.15));
+  if (!rec) {
+    rec = { id: d.id, t0: state.t, t: 0, t1: 0, kind: m.rush ? "bat" : "lane", x, y, z, hand: handFor(d, x, y, both), hit: null, held: m.held };
+    m.rec = R.push(rec) - 1;
+  }
+  rec.t = b.releaseT + t;
+  rec.t1 = rec.t + F.after;
+  // Where his hand ends up against the ball's line: across and up.
+  const hr = (rec.hand === "both" ? F.hands : F.hand) + F.ball * 0.5;
+  const gets = m.u < chance;
+  // A surer play is met nearer the middle of the hand.
+  const miss = gets ? hr * (0.15 + 0.8 * (m.u / Math.max(chance, 1e-6))) : hr * (1.15 + 0.6 * m.v);
+  const side = o.off > 0 ? 1 : -1; // the hand falls short on his side
+  const a = (m.w - 0.5) * 2.4;
+  m.at = t;
+  m.hr = hr;
+  m.miss = miss;
+  m.ea = side * miss * cos(a);
+  m.ez = -miss * sin(a) * (z > 2.2 ? 1 : -0.6);
+  const n = hypot(m.ea, m.ez) || 1;
+  m.ea *= miss / n;
+  m.ez *= miss / n;
+  place(b, m, rec, d, o);
+}
+
+// Puts the reach where his hand will be, inside what he can reach.
+function place(b, m, rec, d, o) {
+  const L = b.lane;
+  const top = m.rush ? batTop(d, m.held) : reachOf(d);
+  const z = zAt(b.releaseZ, b.vz0, m.at);
+  const hz = clamp(z + m.ez, F.low + 0.1, top);
+  const span = Math.max(0.2, spanAt(d, hz, top));
+  // Across the line, measured from the line.
+  let ha = m.ea;
+  const rel = ha - o.off;
+  if (Math.abs(rel) > span) ha = o.off + Math.sign(rel) * span;
+  m.ha = ha;
+  m.hz = hz;
+  const al = m.at * L.vh;
+  rec.x = b.from.x + L.ux * al - L.uy * ha;
+  rec.y = b.from.y + L.uy * al + L.ux * ha;
+  rec.z = hz;
+}
+
+// A step across toward the ball.
+function stepToward(state, b, m, d, s, dt) {
+  if (m.rush || m.held || down(d) || s < m.react) return;
+  const L = b.lane;
+  const o = passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, s);
+  if (o.t <= s || o.t > b.T - F.last || o.t - s > F.lead + 0.25) return;
+  const off = Math.abs(o.off);
+  if (off <= F.stepFrom || off > 2.2) return;
+  if (zAt(b.releaseZ, b.vz0, o.t) > reachOf(d) + 0.1) return;
+  if (m.see < 0.2 && off > 1.2) return;
+  const left = Math.max(0.08, o.t - s);
+  const have = hypot(m.sx, m.sy);
+  m.went = (m.went || 0) + have * dt;
+  const room = Math.max(0, F.step - m.went - have * left);
+  if (room <= 0) return;
+  const want = Math.min(2.5, (Math.min(off - F.stepFrom, room) + have * left) / left);
+  const add = Math.min(Math.max(0, want - have), F.stepAcc * dt, room / left);
+  if (add <= 0) return;
+  const sg = o.off > 0 ? -1 : 1;
+  const ax = -L.uy * sg * add;
+  const ay = L.ux * sg * add;
+  d.vx += ax;
+  d.vy += ay;
+  m.sx += ax;
+  m.sy += ay;
+}
+
+// ------------------------------------------------------------ the sweep
+
+// First share along the segment (ax, ay)->(+dx, +dy), relative to a middle
+// at the origin, inside radius r; -1 when it never is.
+function enter(ax, ay, dx, dy, r) {
+  const c = ax * ax + ay * ay - r * r;
+  if (c <= 0) return 0;
+  const a = dx * dx + dy * dy;
+  if (a < 1e-12) return -1;
+  const bq = ax * dx + ay * dy;
+  const disc = bq * bq - a * c;
+  if (disc < 0) return -1;
+  const k = (-bq - Math.sqrt(disc)) / a;
+  return k >= 0 && k <= 1 ? k : -1;
+}
+
+// The same against a ball of radius r about the origin.
+function enter3(ax, ay, az, dx, dy, dz, r) {
+  const c = ax * ax + ay * ay + az * az - r * r;
+  if (c <= 0) return 0;
+  const a = dx * dx + dy * dy + dz * dz;
+  if (a < 1e-12) return -1;
+  const bq = ax * dx + ay * dy + az * dz;
+  const disc = bq * bq - a * c;
+  if (disc < 0) return -1;
+  const k = (-bq - Math.sqrt(disc)) / a;
+  return k >= 0 && k <= 1 ? k : -1;
+}
+
+const HIT = { k: 2, part: "", p: null, m: null, nx: 0, ny: 0, nz: 0 };
+
+// Sweeps the stretch against one body. `give` and `duck` are how far a
+// teammate gets out of the way.
+function sweepBody(p, m, ax, ay, az, dx, dy, dz, give, duck) {
+  const rx = ax - p.x;
+  const ry = ay - p.y;
+  if (rx * rx + ry * ry > 4) return;
+  const B = bulkOf(p);
+  const top = topOf(p) - duck;
+  const r = B.r * F.torso + F.ball - give;
+  const neck = top - F.neck;
+  let k = r > 0 ? enter(rx, ry, dx, dy, r) : -1;
+  if (k >= 0) {
+    let z = az + dz * k;
+    if (z > neck && dz < 0) {
+      k = (neck - az) / dz;
+      const ex = rx + dx * k;
+      const ey = ry + dy * k;
+      if (k > 1 || ex * ex + ey * ey > r * r) k = -1;
+      z = neck;
+    } else if (z < F.low) k = -1;
+    else if (z > neck) k = -1;
+    if (k >= 0 && k < HIT.k) {
+      const ex = rx + dx * k;
+      const ey = ry + dy * k;
+      const l = hypot(ex, ey) || 1;
+      HIT.k = k; HIT.part = "body"; HIT.p = p; HIT.m = m;
+      HIT.nx = ex / l; HIT.ny = ey / l; HIT.nz = z >= neck - 0.02 ? 0.6 : 0.15;
+    }
+  }
+  const hz = top - F.helmet;
+  const hr = F.helmet + F.ball - give * 0.5;
+  k = enter3(rx, ry, az - hz, dx, dy, dz, hr);
+  if (k >= 0 && k < HIT.k) {
+    const ex = rx + dx * k;
+    const ey = ry + dy * k;
+    const ez = az + dz * k - hz;
+    const l = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
+    HIT.k = k; HIT.part = "helmet"; HIT.p = p; HIT.m = m;
+    HIT.nx = ex / l; HIT.ny = ey / l; HIT.nz = ez / l;
+  }
+}
+
+// The velocity a ball leaves with off a surface facing (nx, ny, nz).
+function bounce(vx, vy, vz, nx, ny, nz, e, keep) {
+  const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+  nx /= l; ny /= l; nz /= l;
+  const vn = Math.min(0, vx * nx + vy * ny + vz * nz);
+  return {
+    vx: (vx - vn * nx) * keep - e * vn * nx,
+    vy: (vy - vn * ny) * keep - e * vn * ny,
+    vz: (vz - vn * nz) * keep - e * vn * nz,
+  };
+}
+
+function tame(o, p, lo, hi) {
+  const h = hypot(o.vx, o.vy);
+  const most = 10;
+  const k = h > most ? most / h : 1;
+  return { vx: o.vx * k + (p.vx || 0) * 0.3, vy: o.vy * k + (p.vy || 0) * 0.3, vz: clamp(o.vz, lo, hi) };
+}
+
+// One step of flight. Returns null, or { kind: "int" | "tipped" | "batted" | "mate", by }.
+export function flightBody(state, dt = 1 / 60) {
+  const b = state.ball;
+  const L = b.lane;
+  if (!L || b.throwaway) return null;
+  const now = state.t - b.releaseT;
+  const end = b.T - F.last;
+  const R = state.reaches;
+  const s0 = Math.max(L.at, F.first);
+  const s1 = Math.min(now, end);
+  L.at = now;
+  if (now <= 0) return null;
+
+  const theirs = b.meet && b.meet.def ? b.meet.def : null;
+  for (const m of L.men) {
+    const d = state.byId[m.id];
+    if (m.done) continue;
+    if (m.id === theirs && m.rec >= 0) {
+      // The catch has him now: his hands go on up for that.
+      const rec = R[m.rec];
+      rec.t1 = Math.min(rec.t1, state.t);
+      rec.t = Math.min(rec.t, state.t);
+    }
+    if (now > end || down(d) || m.id === theirs) m.done = true;
+    else {
+      stepToward(state, b, m, d, now, dt);
+      if (m.at === undefined) raise(state, b, m, d, now);
+      else if (now < m.at) place(b, m, R[m.rec], d, passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, now));
+    }
+    if (m.done && m.rec >= 0 && R[m.rec].hit === null) R[m.rec].hit = false;
+  }
+  if (s1 <= s0) return null;
+
+  const ax = b.from.x + L.ux * L.vh * s0;
+  const ay = b.from.y + L.uy * L.vh * s0;
+  const az = zAt(b.releaseZ, b.vz0, s0);
+  const dx = L.ux * L.vh * (s1 - s0);
+  const dy = L.uy * L.vh * (s1 - s0);
+  const dz = zAt(b.releaseZ, b.vz0, s1) - az;
+  HIT.k = 2; HIT.p = null; HIT.m = null;
+
+  for (const m of L.men) {
+    const d = state.byId[m.id];
+    if (down(d) || m.id === theirs) continue;
+    if (m.at !== undefined && !m.done) {
+      const rec = R[m.rec];
+      // His hand sweeps a little along the line too.
+      const k = enter3(ax - rec.x, ay - rec.y, az - rec.z, dx, dy, dz, m.hr);
+      if (k >= 0 && k < HIT.k) {
+        const ex = ax + dx * k - rec.x;
+        const ey = ay + dy * k - rec.y;
+        const ez = az + dz * k - rec.z;
+        const l = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
+        HIT.k = k; HIT.part = rec.hand === "both" ? "hands" : "hand"; HIT.p = d; HIT.m = m;
+        HIT.nx = ex / l; HIT.ny = ey / l; HIT.nz = ez / l;
+      } else if (s1 > m.at + 0.04) {
+        rec.hit = false;
+        m.done = true;
+      }
+    }
+    sweepBody(d, m, ax, ay, az, dx, dy, dz, 0, 0);
+  }
+  if (!L.flip) for (const p of state.offense) {
+    if (p === state.qb || p.id === b.targetId || down(p)) continue;
+    sweepBody(p, null, ax, ay, az, dx, dy, dz, F.give * 0.5, F.duck);
+  }
+  if (!HIT.p) return null;
+  return touched(state, b, s0 + (s1 - s0) * HIT.k);
+}
+
+function touched(state, b, s) {
+  const L = b.lane;
+  const { p, m, part } = HIT;
+  const { nx, ny, nz } = HIT;
+  const R = state.reaches;
+  const x = b.from.x + L.ux * L.vh * s;
+  const y = b.from.y + L.uy * L.vh * s;
+  const z = zAt(b.releaseZ, b.vz0, s);
+  const vx = L.ux * L.vh;
+  const vy = L.uy * L.vh;
+  const vz = b.vz0 - GRAVITY * s;
+  const t = b.releaseT + s;
+  const pace = clamp(L.vh / 26, 0.3, 1);
+  let kind;
+  let out;
+  let force;
+  let res;
+  if (part === "hand" || part === "hands") {
+    const rec = R[m.rec];
+    rec.hit = true;
+    rec.t = t; rec.t1 = t + F.after; rec.x = x; rec.y = y; rec.z = z;
+    const miss = clamp(m.miss / m.hr, 0, 1);
+    const off = Math.abs((p.y - b.from.y) * L.ux - (p.x - b.from.x) * L.uy);
+    // Across the line, away from where the hand was.
+    const cx = -L.uy * -m.ea;
+    const cy = L.ux * -m.ea;
+    const cz = -m.ez;
+    const cl = Math.sqrt(cx * cx + cy * cy + cz * cz) || 1;
+    if (m.rush) {
+      kind = "bat";
+      res = "batted";
+      // Swatted down and off to the side.
+      out = tame({ vx: vx * 0.22 + (cx / cl) * 2.5, vy: vy * 0.22 + (cy / cl) * 2.5, vz: -2 - 2 * (1 - miss) }, p, -5, -1);
+      force = clamp(0.55 + 0.4 * (1 - miss) * pace, 0, 1);
+    } else if (part === "hands" && m.keep < holdChance(state, p, off, z, s - m.react, m.see, L.vh, miss) && sees(b, p)) {
+      kind = "pick";
+      res = "int";
+      out = null;
+      force = clamp(0.4 + 0.4 * pace, 0, 1);
+    } else {
+      kind = "tip";
+      res = "tipped";
+      // Fingertips turn it up and on; a squarer hit takes more off it.
+      const keep = 0.22 + 0.3 * miss;
+      out = tame({ vx: vx * keep + (cx / cl) * 2.2, vy: vy * keep + (cy / cl) * 2.2, vz: vz * 0.3 + 1.5 + 2.5 * miss + (cz / cl) * 0.8 }, p, -1, 5);
+      force = clamp(0.25 + 0.5 * (1 - miss) * pace, 0, 1);
+    }
+  } else {
+    kind = "body";
+    const square = clamp(-(nx * L.ux + ny * L.uy), 0, 1);
+    if (part === "helmet") {
+      // Off the crown it skips up and on; off the front it comes back.
+      out = tame(bounce(vx, vy, vz, nx, ny, nz + 0.3, 0.3, 0.55), p, 0.5, 4.5);
+      if (nz > 0.5) { out.vx = vx * 0.4 + nx * 2; out.vy = vy * 0.4 + ny * 2; out.vz = 3.5; }
+    } else {
+      // Pads and back deaden it: it drops off him, or glances round.
+      out = tame(bounce(vx, vy, vz, nx, ny, 0, 0.15, 0.45), p, -2, 2.5);
+      out.vz = 1.2 - 1.5 * square;
+    }
+    force = clamp(0.3 + 0.7 * square * pace, 0, 1);
+    res = !m ? "mate" : m.rush ? "batted" : "tipped";
+  }
+  closeReaches(state);
+  state.ballTouch = { t, by: p.id, kind, x, y, z, part, with: null, force, out, lane: true };
+  b.x = x; b.y = y; b.z = z;
+  if (b.touched) b.touched.push(p.id);
+  return { kind: res, by: m ? p.id : null };
+}
+
+// The flight ended early: hands still going up come down empty.
+function closeReaches(state) {
+  for (const r of state.reaches) {
+    if (r.hit !== null) continue;
+    r.hit = false;
+    if (r.kind === "contest") r.t1 = Math.min(r.t1, state.t + F.after);
+  }
+}
+
+// (As ball.js catchVisibility: a helper who never saw it leave can't pick it.)
+function sees(b, d) {
+  const rel = b.releaseDef && b.releaseDef[d.id];
+  if (!rel || !rel.isUnderHelper || rel.eyesOnQb) return true;
+  return rel.distAim <= 7.5 || rel.distRec <= 7.5 || rel.distLine <= 4.5;
+}
+
+// A pick the right read on time takes away comes off his hands.
+export function spillPick(state) {
+  const k = state.ballTouch;
+  const b = state.ball;
+  if (!k || !k.lane || k.kind !== "pick" || !b.lane) return;
+  const L = b.lane;
+  const p = state.byId[k.by];
+  const m = L.men.find((q) => q.id === k.by);
+  const side = m && m.ea > 0 ? -1 : 1;
+  k.kind = "tip";
+  k.saved = true;
+  k.out = tame({ vx: L.ux * L.vh * 0.2 - L.uy * side * 1.5, vy: L.uy * L.vh * 0.2 + L.ux * side * 1.5, vz: 3 }, p, 0, 5);
 }
