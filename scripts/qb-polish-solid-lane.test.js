@@ -157,6 +157,39 @@ test("the passer lifts a ball over a helmet he can clear", () => {
   assert.equal(S.s.reaches[0].hit, true);
 });
 
+test("on a called screen the passer clears a rusher by more, or the rusher takes it", () => {
+  const S = stage({ concept: "rbScreen" });
+  const { s, dl } = S;
+  assert.ok(s.screen);
+  dl.rush.phase = "free";
+  const at = 6;
+  const dist = 9;
+  const T = fire(S, dist).T;
+  const t = (T * at) / dist;
+  const graze = topOf(dl) + FLIGHT_BODY.ball + FLIGHT_BODY.crown;
+  const flat = (h) => h - 0.5 * 10.73 * t * (T - t);
+  const throwAt = (h, keep) => {
+    put(dl, at, 0.05);
+    const b = fire(S, dist, 1, flat(h), keep);
+    b.lane.men.find((q) => q.id === dl.id).done = true; // no bat of his own
+    return b;
+  };
+  const b = throwAt(graze + 0.07, true);
+  assert.equal(b.T, T);
+  assert.ok(ballHeightAt(b, t) > graze + FLIGHT_BODY.screenClear - 0.01, `${ballHeightAt(b, t)}`);
+  assert.ok(b.catchZ <= FLIGHT_BODY.skimTo + 1e-9);
+  assert.equal(fly(S, dl), null);
+  // Left grazing his helmet, he gets his hands to it in time.
+  throwAt(graze + 0.05, false);
+  assert.equal(fly(S, dl).kind, "batted");
+  assert.ok(s.reaches[0].t - s.reaches[0].t0 >= FLIGHT_BODY.screenGrazeLead - 0.03);
+  // A screen inside a run fake is thrown as before.
+  s.screen.option = true;
+  const c = throwAt(graze + 0.07, true);
+  assert.equal(c.lane.screen, undefined);
+  assert.ok(Math.abs(ballHeightAt(c, t) - graze - 0.07) < 1e-6);
+});
+
 test("a chaser with his back turned near the catch may look round and get a hand up", () => {
   const S = stage();
   put(S.lb, 15.5, 0.1, true);
