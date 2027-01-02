@@ -11,6 +11,7 @@ import { clamp, lerp, sat, ramp, wrap, rng, hash } from "../../math.js";
 import { shove } from "../../space.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { createRhythm } from "./rhythm.js";
+import { driveRhythm, helpWay } from "../../drive/double.js";
 import { createGrip, openGrip, regrip, placeGrip } from "./hands.js";
 import { crowding } from "./room.js";
 
@@ -35,7 +36,7 @@ const num = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
 export function createDouble(P, seed) {
   const R = rng(hash(`double|${seed}`)), k = P.k;
-  const beat = createRhythm(R), grips = SIDES.map(createGrip);
+  const beat = driveRhythm(createRhythm, R, () => J), grips = SIDES.map(createGrip);
   const C = { O: null, cx: 0, cy: 0, cz: 0, hx: 1, hy: 0, ex: 0, ey: -1, arm: 0 };
   const F = { w: fol(), hold: fol(), ang: fol(), D: fol(0.65), ox: fol(), oy: fol(), into: fol(), round: fol(), pitch: fol(), rise: fol(), roll: fol(), twist: fol(), lift: fol(), brace: fol(), slip: fol(), wx: fol(), wy: fol(), go: fol(), tall: fol(), turn: fol(), run: fol(), close: fol(), nod: fol(), lean: fol(), cant: fol(), lead: fol() };
   const o = {
@@ -214,7 +215,7 @@ export function createDouble(P, seed) {
         if (met >= TUNE.chip) { tx = lerp(tx, I.x, 0.7); ty = lerp(ty, I.y, 0.7); tvx = I.vx; tvy = I.vy; }
       }
       makeWay(job.passers, tx, ty);
-      tx += F.wx.x; ty += F.wy.x;
+      tx += F.wx.x * helpWay(job); ty += F.wy.x * helpWay(job);
       // No further from his own ground than he can get back from.
       let dx = tx - I.x, dy = ty - I.y;
       const far = hypot2(dx, dy), most = job.far;

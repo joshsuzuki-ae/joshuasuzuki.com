@@ -29,6 +29,7 @@ import { createWatch } from "./fight/watch.js";
 import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { createCover } from "./cover/hold.js";
+import { driveCover } from "./drive/space.js";
 import { stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -352,7 +353,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
   let look = null, showing = null;
-  const covers = cover && runBlocks && extras ? createCover() : null;
+  const covers = cover && runBlocks && extras ? driveCover(createCover) : null;
   const host = covers && { age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; }, skip: (id) => !released(id) || loose.has(id) || (!!look && !look(id)) };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);

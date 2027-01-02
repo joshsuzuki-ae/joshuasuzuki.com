@@ -6,6 +6,7 @@ import { isDropback, doublesAt, hipAt, bootEndOf, setOf } from "../../../layers/
 import { createReader } from "../rep/read.js";
 import { mateOf, mateNow, dropMate } from "../rep/mate.js";
 import { hash } from "../../math.js";
+import { driveJob, helpReach } from "../../drive/double.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
 // Seconds after the snap from which an inside man and an outside one go
@@ -86,7 +87,7 @@ export function createWork(host, claims) {
       const L = look(d.id);
       if (!L || L.down) continue;
       const dx = (L.x - x) / scale, dy = (L.y - y) / scale, g = hypot2(dx, dy);
-      if (g >= bd) continue;
+      if (g >= bd || g >= helpReach(s, W.p, d, bd, true, !!keep)) continue;
       // Only one still in front of him, or just coming level.
       const ux = q.x - L.x, uy = q.y - L.y, ul = hypot2(ux, uy) || 1;
       const ahead = -(dx * ux + dy * uy) / ul;
@@ -111,7 +112,7 @@ export function createWork(host, claims) {
       // Not round the far side of another pair.
       let cost = g + (a.pos === "OL" ? 0 : 1) + (r.edge ? 0.4 : 0);
       if (blocked(W.p, a, d, x, y)) cost += 1.5;
-      if (cost < bd) { bd = cost; best = d; }
+      if (cost < bd && cost < helpReach(s, W.p, d, bd, false, false)) { bd = cost; best = d; }
     }
     return best;
   }
@@ -163,7 +164,7 @@ export function createWork(host, claims) {
       if (!r || !a || (r.phase !== "engaged" && r.phase !== "approach")) release(W, live ? "shed" : "over");
       else if (!look(cur.id) || (r.phase === "engaged" && !shown.get(cur.id))) release(W, "over");
       else if (live && want && want !== cur.id) release(W, "swap");
-      else if (live && hypot2(cur.x - x, cur.y - y) / scale > (J.given ? 4 : REACH[W.role] + 0.8)) release(W, "far");
+      else if (live && hypot2(cur.x - x, cur.y - y) / scale > (J.given ? 4 : helpReach(s, p, cur, REACH[W.role] + 0.8, false, true))) release(W, "far");
       else if (live) {
         if (rec === cur.id) J.given = true;
         const f = !rec && W.role !== "back" && s.t - W.since > 0.5 ? loose(W, x, y, look) : null;
@@ -204,7 +205,7 @@ export function createWork(host, claims) {
       } else { J.A = null; J.held = false; J.hip = 0; }
       J.passers = W.read.passers(x / scale, y / scale, 7);
     }
-    return J;
+    return driveJob(s, p, J);
   }
 
   return {

@@ -18,6 +18,7 @@ import { STEPS } from "./handover.js";
 import { TECH, BEAT } from "./kinds.js";
 import { createExchange, SURGE, SWAY, SLIP, TWIST, OPEN, A as XA, B as XB } from "./fight/exchange.js";
 import { createHands } from "./fight/hands.js";
+import { driveExchange } from "../drive/run.js";
 import { createRoom, measure } from "./fight/room.js";
 import { eyeOf, endOn, openBy, wayOf } from "./fight/stage.js";
 import { FRONT, LINERS, calledRun as called, callOf, anyRecord, recordOf, partnerOf, runRecord, detailed, screening, carrierOf, tackling, doublerOf, spare, beside, backerAhead, meshTime, fitOf, jobOf, mateOf, tracked, sinceOf, cameOff, screenOf, frontOf, optionOf, lateOf } from "./read.js";
@@ -234,7 +235,7 @@ export function runBlock(spec) {
   });
   // The blow lands a moment in, so that the handover carries it whole.
   const moves = [];
-  const X = createExchange(name, R, { hit: taken ? 0 : T.hit * (0.9 + 0.15 * dealt), gain: T.fight, wait: 0.08, log: moves });
+  const X = driveExchange(spec, createExchange, name, R, { hit: taken ? 0 : T.hit * (0.9 + 0.15 * dealt), gain: T.fight, wait: 0.08, log: moves });
   const room = createRoom(poses[0], poses[1]);
   // The hand nearer the other man holds on; the far one works.
   const lockOf = () => (lev > 0 ? 1 : 0);

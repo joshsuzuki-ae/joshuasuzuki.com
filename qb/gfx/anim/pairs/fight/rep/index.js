@@ -17,6 +17,8 @@ import { createHand, holdOf, refit, placeHand } from "./hands.js";
 import { RUSHES, deal } from "./plan.js";
 import { createGrapple, blankShape } from "./pass-grapple.js";
 import { mateNow } from "./mate.js";
+import { driveGrapple } from "../../drive/pass-a.js";
+import { driveWay } from "../../drive/space.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, room between shoulders.
@@ -156,7 +158,7 @@ export function rep(spec) {
     if (hit) api.resets++;
   }
 
-  const fight = createGrapple(rng(hash(`grapple|${read.seed}`)), {
+  const fight = driveGrapple(spec, () => home, createGrapple, rng(hash(`grapple|${read.seed}`)), {
     rush: rush.name, block: style.a.name, start: 0.2 + R() * 0.08, tempo: (stage.loose ? 0.85 : 1) * (0.92 + R() * 0.16), force: 1,
     onBeat(b, n) {
       api.move = b.name; api.moves.push(b.name);
@@ -659,7 +661,7 @@ export function rep(spec) {
 
   // Off the path of men running past. `back0`, `back1` undo the turn made
   // for them, so that it is not taken for ground the rusher has lost.
-  const berth = createWay(size), trunks = new Float64Array(8), going = new Float64Array(4), spots = [0, 0, 0, 0, read.girth(0), read.girth(1)];
+  const berth = driveWay(spec, createWay, size), trunks = new Float64Array(8), going = new Float64Array(4), spots = [0, 0, 0, 0, read.girth(0), read.girth(1)];
   let mid0 = 0, mid1 = 0, back0 = 0, back1 = 0;
   function makeWay(around, A, B) {
     if (!spec.around || !spec.sim || !MA.was) return;

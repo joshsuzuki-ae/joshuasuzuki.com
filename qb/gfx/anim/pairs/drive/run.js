@@ -1,0 +1,163 @@
+// The exchanges of a held run block, chosen by the simulation's fight.
+// Stands in for createExchange() of runblock/fight/exchange.js and fills
+// the same channels from the same table of moves.
+import { clamp, lerp, smooth } from "../math.js";
+import { MOVES } from "../runblock/fight/moves.js";
+import { DRIVE, DT, driveOf, kindOf, pickMove } from "./read.js";
+
+const SURGE = 0, SWAY = 1, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
+const KEYS = ["surge", "sway", "slip", "twist", "open"];
+const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
+const SETTLE = 0.75, ROCK = 0.2, ROCK_T = 0.5;
+
+// Moves for each kind of beat, by who makes it. The second list fills
+// the beat out.
+const BLOCKER = {
+  drive: [["shove"], ["twist", "tug", "shove"]],
+  anchor: [["shove", "tug"], ["fight", "twist"]],
+  reset: [["fight", "rock"], ["twist", "shove"]],
+  lean: [["twist", "rock"], ["tug", "twist"]],
+};
+const DEFENDER = {
+  drive: [["press"], ["club", "shed", "press"]],
+  club: [["club"], ["shed", "press"]],
+  swim: [["swim"], ["shed", "club"]],
+  rip: [["shed", "press"], ["club", "press"]],
+  pull: [["lock", "fight"], ["fight", "rock"]],
+  lean: [["mirror", "rock", "shed"], ["shed", "club"]],
+};
+const SPARE = { 1: ["shove", "twist"], "-1": ["press", "club"] };
+
+function throwTo(u) {
+  if (u >= 1) return 1;
+  if (u <= 0) return 0;
+  const s = smooth(u / 0.62), o = Math.sin(Math.PI * smooth((u - 0.3) / 0.7));
+  return s + 0.12 * o * o;
+}
+const val = (M, i) => (i < A ? M[KEYS[i]] || 0 : (i < B ? M.a[i - A] : M.b[i - B]) || 0);
+
+// `make` is createExchange; the rest are its arguments.
+export function driveExchange(spec, make, name, R, o = {}) {
+  const D = driveOf(spec, { every: 0.34, any: true });
+  if (!D) return make(name, R, o);
+  const { hit = 1, gain = 1, wait = 0.05, log = null } = o;
+  const now = new Float64Array(N), cur = new Float64Array(N), from = new Float64Array(N), goal = new Float64Array(N);
+  const X = {
+    now, rock: 0, name: "", side: 1, count: 0, age: 0, breaking: false, drive: D,
+    hands: [{ kind: "hold", t: -9, n: 0 }, { kind: "hold", t: -9, n: 0 }],
+    step, stop,
+  };
+  const space = name === "stalk" || name === "screen";
+  let t = 0, t0 = 0, span = 0.2, start = 0, last = "", struck = !(hit > 0), held = false, spent = false, broke = 0;
+  let rockAt = -9, rockBy = 0, rockFrom = 0, w = 0, i0 = Math.floor(D.R() * 6);
+
+  function hands(h0, h1) {
+    for (let m = 0; m < 2; m++) {
+      const h = X.hands[m], kind = m ? h1 : h0;
+      h.kind = kind; h.t = t + (m ? 0.04 : 0); h.n++;
+    }
+  }
+  // `dir`: the way the pair is carried across. `lead`: along.
+  function aim(M, dir, k, hitT, lead, sway, along = 1) {
+    const side = (M.sway || M.twist || 1) < 0 ? -dir : dir;
+    for (let i = 0; i < N; i++) {
+      from[i] = cur[i];
+      goal[i] = val(M, i) * k * (SIDED[i] ? side : 1);
+    }
+    if (lead) {
+      // Whoever has the exchange carries the pair his way and gets under
+      // the other man.
+      const W = lead > 0 ? A : B, L = lead > 0 ? B : A;
+      goal[SURGE] = lead * Math.max(0.14 * k, goal[SURGE] * lead) * along;
+      if (goal[W] < 0.06 * k) goal[W] = 0.1 * k;
+      if (goal[W + 1] < 3 * k) goal[W + 1] = 5 * k;
+      if (goal[L + 1] > 4 * k && M !== MOVES.club && M !== MOVES.swim && M !== MOVES.tug) goal[L + 1] = 0;
+    }
+    goal[SURGE] *= DRIVE.surge;
+    goal[SWAY] *= sway;
+    t0 = t; span = hitT / 0.62;
+    rockFrom = X.rock; rockAt = t; rockBy = dir * Math.max(ROCK * Math.min(1.1, k), Math.abs(M.sway * k)) * sway;
+    X.side = side;
+  }
+  function begin(n, dir, k, lead, sway, along) {
+    const M = MOVES[n];
+    X.name = n; X.count++; start = t;
+    aim(M, dir, k, M.hit || 0.16, lead, sway, along);
+    hands(M.hand[0], M.hand[1]);
+    if (n !== "strike") { last = n; if (log) log.push(n); }
+  }
+  function choose(ex) {
+    const T = (ex.by > 0 ? BLOCKER : DEFENDER)[ex.kind] || (ex.by > 0 ? BLOCKER : DEFENDER).drive;
+    let names = T[ex.part && !ex.turned ? 1 : 0];
+    if (space && ex.kind !== "drive" && !ex.part) names = ["mirror", ...names];
+    return pickMove(MOVES, names, i0 + ex.n, last) || pickMove(MOVES, SPARE[ex.lead], 0) || Object.keys(MOVES)[0];
+  }
+  function play() {
+    const ex = D.ex, k = gain * ex.k, K = kindOf(ex.kind);
+    const n = choose(ex), along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
+    begin(n, ex.dir, k, ex.lead, D.swayOf(), along);
+    // The gap gives as the simulation's does.
+    goal[OPEN] += 0.04 * K.open * k;
+    if (ex.kind === "pull") {
+      // Pulled on past him, the blocker stumbles forward.
+      goal[A] = 0.24 * k; goal[A + 1] = 6 * k; goal[B] = -0.1 * k; goal[B + 1] = -4 * k; goal[OPEN] = 0.1 * k;
+      X.hands[0].kind = "ride"; X.hands[1].kind = "wrench";
+    } else if (ex.kind === "anchor" && !ex.part) { goal[A + 1] += 4 * k; goal[B] -= 0.06 * k; }
+    else if (ex.kind === "rip" && !ex.part) { goal[B + 1] += 4 * k; goal[A] -= 0.08 * k; }
+    if (ex.part && !ex.turned) {
+      // Hands fight on while the same man keeps the ground.
+      goal[SURGE] *= 0.6; goal[A] *= 0.6; goal[B] *= 0.6;
+      goal[OPEN] += (ex.n % 2 ? 0.09 : -0.04) * k;
+      if (ex.by > 0) { X.hands[0].kind = ex.n % 2 ? "punch" : "wrench"; X.hands[1].kind = "ride"; }
+      else { X.hands[0].kind = "hold"; X.hands[1].kind = ex.kind === "swim" ? "swim" : ex.n % 2 ? "punch" : "slide"; }
+    }
+  }
+  function strike() {
+    struck = true;
+    const ex = D.ex, k = hit * D.jolt;
+    if (ex.lead > 0 || !MOVES.press) begin(MOVES.strike ? "strike" : choose(ex), ex.dir, k, 1, DRIVE.straight);
+    else {
+      // The defender won the meeting.
+      begin("press", ex.dir, k * 1.15, -1, DRIVE.straight);
+      goal[A] -= 0.1 * k; goal[A + 3] += 0.1 * ex.dir * k; goal[B + 3] += 0.1 * ex.dir * k;
+      span = 0.12 / 0.62;
+    }
+  }
+
+  function step(go, toward, soon) {
+    D.step();
+    if (D.began) held = true;
+    if (!soon) spent = false;
+    if (!struck) { if (t >= wait && held) { held = false; strike(); } }
+    else if (soon && !spent && !X.breaking && t > 0.25 && MOVES.break) {
+      X.breaking = true; broke = t; held = false;
+      begin("break", D.ex.win && D.ex.told ? D.ex.dir : toward || D.ex.dir, gain * Math.max(1, D.ex.k), -1, DRIVE.sway);
+    } else if (X.breaking && (!soon || t - broke > 0.9)) { X.breaking = false; spent = !!soon; held = true; }
+    else if (!X.breaking && held && (t - start > 0.16 || !X.count)) { held = false; play(); }
+    X.age = t - start;
+    const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
+    for (let i = 0; i < N; i++) cur[i] = from[i] + (goal[i] * ease - from[i]) * u;
+    const r = (t - rockAt) / ROCK_T;
+    X.rock = rockFrom * (1 - smooth(r / 0.35)) + rockBy * (r < 0.35 ? smooth(r / 0.35) : 1 - smooth((r - 0.35) / 0.65));
+
+    // How the fight stands underneath the exchanges.
+    if (X.count) w = Math.min(1, w + DT * 4);
+    const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain, st = D.strain * w;
+    for (let i = 0; i < N; i++) now[i] = cur[i];
+    now[SURGE] += 0.06 * p;
+    now[SWAY] += 0.04 * s;
+    now[TWIST] += 0.12 * s;
+    now[OPEN] -= 0.01 * st;
+    now[A] += 0.1 * p + 0.03 * l; now[B] -= 0.1 * p + 0.03 * l;
+    now[A + 1] += 5 * l + 2 * st; now[B + 1] += -5 * l + 2 * st;
+    now[A + 2] += 0.08 * s; now[B + 2] -= 0.1 * s;
+    now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);
+    t += DT;
+    return now;
+  }
+  function stop(k) {
+    for (let i = 0; i < N; i++) { now[i] *= 1 - k; cur[i] *= 1 - k; }
+    X.rock *= 1 - k;
+  }
+  return X;
+}
