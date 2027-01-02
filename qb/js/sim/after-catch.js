@@ -2,8 +2,9 @@
 // linemen and backs nobody is steering pull up and watch. Receivers with
 // nobody to block leave their routes within a stride or two and turn to the
 // play: one near the carrier goes to work for him, one far off jogs over.
-// Men that escortBlocks (engine.js) sends at a defender, screen blockers and
-// men still in a block are left to the code that moves them. Further down:
+// Men that escortBlocks (engine.js) sends at a defender, screen blockers,
+// men still in a block and linemen going for one (line-late.js) are left to
+// the code that moves them. Further down:
 // chasers with no chance ease off, and a throw pressed with his back to the
 // defense in an under-center fake waits for him to come round.
 //
@@ -18,6 +19,7 @@ import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
 import { hashString } from "./rng.js";
 import { LEAD } from "./read-ladder.js";
+import { afterThrowSeeks } from "./line-late.js";
 
 export const AFTER = {
   // Pulling up.
@@ -135,7 +137,7 @@ export function afterStep(state, c, dt) {
   if (since <= 0 || c === state.qb) return;
   for (const p of state.offense) {
     if (p === c || p.screenBlock) continue;
-    if (p.escortT === state.t || held(state, p)) {
+    if (p.escortT === state.t || held(state, p) || (state.lateHolds && p.pos === "OL" && afterThrowSeeks(state, p))) {
       if (p.afterCatch && p.faceTarget === p.afterCatch.look) p.faceTarget = null;
       continue;
     }
