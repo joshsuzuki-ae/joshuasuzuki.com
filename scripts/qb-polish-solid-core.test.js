@@ -350,3 +350,51 @@ test("a block let go between looks over the field still keeps the two apart", ()
   run(F, 1);
   assert.equal(o.solid.was, null);
 }));
+
+test("past the other man a receiver is left to his route at once", () => {
+  const held = (pos) => {
+    const F = field([{ x: 20, y: 20, vy: 7, pos }, { x: 20.1, y: 27 }]);
+    const r = F.men[0];
+    r.status = "route";
+    r.route = { pts: [{ x: 20, y: 60 }], idx: 0, run: { seen: { t: 0 } } };
+    let swerved = false;
+    let after = 0;
+    run(F, 2.5, { each: () => {
+      r.route.run.seen.t = F.s.t + DT;
+      if (r.solid.of !== null) r.line.x = r.x + Math.sign(r.x - 20) * 2;
+      if (r.solid.of !== null) swerved = true;
+      else if (swerved && r.solid.on) after++;
+    } });
+    assert.ok(swerved);
+    return after;
+  };
+  assert.equal(held("WR"), 0);
+  assert.equal(held("TE"), 0);
+  assert.ok(held("RB") > 0);
+  assert.ok(without(RULES, "findsHome", () => held("WR")) > 0);
+});
+
+test("a defender takes the whole way round a receiver, who stays free to make another", () => {
+  const held = (flip) => {
+    const list = [{ x: 20, y: 20, vy: 7 }, { x: 12, y: 28, vx: 7, side: "D", pos: "LB" }];
+    const F = field(flip ? list.reverse() : list);
+    const r = F.s.offense[0];
+    const d = F.s.defense[0];
+    r.status = "route";
+    r.route = { pts: [{ x: 20, y: 60 }], idx: 0, run: { seen: { t: 0 } } };
+    let mine = 0;
+    let his = 0;
+    const { least } = run(F, 2.5, { each: () => {
+      r.route.run.seen.t = F.s.t + DT;
+      if (r.solid.of !== null) mine++;
+      if (d.solid.of !== null) his++;
+    } });
+    assert.ok(his > 0);
+    assert.ok(least > gapOf(r, d) * 0.95, `${least}`);
+    return mine;
+  };
+  for (const flip of [false, true]) {
+    assert.equal(held(flip), 0);
+    assert.ok(without(RULES, "token", () => held(flip)) > 0);
+  }
+});

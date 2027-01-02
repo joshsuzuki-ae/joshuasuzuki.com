@@ -70,6 +70,8 @@ export const RULES = {
   hunterGap: 0.85, // and the share of the free gap he keeps
   lend: true, // lend these detours to pairs an area rule settles without its own
   pick: true, // ask only the area rules that can apply just now
+  token: 0.2, // a share of a way round this small is spared a route runner, and the opponent takes it all
+  findsHome: true, // past the other man, a receiver or tight end is left to his route at once
 };
 
 // Fills `out` for the pair a, b and returns it.
@@ -519,6 +521,26 @@ export function goalOf(state, p, how, out) {
 export function homes(p) {
   const run = p.route && p.route.run;
   return !!run && !run.left && !!run.seen && GIVE.on && p.status === "route";
+}
+
+// Whether, once past the man he swerved round, he is left to his route
+// at once. Holding him to the heading he swerved from fights a route that
+// turns the other way. Backs are still eased out.
+export function findsHome(state, p) {
+  if (!RULES.on || !RULES.findsHome || !GIVE.free || p.pos === "RB" || p.pos === "FB" || !homes(p)) return false;
+  // Only while his route is what moved him this step.
+  return Math.abs(state.t - p.route.run.seen.t) < 1e-6;
+}
+
+// The share of a way round `a` takes. A token share would hold a route
+// runner to this one detour when he may have another to make, so the
+// opponent takes all of it. The man the ball is thrown to keeps his.
+export function wayShare(a, b, g) {
+  if (!RULES.on || g <= 0 || g >= 1 || a.side === b.side) return g;
+  const most = RULES.token + 1e-9;
+  if (g <= most) return a.solid.role !== ROLE.target && homes(a) ? 0 : g;
+  if (1 - g <= most) return b.solid.role !== ROLE.target && homes(b) ? 1 : g;
+  return g;
 }
 
 // The missed tackle that has `p` out of the play, or null.

@@ -5,7 +5,7 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
-import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, holdGap, freshAt, ROLE } from "./solid-rules.js";
+import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, findsHome, wayShare, holdGap, freshAt, ROLE } from "./solid-rules.js";
 import { bulkOf } from "./solid-read.js";
 import { cos, sin } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
@@ -126,10 +126,12 @@ function body(p, i) {
     touch: 0, // bodies he touches
     turn: 0, // 0..1 shoulders turned to squeeze by
     tie: null, was: null, seek: null, role: 0,
-    // Own, which other parts read or reset too.
+    // Own, which other parts read or reset too. Keep these here.
     lx: p.vx, ly: p.vy, // velocity left with
     on: false, // in a swerve or coming out of one
-    still: false, rest: 0, lead: false,
+    still: false, // stepped aside from a stand
+    rest: 0, // seconds since he got past
+    lead: false, // being led back to his line
     cap: 0, // yd/s he may run at while shaken
     // The rest, made the first time he swerves or is held up.
     w: null,
@@ -271,7 +273,10 @@ function collide(state, dt, how) {
     }
     IN[i] = 2;
     if (s.shake > 0) shaken(p, s, dt);
-    if (s.on) intent(p, s, dt);
+    if (s.on) {
+      if (s.w === null) rest(p);
+      else intent(p, s, dt);
+    }
     if (s.w !== null && s.w.out > 0) workFree(state, p, s, dt, how);
     if (s.touch !== 0) s.touch = 0;
   }
@@ -286,7 +291,10 @@ function collide(state, dt, how) {
       const i = L[k];
       const p = MEN[i];
       const s = p.solid;
-      if (s.on) drive(p, s, dt);
+      if (s.on) {
+        if (s.w.busy === 0 && !s.still && !s.rail && findsHome(state, p)) finish(s);
+        else drive(p, s, dt);
+      }
       CX[i] = p.vx;
       CY[i] = p.vy;
     }
@@ -847,6 +855,7 @@ function plan(state, N, i, j, how) {
   if (!(R.gap > 0) || !R.avoid) return false;
   const g0 = shares(state, a, b, R.give);
   if (g0 < 0) return false;
+  const g1 = R.give >= 0 ? wayShare(a, b, g0) : g0;
   const rx = b.x - a.x;
   const ry = b.y - a.y;
   const aix = meanX(a), aiy = meanY(a), bix = meanX(b), biy = meanY(b);
@@ -878,9 +887,14 @@ function plan(state, N, i, j, how) {
     const nx = (-wy / w) * sg;
     const ny = (wx / w) * sg;
     const D = clear - (mx * nx + my * ny);
-    let g = g0;
+    let g = g1;
     moveFor(a, -nx, -ny, D * g, tc, MA, keep);
     moveFor(b, nx, ny, D * (1 - g), tc, MB, keep);
+    if (g !== g0 && (g === 0 ? MB.can : MA.can) === 0) {
+      g = g0;
+      moveFor(a, -nx, -ny, D * g, tc, MA, keep);
+      moveFor(b, nx, ny, D * (1 - g), tc, MB, keep);
+    }
     // What one can't do the other takes on.
     if (g > 0 && g < 1) {
       if (MA.can === 0 && MB.can > 0) g = 0;
