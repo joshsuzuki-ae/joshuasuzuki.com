@@ -9,6 +9,7 @@
 import { clamp, lerp, smooth, damp } from "../../locomotion/math.js";
 import { sizeOf } from "./body.js";
 import { arrival, itemOf, breaks } from "./flight.js";
+import { trims, trimApart } from "./apart-solid.js";
 
 const ROOM = 1.42; // between chests, in half widths of the two trunks
 const LATER = 1.5; // and once the ball has come down
@@ -174,6 +175,7 @@ function join(px, py) {
 // Steps his correction. Called once his own offset for the frame is set.
 export function stepApart(C, m, F, f, dt, cut) {
   if (C.lane || f.flip) return;
+  if (trims(f)) return trimApart(C, m, F, f, dt, cut);
   const A = C.apart, I = m.intent, s = F.play, going = C.mode === "go";
   if (!going && (C.mode === "held" || (!f.air && f.taker === m.id))) A.took = true;
   const G = crowdOf(f), ids = G.ids;

@@ -4,6 +4,9 @@ import { BALL } from "../grip.js";
 import { createReach, defend } from "../reach.js";
 import { stepFlight } from "./catch/flight.js";
 import { clearCrowd } from "./catch/apart.js";
+import { stepDuel } from "./catch/contest.js";
+import { dueling, poseDueler } from "./catch/contest-move.js";
+import { stepNear } from "./catch/apart-solid.js";
 import { steerFeet } from "./catch/feet.js";
 import { createCatcher, resetCatcher, start, stepCatcher, resume, resumeMiss, poseTrunk, holdCatch } from "./catch/catcher.js";
 
@@ -13,6 +16,7 @@ export default function create() {
     frame(F, dt, cut) {
       f = stepFlight(F, dt, cut);
       if (cut) clearCrowd(f);
+      stepDuel(F, f, dt, cut);
       if (f.on) busy = 3; else if (busy > 0) busy -= dt;
     },
     intent(m, F, dt, cut) {
@@ -20,9 +24,11 @@ export default function create() {
       const I = m.intent, p = m.it.p;
       if (!m.anim || I.eyes) { if (m.catcher && m.catcher.mode) resetCatcher(m.catcher); if (m.reach) m.reach.on = false; return; }
       let C = m.catcher;
+      const solid = !!f.duel && f.duel.live;
       if (p.side === "D") {
-        if (!f.on && !(C && C.mode)) return;
+        if (!f.on && !(C && C.mode)) { if (m.catchNear) stepNear(m, F, f, dt, cut); return; }
         C = m.catcher = defend((m.reach ||= createReach()), m, F, f, dt, cut) || m.reach.C;
+        if (solid || m.catchNear) stepNear(m, F, f, dt, cut);
       } else {
         if (C && (cut || (C.mode && (!f.on || C.key !== f.key || C.of !== f.of)))) resetCatcher(C);
         if (C && C.mode) stepCatcher(C, m, F, f, dt, cut);
@@ -55,7 +61,7 @@ export default function create() {
     },
     base(m, F, dt) {
       const C = m.catcher;
-      if (C && C.mode) poseTrunk(C, m, F, f, dt);
+      if (C && C.mode) (dueling(C) ? poseDueler : poseTrunk)(C, m, F, f, dt);
     },
     hold(m, F, dt, size, below) {
       const C = m.catcher;

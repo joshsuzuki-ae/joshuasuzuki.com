@@ -3,6 +3,7 @@
 // `c` is described in stage.js.
 import { clamp, smooth, sub, mix, along } from "./flight.js";
 import { growShare, eyesSize, reachBend, contestShare, bendShare } from "./handling.js";
+import { contestAim } from "./contest-aim.js";
 import { LENGTH, gapOf, midOf } from "./stage.js";
 
 export function createCatch() {
@@ -15,6 +16,8 @@ export function createCatch() {
     aim(c, shot, F) {
       const { d, ctx, info, scale, dt } = c;
       const { left, span, tid, thrownAway, rh, end } = F;
+      const duel = contestAim(c, shot, F);
+      if (duel) return duel;
       const over = Math.min(0.22, span * 0.5);
       const velIt = (it) => (it.v ? [it.v[0], it.v[1], 0] : d.loose ? [0, 0, 0] : [it.p.vx || 0, it.p.vy || 0, 0]);
       const offEnd = (it, w, k) => Math.hypot(it.x + w[0] * left * k - end[0], it.y + w[1] * left * k - end[1]);
