@@ -1545,8 +1545,8 @@ export function createCaptured(lib) {
     // stand in under half a second, as motion.js has him. A man the picture
     // runs on after it (it.v, yards a second) goes as he is drawn.
     const after = state.phase === "dead" && !ctx.replay ? Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : 1;
-    const vx = it.v ? it.v[0] : it.joltV ? it.joltV[0] : (p.vx || 0) * after;
-    const vy = it.v ? it.v[1] : it.joltV ? it.joltV[1] : (p.vy || 0) * after;
+    const vx = (it.v ? it.v[0] : it.joltV ? it.joltV[0] : (p.vx || 0) * after) + (it.swayV ? it.swayV[0] : 0);
+    const vy = (it.v ? it.v[1] : it.joltV ? it.joltV[1] : (p.vy || 0) * after) + (it.swayV ? it.swayV[1] : 0);
     const speed = hypot2(vx, vy);
     // (After the whistle his legs lose their speed no faster than a man
     // can, STOPS: see it.)

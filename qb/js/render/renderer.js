@@ -12,6 +12,7 @@ import { drawFigure, drawShadows, holdPoint } from "./figures.js";
 import { drawPresnapRoutes } from "./route-art.js";
 import { READ_COLORS, readColor } from "./read-colors.js";
 import { bodyMoment } from "./body-moment.js";
+import { fightSways } from "../sim/solid-read.js";
 
 export { READ_COLORS, readColor };
 const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
@@ -328,6 +329,26 @@ function swayed(state, d, now) {
   return q;
 }
 
+// The push and give inside a held block, drawn only (sim/solid-read.js).
+const fightAt = new Map();
+function fought(p, q) {
+  const o = fightAt.get(p.id);
+  q.x += o ? o.x : 0;
+  q.y += o ? o.y : 0;
+  q.vx = (p.vx || 0) + (o ? o.vx : 0);
+  q.vy = (p.vy || 0) + (o ? o.vy : 0);
+  return q;
+}
+// One stand-in for each of the offense too, for as long as the snap lasts.
+function foughtMate(state, p) {
+  if (p === state.qb) return p;
+  let q = standIns.get(p);
+  if (!q) standIns.set(p, (q = Object.create(p)));
+  q.x = p.x;
+  q.y = p.y;
+  return fought(p, q);
+}
+
 export function render(ctx, cam, state, view, W, H, now) {
   updateBasis(cam, W, H);
   const theme = view.theme || DEFAULT_THEME;
@@ -394,10 +415,15 @@ export function render(ctx, cam, state, view, W, H, now) {
     if (pts.length > 1) groundPath(ctx, cam, pts, col, 4, null, 0.95);
   }
 
+  const fights = state.physics === 2 && !!state.fights;
+  if (fights && info.moment) fightSways(state, info.moment.t, fightAt);
+  else fightAt.clear();
+
   // The RPO or option conflict defender, once the ball is live.
   if (view.keyDefender) {
     const d = state.byId[view.keyDefender];
-    if (d) groundEllipse(ctx, cam, d.x, d.y, 1.4, 1.4, null, "rgba(255,214,0,0.9)", 2);
+    const o = d && fightAt.get(d.id);
+    if (d) groundEllipse(ctx, cam, d.x + (o ? o.x : 0), d.y + (o ? o.y : 0), 1.4, 1.4, null, "rgba(255,214,0,0.9)", 2);
   }
 
   // Ball target marker while in flight.
@@ -410,7 +436,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   // Players and ball, far to near. The defense at the line sways a little
   // (drawn only: the simulation has them stand on their spots), easing out
   // at the snap.
-  const bodies = [...state.defense.map((d) => swayed(state, d, now)), ...state.offense];
+  const bodies = fights ? [...state.defense.map((d) => fought(d, swayed(state, d, now))), ...state.offense.map((p) => foughtMate(state, p))] : [...state.defense.map((d) => swayed(state, d, now)), ...state.offense];
   drawShadows(ctx, cam, vis ? bodies.filter((p) => p.side !== "D" || seen(vis.v, p.x, p.y) >= 0.2) : bodies, shadowsFor(theme), view.figScale);
   const all = bodies.map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
