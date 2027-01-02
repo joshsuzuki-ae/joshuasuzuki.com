@@ -51,14 +51,20 @@ export const CATCH_BODY = {
   press: 1.25, // how much sooner than needed he makes up ground
   edgeAcc: 8, // yd/s^2 the receiver gives way with
   // What genuine contests win back for those given up, by depth
-  // (short, medium, deep): scale on what a defender takes, and on picks.
-  edge: [1.35, 0.85, 1.05],
-  picks: [1.15, 1, 1],
+  // (short, medium, deep): scale on what a defender takes.
+  edge: [1, 1.05, 1.1],
+  // Yards taken off a defender's distance for picks alone, by depth. Bodies
+  // keep him about that far off a ball the receiver is on, where the odds
+  // were fitted to men standing in it. All of it inside `roomFull` yards
+  // off the ball, none past `roomOut`, so only the tightest throws gain.
+  room: [0.32, 0.15, 0.1],
+  roomFull: 0.6,
+  roomOut: 0.9,
   bands: [10, 20],
   bandOver: 4,
   // For contestRoom: yards added to `room` close in and farther out, by depth.
-  readNear: [-0.3, 0.1, 0],
-  readFar: [0.25, 0.1, 0],
+  readNear: [0.1, 0, -0.05],
+  readFar: [0.15, 0, 0],
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -74,7 +80,10 @@ function byDepth(V, air) {
   const a = lerp(V[0], V[1], clamp((air - B.bands[0] + h) / B.bandOver, 0, 1));
   return lerp(a, V[2], clamp((air - B.bands[1] + h) / B.bandOver, 0, 1));
 }
-const oddsAt = (air) => ({ edge: byDepth(CATCH_BODY.edge, air), picks: byDepth(CATCH_BODY.picks, air) });
+const oddsAt = (air) => {
+  const B = CATCH_BODY;
+  return { edge: byDepth(B.edge, air), room: byDepth(B.room, air), roomFull: B.roomFull, roomOut: B.roomOut };
+};
 
 // For reading a throw beforehand: the yards off the ball at which the old
 // contest (ball-read.js lateFor) costs what the contest costs now, given
