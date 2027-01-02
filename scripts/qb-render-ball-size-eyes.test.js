@@ -199,7 +199,7 @@ test("the ball does not swell through the windup and release", () => {
       const now = outline(K, o, R.c);
       assert.ok(now.long < rest.long * 1.15 && now.area < rest.area * 1.3, `swing ${lob} swells at ${s}`);
       // A high lob is let go at the end of the arm's reach.
-      if (s > 0.09) near(now, WAS.release[lob], lob < 1 ? 1.06 : 1.25, `release ${lob}`);
+      if (s > 0.09) near(now, WAS.release[lob], lob < 1 ? 1.05 : 1.15, `release ${lob}`);
     }
   }
 });

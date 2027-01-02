@@ -9,7 +9,7 @@ import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
-import { farther, follow, cockOff, BACK_OFF, cockRoll, LET_OFF, letShift, withinReach, TALL_NEAR } from "./ball-size.js";
+import { farther, follow, followFree, cockOff, BACK_OFF, cockRoll, LET_OFF, letShift, withinReach, TALL_NEAR } from "./ball-size.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
@@ -56,7 +56,8 @@ function loose(K, H, g, pole, curl, pull = 0.3) {
 function trunk(K, o, k) {
   set(o.body, k.body);
   follow(o.body, o.c, depth(K, 1) / K.L, K.floor, K.L);
-  o.twist = k.twist; o.lean = k.lean; o.roll = k.roll; }
+  o.twist = k.twist; o.lean = k.lean; o.roll = k.roll;
+}
 
 // On an upright screen the carry rides a little higher, clear of the
 // controls along the bottom.
@@ -198,10 +199,10 @@ export function carry(K, S, o) {
       const x = lerp(((near ? 0.78 : 0.7) + 0.3 * feed) * side, ax, to), sx = clamp(x, -1.3, 1.3);
       keyed(K, near ? MESH : MESH_LEFT, A, x, lerp(0.02 + 0.04 * feed, ay, to), 0.12 - 0.04 * feed);
       turnHold(A, qa(UP, -(0.25 + 0.15 * feed) * sx));
-      A.twist = -(0.4 + 0.15 * feed) * sx; A.lean = 0.24; A.body[0] += -0.3 * sx; A.body[2] += 0.08;
+      A.twist = -(0.4 + 0.15 * feed) * sx; A.lean = 0.24; A.body[0] -= 0.3 * sx; A.body[2] += 0.08;
       const H = A.hands[far];
       belly(K, H, far);
-      set(H.at, mad(H.at, A.body, K.L * 0.6));
+      followFree(H.at, A.c, depth(K, 1) / K.L, K.floor);
       H.on = 0; H.curl = PUSHES.fold.curl; H.pull = 0.3; H.bend = 1.2;
       mixLayout(o, o, A, S.ride);
       o.hands[far].on = Math.min(o.hands[far].on, 1 - smooth(0.05, 0.85, S.ride));
@@ -211,7 +212,7 @@ export function carry(K, S, o) {
       const x = lerp((0.66 + 0.2 * feed) * side + 0.6 * way * (feed - 0.5), ax, to), sx = clamp(x, -1.2, 1.2);
       keyed(K, MESH, A, x, lerp(0.02 + 0.02 * feed, ay, to), 0.1 + 0.04 * feed);
       turnHold(A, qa(UP, -0.35 * sx));
-      A.twist = -0.45 * sx; A.lean = 0.24 + 0.05 * feed; A.body[0] += -0.25 * sx; A.body[2] += 0.06;
+      A.twist = -0.45 * sx; A.lean = 0.24 + 0.05 * feed; A.body[0] -= 0.25 * sx; A.body[2] += 0.06;
       mixLayout(o, o, A, S.ride);
     }
     set(o.c, mix(c0, A.c, go));

@@ -34,8 +34,9 @@ export const GRIP = onBall(HOLD);
 // The off hand steadies it from the other side, lower and lighter.
 export const STEADIES = { at: 0.01, round: 246, turn: 106, reach: 1.05, side: 0.15, roll: -8, cup: -4, cock: 4, fit: LIGHT };
 const STEADY = onBall(STEADIES);
-// Through the fastest part of the swing the hand pivots about the middle
-// of the palm, fingers toward the nose, so the wrist stays in line.
+// Through the fastest part of the swing the hand pivots
+// with the fingers toward the nose, so the wrist stays in line and the
+// arm reaches further.
 const LET = onBall({ ...HOLD, at: -0.22, round: 58, turn: -58, reach: 1.05, side: 0, roll: 0, cup: 2, cock: 8 });
 
 // In the pocket: upright before the throwing shoulder, the tail leaning
