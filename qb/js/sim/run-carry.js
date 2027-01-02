@@ -889,7 +889,6 @@ export function createCarry(state, run) {
     if (state.solid) endSolid(state);
     if (R.back) rb.faceTarget = null;
     endFit(state);
-    if (state.fightSim) endFights(state);
     return true;
   };
 

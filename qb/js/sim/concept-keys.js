@@ -1,5 +1,6 @@
 import { CONCEPTS } from "./offense.js";
 import { DT, autoThrowType, leadPoint, leadArm } from "./engine.js";
+import { routeThrow, routeLead } from "./engine.js";
 import { throwSpeed, flightTime } from "./ball.js";
 import { hypot } from "./math.js";
 import { roomAt, reactOf } from "./ball-read.js";
@@ -158,8 +159,8 @@ export const KEY_REACH = {
 
 function runLate(state, d, r) {
   const K = KEY_REACH;
-  const type = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
-  const C = leadPoint(state, r, type);
+  const type = state.pressure.level === "hurried" ? "bullet" : routeThrow(state, r);
+  const C = routeLead(state, r, type);
   const T = flightTime(type, hypot(C.x - state.qb.x, C.y - state.qb.y), leadArm(state, r, C, type));
   const react = reactOf(d);
   const room = roomAt(state, d, C, T, react, r.id, type);

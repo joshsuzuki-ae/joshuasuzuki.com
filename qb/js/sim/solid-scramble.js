@@ -4,46 +4,62 @@
 // who misses him goes by or off him, and he feels it. Left to pick his own
 // way, he takes a lane that is open between the bodies.
 //
-// The pairs he is in are settled here (scrambleStep), so scrambleRule
-// leaves them out of the general solver. Records go to state.bumps,
-// state.swerves and state.carryLanes.
+// The pairs he is in are settled here (scrambleStep). scrambleRule leaves
+// the general solver only a backstop just inside each gap, for when it
+// moves a body he has shoved back at him in the same step. Records go to
+// state.bumps, state.swerves and state.carryLanes.
 //
 // state.qbBody, from his first step on his own feet:
 //   since   when that was
-//   on      whether his contacts are settled here this step
-//   touch   { id: { t0, t, side, bump, held } } bodies he is against
+//   spans   [{ t0, t1 }] the stretches his contacts were settled over
+//   on      whether they are this step
+//   touch   { id: { t0, t, side, bump, ... } } bodies he is against
 //   beat    [{ id, t0, side, hx, hy, hit, bump }] defenders who missed him
 //   aside   { id: { t0, side, off, rec } } teammates stepping out of his way
-//   feel    { until, loss, vx, vy } what a missed tackle is costing him
+//   feel    { until, loss, cap, vx, vy } what a missed tackle costs him
+//   glide   { x, y, ux, uy, until, on } the way contact turned his feet
 //   jam     seconds he has been held up against bodies
-//   lane    the way he picked for himself (openLane)
+//   lane    the way through bodies he picked for himself (openLane)
 
 import { clamp, lerp, angleDiff } from "./geom.js";
-import { hypot, atan2, sin, cos } from "./math.js";
+import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN } from "./field.js";
 import { bulkOf, gapOf } from "./solid-read.js";
 
 export const SCRAMBLE_RULES = {
   on: true,
   // Contact.
-  pad: 0.02, // yards kept over gapOf, for the pads
+  pad: 0, // yards kept over gapOf
+  backstop: 0.05, // yards inside the gap the general solver still holds
+  chase: 0.62, // most yards a free defender is kept off him, inside every tackle's reach
+  mesh: 0.5, // yards kept off the back just out of the exchange
+  meshFor: 0.5, // seconds that eases out to the full gap over
   brace: 1.3, // times the mass of a blocked pair, set on its feet
   planted: 1.15, // and of a lineman alone
   giveMost: 2.6, // most yd/s a body is shoved at
+  giveFor: 0.5, // seconds of contact over which it digs in
+  dug: 0.75, // share he takes against a body that has
   part: 1.5, // most yd/s two overlapping bodies part at
+  soft: 0.2, // yards before touching over which a hard hit is taken up
+  softDec: 50, // yd/s per second it is taken up at
   glance: 0.4, // share of his share he takes in a glancing brush
-  turn: 0.6, // share of the speed lost into a body that goes on along it
-  rub: 0.12, // share of the speed along a body lost for each share lost into it
-  slide: 2.6, // yd/s he works off a shoulder at, held against it
-  slideAcc: 14, // yd/s per second he builds that at
+  turn: 0.7, // share of the speed lost into a body that goes on along it
+  turnSquare: 0.5, // share of that kept in a square hit
+  rub: 0.1, // share of the speed along a body lost for each share lost into it
+  slide: 3.0, // yd/s he works off a shoulder at, held against it
+  slideAcc: 18, // yd/s per second he builds that at
+  glide: true, // whether coming back round off a body is free of a cut's cost
+  round: 9, // rad/s his feet come back round at
+  roundFor: 0.45, // seconds they have for that
   skin: 0.08, // yards outside touching within which he still counts as against it
-  keep: 0.35, // seconds the side he took is kept after parting
+  keep: 0.4, // seconds the side he took is kept after parting
   jamAfter: 0.25, // seconds held up before bodies start to give way
   jamOver: 0.4, // seconds that takes to be full
   squeeze: 0.86, // share of the gap left when he is squeezed through a tight hole
-  hard: 7, // yd/s of closing speed that makes a full-force bump
+  hard: 9, // yd/s of closing speed that makes a full-force bump
   // Teammates who see him coming.
   aside: true,
+  shared: false, // whether a free teammate's step aside is left to the general solver
   look: 0.7, // seconds ahead they see him
   asideV: 1.3, // yd/s a free teammate steps aside at
   asideMost: 0.5, // yards at most
@@ -51,33 +67,38 @@ export const SCRAMBLE_RULES = {
   pairMost: 0.35,
   // Missed tackles.
   missNear: 2.4, // yards within which a defender going down missed him
-  byRoom: 0.12, // yards over the gap a beaten man goes by at
-  byAcc: 30, // yd/s per second he is turned aside at
-  byMost: 4.5, // most yd/s across
+  byRoom: 0.1, // yards over the gap a beaten man goes by at
+  byGap: 0.92, // share of the gap he is kept off at least
+  byAcc: 40, // yd/s per second he is turned aside at
+  byMost: 5, // most yd/s across
   byOn: 1.5, // least yd/s he carries on past the quarterback at
-  feel: 0.3, // share of speed a head-on broken tackle costs
+  byShare: 0.25, // share of the way round that the quarterback takes
+  feel: 0.22, // share of speed a head-on broken tackle costs
   feelArm: 0.1, // and an arm tackle from the side
-  feelFor: 0.18, // seconds it is taken over
-  knock: 1.6, // yd/s across it knocks him
+  feelFor: 0.12, // seconds it is taken over
+  feelBack: 5, // yd/s per second he gathers it back at
+  knock: 1.5, // yd/s across it knocks him
   // Lanes.
   lanes: true,
   every: 0.05, // seconds between looks
   laneStep: 0.1, // seconds a look ahead steps by
-  laneFor: 1.1, // seconds looked ahead
+  laneFor: 1.0, // seconds looked ahead
   laneAcc: 12, // yd/s per second his course is expected to bend
-  laneRoom: 0.12, // yards over the gap that make a way between bodies open
-  laneGive: 0.12, // yards he counts on a teammate giving
-  laneFoe: 3, // yards from a defender that make a lane safe
-  laneHit: 4, // what each yard short of `laneRoom` costs
-  laneBend: 0.04, // what each yard across costs
-  laneStay: 0.45, // what staying on the present lane is worth
-  keepWide: 0.7, // most radians off a given way
+  laneRoom: 0.1, // yards over the gap that make a way between bodies open
+  laneGive: 0.15, // yards he counts on a teammate giving
+  laneFree: 0.3, // and on one in no block, who steps aside
+  laneHit: 3, // what each yard short of `laneRoom` costs
+  laneStay: 0.35, // what staying in the present lane is worth
+  laneEase: true, // whether he bends onto a new lane without paying for a cut
+  keepWide: 0.6, // most radians off a given way
   keepBend: 1.5, // what each of them costs
   keepFoe: 2, // yards from a defender that count on a given way
   keepFoeW: 0.3, // and how much
 };
 
 const K = SCRAMBLE_RULES;
+const len = (x, y) => Math.sqrt(x * x + y * y);
+const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export const solidQb = (state) => K.on && state.solid === 1;
 export const solidLanes = (state) => K.on && K.lanes && state.solid === 1;
@@ -96,17 +117,20 @@ function afoot(state) {
 }
 
 function bodyOf(state) {
-  return state.qbBody || (state.qbBody = { since: state.t, on: false, touch: {}, beat: [], aside: {}, feel: null, jam: 0, lane: null, ux: 0, uy: 0 });
+  return state.qbBody || (state.qbBody = { since: state.t, spans: [], on: false, touch: {}, beat: [], aside: {}, feel: null, glide: null, jam: 0, lane: null, ux: 0, uy: 0, blind: false });
 }
 
 const gapTo = (qb, p) => gapOf(qb, p) + K.pad;
+const tieOf = (p) => (p.solid ? p.solid.tie : null);
 
 // The other man in the block `p` is in, or null.
 function partnerOf(state, p) {
+  const tie = tieOf(p);
   if (p.side === "D") {
     const rs = p.rush;
     if (rs && rs.phase === "engaged" && rs.blockerId) return state.byId[rs.blockerId] || null;
     if (p.heldBy && p.blockedUntil > state.t) return state.byId[p.heldBy] || null;
+    if (tie != null) for (const o of state.offense) if (tieOf(o) === tie) return o;
     return null;
   }
   const k = p.block;
@@ -114,6 +138,7 @@ function partnerOf(state, p) {
     const r = state.byId[k.rusherId];
     if (r && r.rush && r.rush.phase === "engaged" && r.rush.blockerId === p.id) return r;
   }
+  if (tie != null) return state.byId[tie] || null;
   if (p.screenBlock && p.screenBlock.engaged) {
     const d = state.byId[p.screenBlock.engaged];
     if (d && d.blockedUntil > state.t) return d;
@@ -121,20 +146,36 @@ function partnerOf(state, p) {
   return null;
 }
 
-const held = (state, d) => (!!d.rush && d.rush.phase === "engaged" && !!d.rush.blockerId) || d.blockedUntil > state.t;
+const held = (state, d) => (!!d.rush && d.rush.phase === "engaged" && !!d.rush.blockerId) || d.blockedUntil > state.t || tieOf(d) != null;
 
-// The back he has just come off the mesh with keeps the mesh's own room.
+// 0..1: how far the back he has just come off the mesh with still has the
+// exchange's own room.
 function meshing(state, p) {
   const m = state.mesh;
-  if (!m || p.id !== m.rb) return false;
+  if (!m || p.id !== m.rb) return 0;
   const W = state.rpoRun && state.rpoRun.back && state.rpoRun.back.pass;
-  if (W && state.t < W.until) return true;
-  return state.t < Math.max(m.t1 ?? m.at ?? 0, state.optionKeep && state.scramble ? state.scramble.t0 : 0) + 0.3;
+  let from = Math.max(m.t1 ?? m.t ?? 0, state.optionKeep && state.scramble ? state.scramble.t0 : 0);
+  if (W) from = Math.max(from, W.until);
+  return clamp(1 - (state.t - from) / K.meshFor, 0, 1);
+}
+
+const jamOf = (B) => clamp((B.jam - K.jamAfter) / K.jamOver, 0, 1);
+
+// The yards he keeps off `p` now.
+function roomFor(state, B, p) {
+  const gap = gapTo(state.qb, p);
+  if (p.side === "D") {
+    if (p.down > 0) return gap * K.byGap;
+    if (!held(state, p)) return Math.min(gap, K.chase);
+    return gap * lerp(1, K.squeeze, jamOf(B));
+  }
+  const g = gap * lerp(1, K.squeeze, jamOf(B));
+  const mesh = meshing(state, p);
+  return mesh > 0 ? lerp(g, Math.min(g, K.mesh), mesh) : g;
 }
 
 // The way he is trying to go, into B.ux, B.uy (0, 0 when let go).
 function intent(state, B) {
-  const qb = state.qb;
   const f = state.free;
   let x = 0;
   let y = 0;
@@ -145,25 +186,25 @@ function intent(state, B) {
     }
   } else {
     const mv = state.moveInput;
-    const own = state.optionKeep && (!mv || !mv.manual || (B.lane && state.t - B.lane.at < 0.05));
-    if (own) {
-      x = B.lane && state.t - B.lane.at < 0.05 ? B.lane.ux : mv ? mv.x : 0;
-      y = B.lane && state.t - B.lane.at < 0.05 ? B.lane.uy : mv ? mv.y : 1;
+    const L = B.lane;
+    if (state.optionKeep && L && state.t - L.at < 0.05) {
+      x = L.ux;
+      y = L.uy;
     } else if (mv) {
       x = mv.x;
       y = mv.y;
-    }
+    } else if (state.optionKeep) y = 1;
   }
-  const l = hypot(x, y);
+  const l = len(x, y);
   B.ux = l > 1e-6 ? x / l : 0;
   B.uy = l > 1e-6 ? y / l : 0;
 }
 
 // ------------------------------------------------------------ records
 
-function bump(state, qb, p, kind, nx, ny, close, force) {
+function bump(state, qb, p, kind, nx, ny, close, force, side) {
   const r = bulkOf(qb).r;
-  state.bumps.push({ a: qb.id, b: p.id, t0: state.t, t1: null, kind, x: qb.x + nx * r, y: qb.y + ny * r, nx, ny, close, force: clamp(force, 0, 1), da: { vx: 0, vy: 0 }, db: { vx: 0, vy: 0 } });
+  state.bumps.push({ a: qb.id, b: p.id, t0: state.t, t1: null, kind, x: r3(qb.x + nx * r), y: r3(qb.y + ny * r), nx: r3(nx), ny: r3(ny), close: r3(close), force: r3(clamp(force, 0, 1)), da: { vx: 0, vy: 0 }, db: { vx: 0, vy: 0 }, side });
   return state.bumps.length - 1;
 }
 function closeBump(state, i) {
@@ -174,6 +215,10 @@ function closeBump(state, i) {
 function rest(state, B) {
   if (!B.on) return;
   B.on = false;
+  const s = B.spans[B.spans.length - 1];
+  if (s && s.t1 === null) s.t1 = state.t;
+  if (B.blind && state.qb.solid) state.qb.solid.blind = false;
+  B.blind = false;
   for (const id in B.touch) closeBump(state, B.touch[id].bump);
   for (const m of B.beat) closeBump(state, m.bump);
   for (const id in B.aside) endAside(state, B.aside[id]);
@@ -181,7 +226,74 @@ function rest(state, B) {
   B.beat = [];
   B.aside = {};
   B.feel = null;
+  B.glide = null;
   B.jam = 0;
+}
+
+// ------------------------------------------------------------ his feet
+
+// Contact has turned him onto (x, y).
+function turned(state, B, x, y, on) {
+  if (!K.glide || (!B.ux && !B.uy) || !state.free) return;
+  const G = B.glide || (B.glide = { x, y, ux: B.ux, uy: B.uy, until: 0, on });
+  if (G.on && !on) return;
+  G.x = x;
+  G.y = y;
+  G.ux = B.ux;
+  G.uy = B.uy;
+  G.on = on;
+  G.until = state.t + K.roundFor;
+}
+
+// One step of his feet while contact has him off the way (ux, uy) he is
+// steered, or just after. `gain`: yd/s he can add this step. False leaves
+// the step to his usual stride.
+export function glideStep(state, ux, uy, want, gain, dt) {
+  const B = state.qbBody;
+  const G = B.glide;
+  const qb = state.qb;
+  const sp = len(qb.vx, qb.vy);
+  if (!G) {
+    // Bending onto the lane he picked is no hard cut either.
+    const L = B.lane;
+    if (!K.laneEase || !L || state.t - L.at > 0.05 || !state.free.body.assist || want < 1e-6 || sp < 0.9) return false;
+    const c = (qb.vx * ux + qb.vy * uy) / sp;
+    if (c > 0.995 || c < 0.6) return false;
+    comeRound(qb, sp, ux, uy, c, want, gain, K.round * 0.7 * dt, dt);
+    return true;
+  }
+  // Steered another way, his feet answer as ever.
+  const own = !!state.free && !!state.free.body && state.free.body.assist;
+  if (state.t > G.until || ux * G.ux + uy * G.uy < (own ? 0.3 : 0.85) || want < 1e-6 || sp < 0.9) {
+    B.glide = null;
+    return false;
+  }
+  const hx = qb.vx / sp;
+  const hy = qb.vy / sp;
+  const tx = G.on ? G.x : ux;
+  const ty = G.on ? G.y : uy;
+  const c = clamp(hx * tx + hy * ty, -1, 1);
+  if ((!G.on && c > 0.995) || c < -0.2) {
+    B.glide = null;
+    return false;
+  }
+  const top = G.on ? Math.max(sp, Math.min(want, K.slide)) : want;
+  comeRound(qb, sp, tx, ty, c, top, gain, K.round * dt, dt);
+  return true;
+}
+
+function comeRound(qb, sp, tx, ty, c, top, gain, a, dt) {
+  const hx = qb.vx / sp;
+  const hy = qb.vy / sp;
+  const ca = cos(a);
+  if (c < ca) {
+    const sa = sin(a) * (hx * ty - hy * tx >= 0 ? 1 : -1);
+    tx = hx * ca - hy * sa;
+    ty = hx * sa + hy * ca;
+  }
+  const v = top > sp ? Math.min(top, sp + gain) : Math.max(top, sp - 9 * dt);
+  qb.vx = tx * v;
+  qb.vy = ty * v;
 }
 
 // ------------------------------------------------------------ the step
@@ -190,25 +302,41 @@ const NEAR = []; // scratch, filled and emptied within one step
 
 // Once a step, before any pair is looked at.
 export function scrambleStep(state, dt, how) {
-  if (!solidQb(state)) return;
+  if (!solidQb(state) || !(dt > 0)) return;
   if (how !== "play" || !afoot(state)) {
     if (state.qbBody) rest(state, state.qbBody);
     return;
   }
   const B = bodyOf(state);
   const qb = state.qb;
-  B.on = true;
+  const S = qb.solid;
+  if (!B.on) {
+    B.on = true;
+    B.spans.push({ t0: state.t, t1: null });
+    if (S) {
+      // His feet are the player's, or his own lane's, from here.
+      if (!S.blind) B.blind = S.blind = true;
+      if (S.on && !S.rail) {
+        S.on = S.still = false;
+        S.of = null;
+        S.side = 0;
+        S.sx = S.sy = S.rest = 0;
+      }
+      S.shake = 0;
+    }
+  }
   intent(state, B);
   NEAR.length = 0;
   gather(state.offense, qb);
   gather(state.defense, qb);
+  if (B.glide) B.glide.on = false;
 
   beaten(state, B, dt);
   feelIt(state, B, dt);
   if (K.aside) stepAside(state, B, dt);
 
   // Nearest first.
-  if (NEAR.length > 1) NEAR.sort((a, b) => hypot(a.x - qb.x, a.y - qb.y) - hypot(b.x - qb.x, b.y - qb.y));
+  if (NEAR.length > 1) NEAR.sort((a, b) => len(a.x - qb.x, a.y - qb.y) - len(b.x - qb.x, b.y - qb.y));
   let against = 0;
   for (let i = 0; i < NEAR.length; i++) if (meet(state, B, NEAR[i], dt, false)) against++;
   // Wedged between two: settle both once more.
@@ -217,7 +345,7 @@ export function scrambleStep(state, dt, how) {
   for (const id in B.touch) {
     const c = B.touch[id];
     if (c.t < state.t) {
-      if (c.bump >= 0 && state.t - c.t > 0.05) {
+      if (c.bump >= 0 && state.t - c.t > 0.08) {
         closeBump(state, c.bump);
         c.bump = -1;
       }
@@ -226,7 +354,7 @@ export function scrambleStep(state, dt, how) {
   }
   const going = B.ux || B.uy;
   const on = qb.vx * B.ux + qb.vy * B.uy;
-  if (against && going && on < 1.5) B.jam += dt;
+  if (against && going && on < 1.8) B.jam += dt;
   else if (!against) B.jam = Math.max(0, B.jam - dt * 1.5);
   if (against) {
     const k = state.free && state.free.body;
@@ -235,6 +363,8 @@ export function scrambleStep(state, dt, how) {
       k.cut = 0;
       k.shed = null;
     }
+    if (K.glide && !B.glide) turned(state, B, B.ux, B.uy, false);
+    else if (B.glide) B.glide.until = state.t + K.roundFor;
   }
   // Never shoved back through the end line or, with a throw waiting, over the line.
   if (qb.y + qb.vy * dt < END_LINE_OWN + 0.5 && qb.vy < 0) qb.vy = Math.max(qb.vy, (END_LINE_OWN + 0.5 - qb.y) / dt);
@@ -256,13 +386,20 @@ function gather(list, qb) {
 export function scrambleRule(state, a, b, how, out) {
   const B = state.qbBody;
   if (!B || !B.on || how !== "play" || !K.on) return false;
-  const id = state.qb.id;
-  if (a.id !== id && b.id !== id) return false;
-  const o = a.id === id ? b : a;
-  if (meshing(state, o)) return false;
-  out.gap = 0;
-  out.avoid = false;
+  const qb = state.qb;
+  if (a !== qb && b !== qb) return false;
+  const o = a === qb ? b : a;
   out.kind = "";
+  if (!(K.backstop > 0)) {
+    out.gap = 0;
+    out.avoid = false;
+    return true;
+  }
+  // Whatever the solver does to the other man afterwards, he stays out of
+  // the quarterback.
+  out.gap = roomFor(state, B, o) - K.backstop;
+  out.give = a === qb ? 0 : 1;
+  out.avoid = !!(K.shared && K.aside && o.side !== "D" && tieOf(o) == null && !meshing(state, o) && !(state.screen && state.screen.targetId === o.id) && (o.solid.of === qb.id || sees(qb, o)));
   return true;
 }
 
@@ -274,7 +411,7 @@ function roomBeside(state, p, sx, sy, skip) {
   for (let i = 0; i < NEAR.length; i++) {
     const o = NEAR[i];
     if (o === p || o === skip) continue;
-    const g = hypot(o.x - x, o.y - y) - (o.side === "D" && !held(state, o) && !(o.down > 0) ? 0.6 : 0);
+    const g = len(o.x - x, o.y - y) - (o.side === "D" && !held(state, o) && !(o.down > 0) ? 0.6 : 0);
     if (g < room) room = g;
   }
   return room;
@@ -291,6 +428,9 @@ function sideRound(state, B, p, mate, nx, ny) {
     score += 0.35 * (roomBeside(state, p, tx, ty, mate) - roomBeside(state, p, -tx, -ty, mate));
     // Round a pair by the near man's outside, not between the two.
     if (mate) score -= clamp(((mate.x - p.x) * tx + (mate.y - p.y) * ty) * 0.8, -0.6, 0.6);
+    // The side a teammate is stepping away from.
+    const a = B.aside[p.id];
+    if (a) score -= 0.5 * (a.sx * tx + a.sy * ty);
   }
   // Keep going round the same way as off the body just left.
   for (const id in B.touch) {
@@ -301,12 +441,54 @@ function sideRound(state, B, p, mate, nx, ny) {
   return score > 0 ? 1 : -1;
 }
 
-function shove(p, mate, dx, dy) {
+// 0..1: how free `p` (with his partner) is to give ground along (ux, uy).
+// Shoved into a third body he would only be pushed back.
+function freeTo(p, mate, ux, uy) {
+  if (p.solid && p.solid.fixed) return 0;
+  let w = 1;
+  const tie = tieOf(p);
+  const pr = bulkOf(p).r;
+  for (let i = 0; i < NEAR.length; i++) {
+    const o = NEAR[i];
+    if (o === p || o === mate || (tie != null && tieOf(o) === tie)) continue;
+    const gap = pr + bulkOf(o).r;
+    for (let j = mate ? 1 : 0; j >= 0; j--) {
+      const q = j ? mate : p;
+      const rx = o.x - q.x;
+      const ry = o.y - q.y;
+      const ahead = rx * ux + ry * uy;
+      if (ahead <= 0 || ahead > gap + 0.3) continue;
+      if (Math.abs(rx * uy - ry * ux) > gap * 0.85) continue;
+      const f = clamp((len(rx, ry) - gap) / 0.25, 0, 1);
+      if (f < w) w = f;
+    }
+  }
+  return w;
+}
+
+function push(p, dx, dy) {
   p.vx += dx;
   p.vy += dy;
-  if (mate) {
-    mate.vx += dx;
-    mate.vy += dy;
+  // A man still shaken by another hit carries this one too.
+  const s = p.solid;
+  if (s && s.shake > 0 && !s.rail) {
+    s.lx += dx;
+    s.ly += dy;
+    const v = len(p.vx, p.vy);
+    if (v > s.cap) s.cap = v;
+  }
+}
+
+function shove(p, mate, dx, dy) {
+  push(p, dx, dy);
+  if (!mate) return;
+  push(mate, dx, dy);
+  // The second man of a double goes with them.
+  const tie = tieOf(p);
+  if (tie == null) return;
+  for (let i = 0; i < NEAR.length; i++) {
+    const o = NEAR[i];
+    if (o !== p && o !== mate && tieOf(o) === tie) push(o, dx, dy);
   }
 }
 
@@ -315,11 +497,16 @@ function meet(state, B, p, dt, again) {
   const qb = state.qb;
   let nx = p.x - qb.x;
   let ny = p.y - qb.y;
-  const d = hypot(nx, ny);
-  const jam = clamp((B.jam - K.jamAfter) / K.jamOver, 0, 1);
-  const gap = gapTo(qb, p) * lerp(1, K.squeeze, jam);
-  if (d > gap + 0.4) return false;
-  if (meshing(state, p)) return false;
+  const d = len(nx, ny);
+  if (d > 1.3) return false;
+  const foe = p.side === "D";
+  const down = foe && p.down > 0;
+  if (down) for (let j = 0; j < B.beat.length; j++) if (B.beat[j].id === p.id) return false;
+  const loose = foe && !down && !held(state, p);
+  const mesh = foe ? 0 : meshing(state, p);
+  const wall = !loose && !down && mesh === 0;
+  const gap = roomFor(state, B, p);
+  const room = d - gap;
   if (d < 1e-4) {
     nx = B.ux || 0;
     ny = B.ux || B.uy ? B.uy : 1;
@@ -330,14 +517,20 @@ function meet(state, B, p, dt, again) {
   const rvx = qb.vx - p.vx;
   const rvy = qb.vy - p.vy;
   const close = rvx * nx + rvy * ny;
-  const room = d - gap;
-  // The most closing speed that leaves them just touching.
-  const allow = room >= 0 ? room / dt : Math.max(room / dt, -K.part - 2 * jam);
+  const jam = jamOf(B);
+  // The most closing speed that leaves them just touching. Coming in hard
+  // on a teammate or a pair, the hit is taken up over the last stride.
+  let allow = room >= 0 ? room / dt : Math.max(room / dt, -K.part - 2 * jam);
+  const r2 = rvx * rvx + rvy * rvy;
+  if (wall && room > 0 && close > 0 && K.soft > 0) {
+    const miss2 = d * d * (1 - (close * close) / r2);
+    if (miss2 < gap * gap) allow = Math.min(allow, Math.max(room - K.soft, 0) / dt + Math.sqrt(2 * K.softDec * Math.min(room, K.soft)));
+  }
   const touching = room < K.skin;
   if (close <= allow && !touching) return false;
 
-  const foe = p.side === "D";
-  const down = foe && p.down > 0;
+  let c = B.touch[p.id];
+  if (!c && again) return false;
   const mate = partnerOf(state, p);
   let mass = bulkOf(p).mass * (p.pos === "OL" || p.pos === "DL" ? K.planted : 1);
   if (mate) mass = (bulkOf(p).mass + bulkOf(mate).mass) * K.brace;
@@ -349,20 +542,24 @@ function meet(state, B, p, dt, again) {
   const lead = mine + his > 0.2 ? his / (mine + his) : 0.5;
   share = clamp(share * lerp(1.25, 0.35, lead), 0.1, 0.9);
   // Shoulder to shoulder, a teammate turns and lets him by.
-  const rs = hypot(rvx, rvy) || 1;
+  const rs = Math.sqrt(r2) || 1;
   const square = clamp(close / rs, 0, 1);
-  if (!foe || mate) share *= lerp(K.glance, 1, clamp((square - 0.3) / 0.5, 0, 1));
-  if (down) share = 0.15;
-  else if (foe && !held(state, p)) share = Math.min(share, 0.5);
-  share *= 1 - 0.7 * jam;
-
-  let c = B.touch[p.id];
   if (!c) {
-    if (again) return false;
     const side = sideRound(state, B, p, mate, nx, ny);
-    c = B.touch[p.id] = { t0: state.t, t: state.t, side, wx: -ny * side, wy: nx * side, bump: -1, fresh: true };
+    c = B.touch[p.id] = { t0: state.t, t: state.t, side, wx: -ny * side, wy: nx * side, bump: -1, fresh: true, hit: close, sq: square, ax: 0, ay: 0, bx: 0, by: 0 };
+  } else if (c.fresh && close > c.hit) {
+    c.hit = close;
+    c.sq = square;
   }
   c.t = state.t;
+  if (!foe || mate) share *= lerp(K.glance, 1, clamp((square - 0.3) / 0.5, 0, 1));
+  // A body gives ground at the hit and then digs in.
+  if (wall) share = lerp(share, Math.max(share, K.dug), clamp((state.t - c.t0) / K.giveFor, 0, 1));
+  if (down) share = 0.15;
+  else if (loose) share = Math.min(share, 0.3);
+  if (mesh > 0) share *= 1 - 0.8 * mesh;
+  share *= 1 - 0.7 * jam;
+
   // He steers the other way round: follow him.
   const steer = (B.ux * -ny + B.uy * nx) * c.side;
   if (!again && steer < -0.55 && state.t - c.t0 > 0.1) {
@@ -381,9 +578,10 @@ function meet(state, B, p, dt, again) {
   if (close > allow) {
     const ex = close - allow;
     let theirs = ex * (1 - share);
-    const most = (down ? 6 : K.giveMost + 2 * jam) ;
+    const most = down || loose ? 6 : K.giveMost + 2 * jam;
     const given = Math.max(0, p.vx * nx + p.vy * ny);
     theirs = Math.min(theirs, Math.max(0, most - given) + (room < -0.1 ? 1 : 0));
+    if (theirs > 0) theirs *= freeTo(p, mate, nx, ny);
     const ours = ex - theirs;
     qb.vx -= nx * ours;
     qb.vy -= ny * ours;
@@ -393,7 +591,8 @@ function meet(state, B, p, dt, again) {
       // Glancing off: some of what was lost goes on along the body, less
       // the squarer the hit, and rubbing costs a little of the rest.
       const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty;
-      const add = K.turn * ours * (1 - 0.6 * square * square) - K.rub * ours * clamp(along / 4, 0, 1);
+      const sq = Math.max(square, c.sq);
+      const add = K.turn * ours * lerp(1, K.turnSquare, sq * sq) - K.rub * ours * clamp(along / 4, 0, 1);
       const to = Math.max(along, Math.min(along + add, Math.max(rs, K.slide)));
       const dv = add < 0 ? add : to - along;
       qb.vx += tx * dv;
@@ -401,11 +600,11 @@ function meet(state, B, p, dt, again) {
     }
   }
   // Held against him, he works off the shoulder.
-  const push = B.ux * nx + B.uy * ny;
-  if (!again && touching && push > 0.15 && !down) {
+  const into = B.ux * nx + B.uy * ny;
+  if (!again && into > 0.15 && !down && mesh < 0.5) {
     const along = (qb.vx - p.vx) * tx + (qb.vy - p.vy) * ty;
     const top = (state.free && state.free.top) || 7;
-    const want = Math.min(top, K.slide + 1.5 * jam) * clamp(0.5 + push, 0, 1);
+    const want = Math.min(top, K.slide + 1.5 * jam) * clamp(0.5 + into, 0, 1);
     if (along < want) {
       const dv = Math.min(want - along, K.slideAcc * dt);
       qb.vx += tx * dv;
@@ -413,32 +612,42 @@ function meet(state, B, p, dt, again) {
     }
     // Held up, the body in his way gives ground across.
     if (jam > 0) {
-      const g = -1.6 * jam;
-      const now = (p.vx * tx + p.vy * ty);
+      const g = -1.6 * jam * freeTo(p, mate, -tx, -ty);
+      const now = p.vx * tx + p.vy * ty;
       if (now > g) {
         const dv = Math.max(g - now, -12 * dt);
         ox += tx * dv;
         oy += ty * dv;
       }
     }
+    // His feet drive along the body, leaning a little into it.
+    const gx = tx + nx * 0.2;
+    const gy = ty + ny * 0.2;
+    const gl = len(gx, gy);
+    if (!B.glide || !B.glide.on) turned(state, B, gx / gl, gy / gl, true);
   }
   if (ox || oy) shove(p, mate, ox, oy);
 
-  if (!again && touching && !down) {
-    if (c.bump < 0 && c.fresh) {
+  if (wall) {
+    c.ax += qb.vx - q0x;
+    c.ay += qb.vy - q0y;
+    c.bx += ox;
+    c.by += oy;
+    if (c.bump < 0 && c.fresh && touching) {
       c.fresh = false;
-      const sp = hypot(rvx, rvy) || 1;
-      const force = clamp(close / K.hard, 0, 1) * clamp(mass / 140, 0.7, 1.3);
-      const kind = close < 1.2 || close / sp < 0.5 ? "brush" : !foe || mate ? "pile" : force > 0.6 ? "hit" : "bump";
-      if (close > 0.4) c.bump = bump(state, qb, p, kind, nx, ny, close, Math.max(0.08, force));
+      if (c.hit > 0.6) {
+        const force = clamp(c.hit / K.hard, 0, 1) * clamp(mass / 140, 0.7, 1.3);
+        const kind = c.hit < 1.5 || c.sq < 0.5 ? "brush" : "pile";
+        c.bump = bump(state, qb, p, kind, nx, ny, c.hit, Math.max(kind === "pile" ? 0.3 : 0.1, force), c.side);
+      }
     }
-  }
-  if (c.bump >= 0 && state.t - state.bumps[c.bump].t0 < 0.1) {
-    const r = state.bumps[c.bump];
-    r.da.vx += qb.vx - q0x;
-    r.da.vy += qb.vy - q0y;
-    r.db.vx += ox;
-    r.db.vy += oy;
+    if (c.bump >= 0 && state.t - state.bumps[c.bump].t0 < 0.12) {
+      const r = state.bumps[c.bump];
+      r.da.vx = r3(c.ax);
+      r.da.vy = r3(c.ay);
+      r.db.vx = r3(c.bx);
+      r.db.vy = r3(c.by);
+    }
   }
   return touching || close > allow;
 }
@@ -449,14 +658,22 @@ function endAside(state, a) {
   const r = a.rec >= 0 ? state.swerves[a.rec] : null;
   if (r) {
     r.t1 = state.t;
-    r.off = a.off;
+    r.off = r3(a.off);
   }
   a.rec = -1;
 }
 
+// Whether `p` sees the quarterback coming: facing his way, or near enough
+// to hear and feel him.
+function sees(qb, p) {
+  const rx = p.x - qb.x;
+  const ry = p.y - qb.y;
+  return -(cos(p.facing) * rx + sin(p.facing) * ry) / (len(rx, ry) || 1) >= (p.pos === "OL" ? -0.2 : -0.6);
+}
+
 function stepAside(state, B, dt) {
   const qb = state.qb;
-  const sp = hypot(qb.vx, qb.vy);
+  const sp = len(qb.vx, qb.vy);
   for (const id in B.aside) {
     const a = B.aside[id];
     if (state.t - a.t > 0.05) {
@@ -469,33 +686,29 @@ function stepAside(state, B, dt) {
   const hy = qb.vy / sp;
   for (let i = 0; i < NEAR.length; i++) {
     const p = NEAR[i];
-    if (p.side === "D" || p.down > 0 || meshing(state, p)) continue;
-    if (state.screen && state.screen.targetId === p.id) continue;
+    if (p.side === "D" || p.down > 0) continue;
     const rx = p.x - qb.x;
     const ry = p.y - qb.y;
     const ahead = rx * hx + ry * hy;
     if (ahead < 0.2) continue;
+    const across = ry * hx - rx * hy; // + to his left
+    if (Math.abs(across) > gapTo(qb, p) + 0.1) continue;
     const closing = sp - (p.vx * hx + p.vy * hy);
     if (closing < 1.5 || ahead / closing > K.look) continue;
-    const across = ry * hx - rx * hy; // + to his left
-    const need = gapTo(qb, p) + 0.1;
-    if (Math.abs(across) > need) continue;
+    if (meshing(state, p) > 0 || (state.screen && state.screen.targetId === p.id)) continue;
+    if (K.shared && tieOf(p) == null) continue;
     let a = B.aside[p.id];
     const mate = partnerOf(state, p);
     if (!a) {
-      // He has to see him: facing his way, or near enough to hear and feel him.
-      const sees = -(cos(p.facing) * rx + sin(p.facing) * ry) / (hypot(rx, ry) || 1);
-      const big = p.pos === "OL";
-      if (sees < (big ? -0.2 : -0.6) && !(mate && Math.abs(hx) > 0.6)) continue;
+      if (!sees(qb, p) && !(mate && Math.abs(hx) > 0.6)) continue;
       const side = Math.abs(across) > 0.12 ? Math.sign(across) : roomBeside(state, p, -hy, hx, mate) >= roomBeside(state, p, hy, -hx, mate) ? 1 : -1;
-      a = B.aside[p.id] = { t0: state.t, t: state.t, side, off: 0, rec: -1 };
+      a = B.aside[p.id] = { t0: state.t, t: state.t, side, sx: -hy * side, sy: hx * side, off: 0, rec: -1, noted: false };
     }
     a.t = state.t;
-    const most = mate ? K.pairMost : K.asideMost;
-    if (a.off >= most) continue;
-    const sx = -hy * a.side;
-    const sy = hx * a.side;
-    const want = (mate ? K.pairV : K.asideV) * clamp((state.t - a.t0) / 0.15, 0.2, 1);
+    if (a.off >= (mate ? K.pairMost : K.asideMost)) continue;
+    const sx = a.sx;
+    const sy = a.sy;
+    const want = (mate ? K.pairV : K.asideV) * clamp((state.t - a.t0) / 0.15, 0.2, 1) * freeTo(p, mate, sx, sy);
     const now = p.vx * sx + p.vy * sy;
     if (now < want) {
       const dv = Math.min(want - now, 10 * dt);
@@ -507,8 +720,8 @@ function stepAside(state, B, dt) {
       // side: to the stepping man's own left or right.
       const left = cos(p.facing) * sy - sin(p.facing) * sx >= 0 ? 1 : -1;
       a.rec = state.swerves.length;
-      state.swerves.push({ id: p.id, of: qb.id, t0: a.t0, t1: state.t + 0.3, side: left, off: a.off });
-    }
+      state.swerves.push({ id: p.id, of: qb.id, t0: a.t0, t1: state.t + 0.3, side: left, off: r3(a.off) });
+    } else if (a.rec >= 0) state.swerves[a.rec].t1 = state.t + 0.2;
   }
 }
 
@@ -524,30 +737,40 @@ function beaten(state, B, dt) {
     if (known) continue;
     const rx = d.x - qb.x;
     const ry = d.y - qb.y;
-    const g = hypot(rx, ry);
+    const g = len(rx, ry);
     if (g > K.missNear) continue;
-    const sp = hypot(qb.vx, qb.vy);
+    const sp = len(qb.vx, qb.vy);
     const hx = sp > 1 ? qb.vx / sp : B.ux || B.uy ? B.ux : cos(qb.facing);
     const hy = sp > 1 ? qb.vy / sp : B.ux || B.uy ? B.uy : sin(qb.facing);
     // Where he would cross, a moment on.
     const cx = rx + (d.vx - qb.vx) * 0.1;
     const cy = ry + (d.vy - qb.vy) * 0.1;
-    let across = (cy * hx - cx * hy) * 0.5 + (ry * hx - rx * hy) * 0.5;
+    const across = (cy * hx - cx * hy) * 0.5 + (ry * hx - rx * hy) * 0.5;
     const list = state.moves;
     const mv = list && list.length ? list[list.length - 1] : null;
-    const moved = mv && mv.id === qb.id && Math.abs(mv.t0 - state.t) < 0.05;
-    if (Math.abs(across) < 0.05) across = moved ? -mv.side : 1;
-    const side = across > 0 ? 1 : -1;
-    // His move goes away from the man.
-    if (moved) mv.side = -side;
+    const moved = !!mv && mv.id === qb.id && Math.abs(mv.t0 - state.t) < 0.05 && !!mv.side;
+    // His move goes away from the man. Nearly square on, the move decides.
+    let side = across >= 0 ? 1 : -1;
+    if (moved && Math.abs(across) < 0.25) side = -mv.side;
+    else if (moved && mv.side !== -side) {
+      mv.side = -side;
+      if (mv.kind === "stiff" && mv.side === 1) {
+        mv.kind = "cut";
+        const M = state.misses && state.misses[state.misses.length - 1];
+        if (M && M.id === d.id) M.kind = "cut";
+      }
+    }
     const head = g > 1e-4 ? (rx * hx + ry * hy) / g : 1;
-    const m = { id: d.id, t0: state.t, side, hx, hy, hit: false, bump: -1, head, arm: g > 1.4 };
-    B.beat.push(m);
+    B.beat.push({ id: d.id, t0: state.t, side, hx, hy, hit: false, bump: -1, head, arm: g > 1.4 });
+    if (B.touch[d.id]) {
+      closeBump(state, B.touch[d.id].bump);
+      delete B.touch[d.id];
+    }
   }
   for (let j = B.beat.length - 1; j >= 0; j--) {
     const m = B.beat[j];
     const d = state.byId[m.id];
-    if (!d || !(d.down > 0) || state.t - m.t0 > 1.5) {
+    if (!d || !(d.down > 0)) {
       closeBump(state, m.bump);
       B.beat.splice(j, 1);
       continue;
@@ -558,13 +781,13 @@ function beaten(state, B, dt) {
 
 function goBy(state, B, m, d, dt) {
   const qb = state.qb;
-  const sp = hypot(qb.vx, qb.vy);
+  const sp = len(qb.vx, qb.vy);
   // Follow his course loosely.
   if (sp > 2 && (qb.vx * m.hx + qb.vy * m.hy) / sp > 0.3) {
     const w = Math.min(1, dt * 6);
     const hx = lerp(m.hx, qb.vx / sp, w);
     const hy = lerp(m.hy, qb.vy / sp, w);
-    const l = hypot(hx, hy) || 1;
+    const l = len(hx, hy) || 1;
     m.hx = hx / l;
     m.hy = hy / l;
   }
@@ -574,285 +797,361 @@ function goBy(state, B, m, d, dt) {
   const ly = hx * m.side;
   const rx = d.x - qb.x;
   const ry = d.y - qb.y;
-  const g = hypot(rx, ry) || 1e-4;
+  const g = len(rx, ry) || 1e-4;
   const along = rx * hx + ry * hy;
   const across = rx * lx + ry * ly;
-  const gap = gapTo(qb, d);
-  const want = gap + K.byRoom;
+  const full = gapTo(qb, d);
+  const gap = full * K.byGap;
+  const want = full + K.byRoom;
   const v0x = d.vx;
   const v0y = d.vy;
+  const q0x = qb.vx;
+  const q0y = qb.vy;
 
-  if (!m.hit && (g < gap + 0.25 || state.t - m.t0 > 0.12 || along < 0.2)) {
+  if (!m.hit && (g < full + 0.3 || state.t - m.t0 > 0.1 || along < 0.2)) {
     m.hit = true;
     const close = Math.max(0, ((qb.vx - d.vx) * rx + (qb.vy - d.vy) * ry) / g);
-    const w = clamp((m.head + 0.2) / 1.1, 0, 1) * (m.arm ? 0.4 : 1) * clamp(1.5 - g, 0.5, 1);
+    const w = clamp((m.head + 0.2) / 1.1, 0, 1) * (m.arm ? 0.4 : 1);
     const heavy = clamp(bulkOf(d).mass / bulkOf(qb).mass, 0.85, 1.3);
     const loss = clamp(lerp(K.feelArm, K.feel, w) * heavy * (m.arm ? 0.5 : 1), 0, 0.6);
     const knock = K.knock * lerp(0.6, 1, w) * heavy * (m.arm ? 0.4 : 1);
-    B.feel = { until: state.t + K.feelFor, loss: loss * sp, vx: -lx * knock, vy: -ly * knock };
+    const cap = Math.max(Math.min(sp, 2), sp * (1 - loss));
+    B.feel = { until: state.t + K.feelFor, loss: sp - cap, cap, vx: -lx * knock, vy: -ly * knock };
     if (!m.arm) {
-      m.bump = bump(state, qb, d, w > 0.6 ? "hit" : w > 0.25 ? "bump" : "brush", rx / g, ry / g, close, clamp(0.25 + loss * 2, 0, 1));
+      m.bump = bump(state, qb, d, w > 0.6 ? "hit" : w > 0.25 ? "bump" : "brush", rx / g, ry / g, close, clamp(0.25 + loss * 2, 0, 1), -m.side);
       const r = state.bumps[m.bump];
-      r.da.vx = -hx * loss * sp - lx * knock;
-      r.da.vy = -hy * loss * sp - ly * knock;
+      r.da.vx = r3(-hx * (sp - cap) - lx * knock);
+      r.da.vy = r3(-hy * (sp - cap) - ly * knock);
     }
   }
 
+  const mine = sp > 2 ? K.byShare : 0;
   let va = (d.vx - qb.vx) * hx + (d.vy - qb.vy) * hy; // along, relative
-  let vc = (d.vx - qb.vx) * lx + (d.vy - qb.vy) * ly;
+  const vc = (d.vx - qb.vx) * lx + (d.vy - qb.vy) * ly;
   if (along > -gap - 0.3 && along < 3) {
     // Off to his side before they are level.
     const left = want - across;
     if (left > 0) {
-      const when = clamp((along - gap * 0.5) / Math.max(1, -va), 0.08, 0.4);
+      const when = clamp((along - gap * 0.6) / Math.max(1, -va), 0.08, 0.4);
       const need = Math.min(K.byMost, left / when);
-      if (vc < need) {
-        const dv = Math.min(need - vc, K.byAcc * dt);
-        d.vx += lx * dv;
-        d.vy += ly * dv;
-        vc += dv;
-      }
+      if (vc < need) apart(qb, d, lx, ly, Math.min(need - vc, K.byAcc * dt), mine);
     }
     // And on by him, carrying what pace he came with.
     if (along > -gap && va > -K.byOn && sp > 1) {
       const own = d.vx * hx + d.vy * hy;
-      const dv = Math.min(-K.byOn - va, 0) ;
-      const step = Math.max(dv, -K.byAcc * dt, Math.min(0, -3 - own));
-      d.vx += hx * step;
-      d.vy += hy * step;
+      const step = Math.max(-K.byOn - va, -K.byAcc * dt, Math.min(0, -3 - own));
+      push(d, hx * step, hy * step);
       va += step;
     }
   }
+  // Never through him. What is left to part them goes across his course
+  // where it can, so that it doesn't stop him.
+  const nx = rx / g;
+  const ny = ry / g;
+  const room = g - gap;
+  const allow = room >= 0 ? room / dt : Math.max(room / dt, -2.5);
+  const close = (qb.vx - d.vx) * nx + (qb.vy - d.vy) * ny;
+  if (close > allow) {
+    let ex = close - allow;
+    const k = nx * lx + ny * ly;
+    if (k > 0.3) {
+      const dv = Math.min(ex / k, 6);
+      apart(qb, d, lx, ly, dv, mine);
+      ex -= dv * k;
+    }
+    if (ex > 1e-6) {
+      const theirs = Math.min(ex, 8);
+      push(d, nx * theirs, ny * theirs);
+      qb.vx -= nx * (ex - theirs);
+      qb.vy -= ny * (ex - theirs);
+    }
+  }
+  if (qb.vx !== q0x || qb.vy !== q0y) turned(state, B, B.ux, B.uy, false);
   if (m.bump >= 0) {
     const r = state.bumps[m.bump];
     if (state.t - r.t0 < 0.15) {
-      r.db.vx += d.vx - v0x;
-      r.db.vy += d.vy - v0y;
+      r.db.vx = r3(r.db.vx + d.vx - v0x);
+      r.db.vy = r3(r.db.vy + d.vy - v0y);
     }
-    if (state.t - r.t0 > 0.25 || g > gap + 0.6) {
+    if (state.t - r.t0 > 0.25 || g > full + 0.6) {
       closeBump(state, m.bump);
       m.bump = -1;
     }
   }
 }
 
+function apart(qb, d, lx, ly, dv, mine) {
+  const a = dv * mine;
+  push(d, lx * (dv - a), ly * (dv - a));
+  qb.vx -= lx * a;
+  qb.vy -= ly * a;
+}
+
 function feelIt(state, B, dt) {
   const F = B.feel;
   if (!F) return;
-  if (state.t > F.until + 1e-6) {
+  const qb = state.qb;
+  const sp = len(qb.vx, qb.vy);
+  if (state.t < F.until - 1e-6) {
+    const k = Math.min(1, dt / K.feelFor);
+    if (sp > F.cap) {
+      const v = Math.max(F.cap, sp - F.loss * k);
+      qb.vx *= v / sp;
+      qb.vy *= v / sp;
+    }
+    qb.vx += F.vx * k;
+    qb.vy += F.vy * k;
+    if (state.free && state.free.body) state.free.body.cut = 0;
+    turned(state, B, B.ux, B.uy, false);
+    return;
+  }
+  F.cap += K.feelBack * dt;
+  if (F.cap > 11 || state.t - F.until > 1) {
     B.feel = null;
     return;
   }
-  const qb = state.qb;
-  const k = Math.min(1, dt / K.feelFor);
-  const sp = hypot(qb.vx, qb.vy);
-  if (sp > 0.5) {
-    const v = Math.max(Math.min(sp, 1.5), sp - F.loss * k);
-    qb.vx *= v / sp;
-    qb.vy *= v / sp;
+  if (sp > F.cap) {
+    qb.vx *= F.cap / sp;
+    qb.vy *= F.cap / sp;
   }
-  qb.vx += F.vx * k;
-  qb.vy += F.vy * k;
-  if (state.free && state.free.body) state.free.body.cut = 0;
 }
 
 // ------------------------------------------------------------ lanes
 
 const OBS = []; // scratch bodies for one look
 let nObs = 0;
+let nBody = 0;
 function obstacle(state, qb, p) {
-  const foe = p.side === "D";
   const dx = p.x - qb.x;
   const dy = p.y - qb.y;
-  if (dy < -1.5 || dy > 16 || dx > 16 || dx < -16) return;
-  if (!foe && meshing(state, p)) return;
-  const o = OBS[nObs] || (OBS[nObs] = {});
+  const foe = p.side === "D";
+  const down = foe && p.down > 0;
+  const near = dy > -2 && dx * dx + dy * dy < 81;
+  // A free defender is kept away from; everyone else is a body to get by.
+  const tied = foe ? held(state, p) : tieOf(p) != null;
+  const body = near && (!foe || down || tied) && (foe || meshing(state, p) < 0.5);
+  const threat = foe && !down && dy >= -1;
+  if (!body && !threat) return;
+  const o = OBS[nObs] || (OBS[nObs] = { x: 0, y: 0, vx: 0, vy: 0, foe: false, body: false, gap: 0 });
   nObs++;
   o.x = p.x;
   o.y = p.y;
   o.vx = p.vx;
   o.vy = p.vy;
-  o.gap = gapTo(qb, p);
-  o.foe = foe && !(p.down > 0);
-  // A free defender is kept away from; everyone else is a body to get by.
-  o.body = !o.foe || held(state, p);
+  o.foe = threat;
+  o.body = body;
+  if (body) nBody++;
   // A teammate gives a little as he brushes by.
-  o.give = foe ? 0 : K.laneGive;
-}
-
-function segDist(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const t = clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-  return hypot(px - ax - t * dx, py - ay - t * dy);
+  o.gap = gapTo(qb, p) - (foe ? 0 : tied ? K.laneGive : K.laneFree);
 }
 
 const LOOK = { room: 0, clear: 0, x: 0, y: 0 };
 
-// Room from defenders along the way to (tx, ty), and the least clearance
-// over touching any body on the course his momentum takes there.
-function lookAlong(state, qb, tx, ty, top) {
+// Room from defenders on the straight way (dx, dy) from him, and the least
+// clearance over touching any body on the course his momentum takes there.
+function lookAlong(qb, dx, dy, top) {
+  const far = len(dx, dy) || 1;
+  const ux = dx / far;
+  const uy = dy / far;
+  const tx = qb.x + dx;
   let room = Math.min(tx, FIELD_WIDTH - tx) + 1;
   for (let i = 0; i < nObs; i++) {
     const o = OBS[i];
-    if (o.foe) room = Math.min(room, segDist(o.x, o.y, qb.x, qb.y, tx, ty));
+    if (!o.foe) continue;
+    const rx = o.x - qb.x;
+    const ry = o.y - qb.y;
+    const t = clamp(rx * ux + ry * uy, 0, far);
+    const g = len(rx - ux * t, ry - uy * t);
+    if (g < room) room = g;
   }
-  const l = hypot(tx - qb.x, ty - qb.y) || 1;
-  const wx = ((tx - qb.x) / l) * top;
-  const wy = ((ty - qb.y) / l) * top;
-  let x = qb.x;
-  let y = qb.y;
-  let vx = qb.vx;
-  let vy = qb.vy;
-  if (hypot(vx, vy) < 2) {
-    vx = (wx / top) * 2;
-    vy = (wy / top) * 2;
-  }
-  const h = K.laneStep;
+  LOOK.room = room;
+  LOOK.x = qb.x + ux * Math.min(far, 5);
+  LOOK.y = qb.y + uy * Math.min(far, 5);
   let clear = 9;
-  LOOK.x = tx;
-  LOOK.y = ty;
-  for (let k = 1; k * h <= K.laneFor; k++) {
-    const ex = wx - vx;
-    const ey = wy - vy;
-    const e = hypot(ex, ey);
-    const f = e > K.laneAcc * h ? (K.laneAcc * h) / e : 1;
-    vx += ex * f;
-    vy += ey * f;
-    x += vx * h;
-    y += vy * h;
-    const t = Math.min(k * h, 0.5);
-    for (let i = 0; i < nObs; i++) {
-      const o = OBS[i];
-      if (!o.body) continue;
-      const g = hypot(o.x + o.vx * t - x, o.y + o.vy * t - y) - o.gap + o.give;
+  if (nBody) {
+    const wx = ux * top;
+    const wy = uy * top;
+    let x = qb.x;
+    let y = qb.y;
+    let vx = qb.vx;
+    let vy = qb.vy;
+    if (vx * vx + vy * vy < 4) {
+      vx = ux * 2;
+      vy = uy * 2;
+    }
+    const h = K.laneStep;
+    const most = K.laneAcc * h;
+    for (let k = 1; k * h <= K.laneFor + 1e-6; k++) {
+      const ex = wx - vx;
+      const ey = wy - vy;
+      const e = len(ex, ey);
+      const f = e > most ? most / e : 1;
+      vx += ex * f;
+      vy += ey * f;
+      x += vx * h;
+      y += vy * h;
+      const t = Math.min(k * h, 0.5);
       // Further off counts for a little less: bodies will have moved.
-      const w = g + Math.max(0, k * h - 0.6) * 0.3;
-      if (w < clear) {
-        clear = w;
-        if (w < 0.8) {
+      const slack = Math.max(0, k * h - 0.5) * 0.5;
+      for (let i = 0; i < nObs; i++) {
+        const o = OBS[i];
+        if (!o.body) continue;
+        const ox = o.x + o.vx * t - x;
+        const oy = o.y + o.vy * t - y;
+        if (ox > 1.5 || ox < -1.5 || oy > 1.5 || oy < -1.5) continue;
+        const w = len(ox, oy) - o.gap + slack;
+        if (w < clear) {
+          clear = w;
           LOOK.x = x;
           LOOK.y = y;
         }
       }
+      if ((x - qb.x) * ux + (y - qb.y) * uy > far) break;
     }
-    if ((x - tx) * wx + (y - ty) * wy > 0) break;
   }
-  LOOK.room = room;
   LOOK.clear = clear;
   return LOOK;
 }
 
-const crowd = (clear) => (clear >= K.laneRoom ? 0 : (K.laneRoom - Math.max(clear, -0.5)) * K.laneHit);
+const crowd = (clear) => (clear >= K.laneRoom ? 0 : (K.laneRoom - Math.max(clear, -0.6)) * K.laneHit);
 
-// The way a quarterback left to himself runs: { x, y, sprint }.
-// Without (bx, by) he picks among the lanes upfield. With them (`own`) he
-// keeps near that way, a designed keep's or his own past the line, and
-// strays only to get by bodies. `wide`: the side an escape carries him to.
-export function openLane(state, bx = 0, by = 1, own = false, wide = 0) {
+function laneOf(state, kind) {
   const B = bodyOf(state);
-  const qb = state.qb;
   let L = B.lane;
-  const live = L && state.t - L.at < 0.3 && L.own === own;
-  if (live && state.t - L.look < K.every - 1e-6) {
-    L.at = state.t;
-    return aim(qb, L);
+  if (!L) L = B.lane = { kind, dx: 0, dy: 1, off: 0, ux: 0, uy: 1, look: -9, at: -9, noted: null, notedAt: -9, shut: false };
+  if (state.t - L.at > 0.3 || L.kind !== kind) {
+    L.look = -9;
+    L.off = 0;
+    L.kind = kind;
   }
-  const top = 7.5;
-  nObs = 0;
+  L.at = state.t;
+  return L;
+}
+
+function scan(state) {
+  const qb = state.qb;
+  nObs = nBody = 0;
   for (const p of state.offense) if (p.id !== qb.id) obstacle(state, qb, p);
   for (const d of state.defense) obstacle(state, qb, d);
-  const base = atan2(by, bx);
-  let best = -Infinity;
-  let px = qb.x;
-  let py = qb.y + 3;
-  let shut = false;
-  let gx = 0;
-  let gy = 0;
-  let pick = 0;
-  const consider = (tx, ty, cost, id) => {
-    const r = lookAlong(state, qb, tx, ty, top);
-    const safe = own ? Math.min(r.room, K.keepFoe) * K.keepFoeW : Math.min(r.room, K.laneFoe);
-    const s = safe - crowd(r.clear) - cost + (live ? K.laneStay * clamp(1 - hypot(tx - L.tx, ty - L.ty) / 1.5, 0, 1) : 0);
-    if (s > best) {
-      best = s;
-      px = tx;
-      py = ty;
-      shut = r.clear < -0.1;
-      gx = r.x;
-      gy = r.y;
-      pick = id;
-    }
-  };
-  if (own) {
-    const len = 5;
-    for (let i = -6; i <= 6; i++) {
-      const off = (i / 6) * K.keepWide;
-      consider(qb.x + cos(base + off) * len, qb.y + sin(base + off) * len, Math.abs(off) * K.keepBend, i);
-    }
-  } else {
-    const ahead = Math.max(3, state.los + 1.5 - qb.y);
-    for (let i = -18; i <= 18; i++) {
-      const dx = i * 0.5;
-      consider(qb.x + dx, qb.y + ahead, Math.abs(dx) * K.laneBend, i);
-    }
-    if (wide) {
-      consider(qb.x + wide * 9, qb.y + 3, 0.4 + 9 * K.laneBend, 20);
-      consider(qb.x + wide * 9, qb.y + 0.5, 0.8 + 9 * K.laneBend, 21);
-    }
-  }
-  nObs = 0;
-  if (!L) L = B.lane = { ux: 0, uy: 1, tx: 0, ty: 0, look: 0, at: 0, own, noted: null, notedAt: -9, shut: false };
-  L.tx = px;
-  L.ty = py;
-  L.look = L.at = state.t;
-  L.own = own;
-  L.pick = pick;
-  const w = aim(qb, L);
-  const ang = atan2(w.y, w.x);
-  const turned = L.noted === null ? 9 : Math.abs(angleDiff(L.noted, ang));
-  if (state.carryLanes && state.t - L.notedAt > 0.4 && (turned > 0.3 || (shut && !L.shut))) {
-    const off = Math.abs(angleDiff(base, ang));
-    const kind = off > 0.8 ? "bounce" : L.noted !== null && turned > 0.5 ? "cut" : off > 0.15 ? "bend" : "press";
-    state.carryLanes.push({ id: qb.id, t0: state.t, x: gx, y: gy, kind, closed: shut });
+}
+
+// Takes up the way (dx, dy) and puts a change of it on the record.
+function take(state, L, dx, dy, gx, gy, shut) {
+  const l = len(dx, dy) || 1;
+  L.dx = dx;
+  L.dy = dy;
+  L.ux = dx / l;
+  L.uy = dy / l;
+  L.look = state.t;
+  const ang = atan2(dy, dx);
+  const swing = L.noted === null ? 9 : Math.abs(angleDiff(ang, L.noted));
+  if (state.carryLanes && state.t - L.notedAt > 0.4 && (swing > 0.3 || (shut && !L.shut))) {
+    const off = Math.abs(angleDiff(ang, Math.PI / 2));
+    const kind = off > 0.9 ? "bounce" : L.noted !== null && swing > 0.5 ? "cut" : off > 0.2 ? "bend" : "press";
+    state.carryLanes.push({ id: state.qb.id, t0: state.t, x: r3(gx), y: r3(gy), kind, closed: shut });
     L.noted = ang;
     L.notedAt = state.t;
     L.shut = shut;
   }
-  return w;
 }
 
-function aim(qb, L) {
-  const dx = L.tx - qb.x;
-  const dy = L.ty - qb.y;
-  const l = hypot(dx, dy);
-  if (l > 0.5) {
-    L.ux = dx / l;
-    L.uy = dy / l;
-  }
-  return { x: L.ux, y: L.uy, sprint: true };
-}
+const due = (state, L) => state.t - L.look >= K.every - 1e-6;
 
-// Past the line: the way (x, y) bent round any body standing in it, or
-// null when nothing is.
-export function bendLane(state, x, y) {
+// Behind the line, the lane a quarterback left to himself runs: the widest
+// through the rush that is open between the bodies. { x, y, sprint }.
+export function openLane(state) {
   const qb = state.qb;
-  const l = hypot(x, y) || 1;
-  const ux = x / l;
-  const uy = y / l;
-  let any = false;
-  for (let i = 0; !any && i < 2; i++) {
+  const L = laneOf(state, "up");
+  const ahead = Math.max(3, state.los + 1.5 - qb.y);
+  if (due(state, L)) {
+    scan(state);
+    const was = state.runLaneDx ?? 99;
+    let best = -Infinity;
+    let pick = 0;
+    let gx = 0;
+    let gy = 0;
+    let shut = false;
+    for (let dx = -9; dx <= 9; dx += 0.5) {
+      const r = lookAlong(qb, dx, ahead, 7.5);
+      // A straighter lane wins a tie; so does the one he's already in.
+      const v = Math.min(r.room, 3) - Math.abs(dx) * 0.04 + (Math.abs(dx - was) < 0.6 ? K.laneStay : 0) - crowd(r.clear);
+      if (v > best) {
+        best = v;
+        pick = dx;
+        gx = r.x;
+        gy = r.y;
+        shut = r.clear < -0.1;
+      }
+    }
+    nObs = nBody = 0;
+    state.runLaneDx = pick;
+    take(state, L, pick, ahead, gx, gy, shut);
+  }
+  return { x: L.dx, y: ahead, sprint: true };
+}
+
+// The given way `way` ({ x, y }) of a designed keep, or of his own run past
+// the line, bent round any body standing in it. `way` itself when none is.
+export function bendLane(state, way) {
+  const l = len(way.x, way.y);
+  if (l < 1e-6) return way;
+  const qb = state.qb;
+  const L = laneOf(state, "keep");
+  const ux = way.x / l;
+  const uy = way.y / l;
+  if (due(state, L)) {
+    L.look = state.t;
+    let off = 0;
+    if (inWay(state, qb, ux, uy)) {
+      scan(state);
+      const base = atan2(uy, ux);
+      const was = L.off;
+      let best = -Infinity;
+      let gx = 0;
+      let gy = 0;
+      let shut = false;
+      const n = 5;
+      for (let i = 0; i <= 2 * n; i++) {
+        const o = ((i & 1 ? 1 : -1) * ((i + 1) >> 1) * K.keepWide) / n;
+        const r = lookAlong(qb, cos(base + o) * 5, sin(base + o) * 5, 7.5);
+        const v = Math.min(r.room, K.keepFoe) * K.keepFoeW - crowd(r.clear) - Math.abs(o) * K.keepBend + (was ? K.laneStay * clamp(1 - Math.abs(o - was) / 0.3, 0, 1) : 0);
+        if (v > best + 1e-9) {
+          best = v;
+          off = o;
+          gx = r.x;
+          gy = r.y;
+          shut = r.clear < -0.1;
+        }
+      }
+      nObs = nBody = 0;
+      if (off) take(state, L, cos(base + off), sin(base + off), gx, gy, shut);
+    }
+    L.off = off;
+  }
+  if (!L.off) {
+    L.ux = ux;
+    L.uy = uy;
+    return way;
+  }
+  const c = cos(L.off);
+  const s = sin(L.off);
+  L.ux = ux * c - uy * s;
+  L.uy = ux * s + uy * c;
+  return { x: L.ux * l, y: L.uy * l, sprint: true };
+}
+
+function inWay(state, qb, ux, uy) {
+  for (let i = 0; i < 2; i++) {
     const list = i ? state.defense : state.offense;
-    for (const p of list) {
-      if (p.id === qb.id || (i && !(p.down > 0) && !held(state, p))) continue;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
       const rx = p.x - qb.x;
       const ry = p.y - qb.y;
       const along = rx * ux + ry * uy;
-      if (along > -0.2 && along < 4.5 && Math.abs(rx * uy - ry * ux) < 1.3) {
-        any = true;
-        break;
-      }
+      if (along < -0.2 || along > 6 || Math.abs(rx * uy - ry * ux) > 1.4 || p.id === qb.id) continue;
+      if (i && !(p.down > 0) && !held(state, p)) continue;
+      return true;
     }
   }
-  return any ? openLane(state, ux, uy, "bend") : null;
+  return false;
 }
