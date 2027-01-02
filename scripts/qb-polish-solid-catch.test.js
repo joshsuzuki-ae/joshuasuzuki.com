@@ -72,7 +72,7 @@ function sample() {
         const k = q.reaches.find((x) => x.kind === "contest");
         if (k && !raised) raised = { ...k };
       });
-      played.push({ s, at, low, raised, id });
+      played.push({ s, at, low, raised, id, i });
     }
   }
   return played;
@@ -323,6 +323,73 @@ test("on an RPO a defender sitting on the route picks a little more, and only th
   const held = gapOf(r, d);
   assert.ok(picks(held, B.rpoRoom) > picks(held, 0), "more picks at body distance");
   assert.equal(picks(B.roomOut + 0.05, B.rpoRoom), picks(B.roomOut + 0.05, 0), "none added further off");
+});
+
+// Nearest the ball comes to any covering defender's middle below his helmet.
+function passesBy(s) {
+  let g = 9;
+  for (let i = 0; i < 600 && flying(s); i++) {
+    const b = s.ball;
+    const air = s.phase === "air";
+    const x0 = b.x;
+    const y0 = b.y;
+    const was = air ? s.defense.map((d) => [d.x, d.y]) : null;
+    step(s);
+    if (!air) continue;
+    const on = s.phase === "air";
+    if (on && b.z > 2) continue;
+    const x1 = on ? b.x : b.target.x;
+    const y1 = on ? b.y : b.target.y;
+    s.defense.forEach((d, k) => {
+      if (d.rush && d.rush.phase !== "dropped") return;
+      const ax = x0 - was[k][0];
+      const ay = y0 - was[k][1];
+      const ex = x1 - d.x - ax;
+      const ey = y1 - d.y - ay;
+      const l2 = ex * ex + ey * ey;
+      const u = l2 ? Math.max(0, Math.min(1, -(ax * ex + ay * ey) / l2)) : 0;
+      g = Math.min(g, Math.hypot(ax + ex * u, ay + ey * u));
+    });
+  }
+  return g;
+}
+
+test("a caught ball goes by the defender in front of the receiver, and is still caught", () => {
+  const B = CATCH_BODY;
+  const clear = B.clear;
+  let through = 0;
+  for (const { s: done, id, i } of sample()) {
+    if (through >= 3) break;
+    if (!done.catchInfo || done.catchInfo.kind !== "complete" || done.ball.meet.play !== "catch") continue;
+    const s = toss(snap(i, i % 3 === 2 ? FP : {}), id, i + 1);
+    while (flying(s) && !(s.phase === "air" && s.ball.T - (s.t - s.ball.releaseT) < 0.6)) step(s);
+    if (s.phase !== "air" || s.ball.meet) continue;
+    // Set him chasing from underneath, on the ball's line.
+    const b = s.ball;
+    const r = s.byId[id];
+    const l = apart(b.from, b.target);
+    const ux = (b.target.x - b.from.x) / l;
+    const uy = (b.target.y - b.from.y) / l;
+    Object.assign(s.byId[done.ball.meet.def], { x: r.x - ux * 1.6, y: r.y - uy * 1.6, vx: r.vx + ux * 1.5, vy: r.vy + uy * 1.5 });
+    const was = copySnap(s);
+    let before;
+    B.clear = 0;
+    try {
+      before = passesBy(was);
+    } finally {
+      B.clear = clear;
+    }
+    if (before >= 0.35 || !was.catchInfo || was.catchInfo.kind !== "complete" || was.ball.meet.play !== "catch") continue;
+    through++;
+    while (flying(s) && !s.ball.meet) step(s);
+    assert.deepEqual(plain(s.ball.meet), s.ball.meet);
+    const copy = copySnap(s);
+    const now = passesBy(s);
+    assert.ok(now > 0.45, `the ball passes ${now.toFixed(2)} yd off him (${before.toFixed(2)} before)`);
+    assert.equal(s.catchInfo.kind, "complete");
+    assert.equal(passesBy(copy), now, "a copy made mid-flight plays out the same");
+  }
+  assert.ok(through >= 2, `only ${through} staged catches went through him before`);
 });
 
 test("switched off, nothing is planned or recorded", () => {
