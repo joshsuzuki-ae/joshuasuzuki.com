@@ -7,26 +7,31 @@
 // Men in one block, one tackle, the exchange or a contest at the catch are
 // left to the systems that pose them.
 import { B } from "./skeleton.js";
-import { isSolid, bulkOf, fightHelpAt, afootSince } from "./solid-read.js";
+import { isSolid, bulkOf, fightHelpAt } from "./solid-read.js";
 import { solidDrawn as on, solidAhead } from "../../js/gameday/solid-drawn.js";
 import { tackleAt, meshOf } from "./sim-read.js";
 
 export const DRAWN = {
   on: true,
-  skill: 0.21, // radius kept round a trunk's axis, in yards at scale 1
-  big: 0.245, // and round a lineman's
+  skill: 0.205, // radius kept round a trunk's axis, in yards at scale 1
+  big: 0.235, // and round a lineman's
   most: 0.45, // furthest one man is moved
   alone: 0.7, // and when the other man cannot give
-  ahead: 0.22, // seconds ahead a closing pair is judged
-  gain: 22, // how quickly the offset closes on what is wanted, per second
-  out: 3.2, // yards a second out at most
-  back: 1.1, // and back
-  accel: 45, // yards a second each second
-  firm: 0.82, // share of the spacing held more firmly
-  rush: 5, // yards a second that firmer hold may add
-  rise: 1.6, // yards a second the spacing grows once two men let go
-  tail: 0.15, // seconds after a block ends that its two men are left
-  chase: 0.72, // share of the spacing between a carrier and a man after him
+  ahead: 0.12, // seconds ahead a closing pair is judged
+  lead: 0.8, // share of the spacing made room for ahead of time
+  aside: 0.6, // how far a fast closing pair is parted across its path
+  home: 0.25, // pull of the roots' own sides on the way out
+  turn: 14, // radians a second the way out may swing
+  gain: 24, // how quickly the offset closes on what is wanted, per second
+  out: 4, // yards a second out at most
+  back: 1.3, // and back
+  accel: 70, // yards a second each second
+  firm: 0.85, // share of the spacing held more firmly
+  rush: 6, // yards a second that firmer hold may reach
+  grip: 110, // and its acceleration
+  rise: 2, // yards a second the spacing grows once two men let go
+  tail: 0.1, // seconds after a block ends that its two men are left
+  chase: 0.8, // share of the spacing between a carrier and a man after him
   duel: 0.6, // and between two men contesting a catch
   reach: 0.12, // furthest a man meeting the ball is moved
   mesh: 0.45, // seconds either side of the exchange left alone
@@ -46,14 +51,15 @@ const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const idOf = (v) => (v && typeof v === "object" ? v.id : v);
 const within = (r, t, after) => t >= r.t0 - 1e-6 && (r.t1 == null || t <= r.t1 + after);
+const keyOf = (A, B2) => (A.slot < B2.slot ? A.slot * 256 + B2.slot : B2.slot * 256 + A.slot);
 
 const makeMan = (slot) => ({
   slot, m: null, id: "", tick: -9, side: "", k: 1, r: 0.2, mass: 100,
-  ax: 0, ay: 0, az: 0, ux: 0, uy: 0, uz: 0, cx: 0, cy: 0, vx: 0, vy: 0,
-  give: 1, cap: 0, lim: 0, held: 0, tied: 0, pile: false, qb: false, ball: false, duel: null, eyes: false, low: false, mate: null, mate2: null, touch: null,
-  gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0, lx: 0, lz: 0, c: 1, s: 0,
+  ax: 0, ay: 0, az: 0, ux: 0, uy: 0, uz: 0, cx: 0, cy: 0, rx: 0, ry: 0, vx: 0, vy: 0,
+  give: 1, cap: 0, lim: 0, held: 0, rest: 0, pile: false, qb: false, ball: false, duel: null, eyes: false, low: false, fresh: false, mate: null, hand: null,
+  gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0, tx: 0, ty: 0, hard: false, lx: 0, lz: 0, c: 1, s: 0,
 });
-const makePair = () => ({ A: null, B: null, tick: -9, nx: 0, ny: 0, R: 0, full: 0, tied: false, live: false, sa: 0.5, h: 0, ex: 0, ey: 0, lead: 0 });
+const makePair = () => ({ A: null, B: null, tick: -9, nx: 0, ny: 0, R: 0, full: 0, tied: false, live: false, side: 0, sa: 0.5, h: 0, ex: 0, ey: 0, lead: 0 });
 
 // Vector from the nearest point of A's trunk to that of B's, with B moved
 // by (sx, sy).
@@ -76,22 +82,21 @@ function clearBy(nx, ny, R) {
   return -b + Math.sqrt(b * b - q);
 }
 
-function tie(m, mate) {
-  if (mate == null || m.mate === mate) return;
-  if (m.mate == null) m.mate = mate; else m.mate2 = mate;
+// How far B must go along (nx, ny) to be R from A, with B moved by (sx, sy).
+function needOf(A, B2, sx, sy, nx, ny, R) {
+  if (between(A, B2, sx, sy) >= R) return 0;
+  let need = clearBy(nx, ny, R);
+  // Leaning trunks may meet again further along.
+  if (between(A, B2, sx + nx * need, sy + ny * need) < R * 0.98) need += clearBy(nx, ny, R);
+  return need;
 }
-const tiedTo = (A, B2) => A.mate === B2.id || A.mate2 === B2.id || B2.mate === A.id || B2.mate2 === A.id;
 
 export function createTrunks() {
-  const all = new Map(), pairs = new Map(), men = [], act = [];
-  let tick = 0, n = 0, na = 0, of = null, meshA = null, meshB = null, under = false, moved = false, after = 0, lastT = 0;
+  const all = new Map(), pairs = new Map(), tied = new Set(), men = [], act = [];
+  let tick = 0, n = 0, na = 0, of = null, meshA = null, meshB = null, under = false, moved = false;
 
   const manAt = (id) => { const M = id == null ? undefined : all.get(id); return M && M.tick === tick ? M : undefined; };
-  const bind = (a, b, hold) => {
-    const A = manAt(a), B2 = manAt(b);
-    if (A) { tie(A, b); if (hold > A.tied) A.tied = hold; }
-    if (B2) { tie(B2, a); if (hold > B2.tied) B2.tied = hold; }
-  };
+  const bind = (a, b) => { const A = manAt(a), B2 = manAt(b); if (A && B2) tied.add(keyOf(A, B2)); };
   const reset = () => { for (const M of all.values()) M.tick = -9; pairs.clear(); };
 
   function read(m, s, dt, cut, pre, dead) {
@@ -100,7 +105,8 @@ export function createTrunks() {
     const fresh = cut || m.cut || M.tick !== tick - 1 || M.m !== m;
     const f = m.frame, g = m.fk.gp, I = m.intent, p = m.it.p, q = m.it.pose, K = DRAWN;
     const c = Math.cos(f.face), sn = Math.sin(f.face), k = f.k, ck = c * k, sk = sn * k;
-    M.m = m; M.id = m.id; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn;
+    M.m = m; M.id = m.id; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
+    M.rx = f.x; M.ry = f.y;
     const ax = f.x + g[HIP + 2] * ck - g[HIP] * sk, ay = f.y + g[HIP + 2] * sk + g[HIP] * ck, az = g[HIP + 1] * k;
     // Up to just under the helmet.
     const hx = g[NECK] + (g[HEAD] - g[NECK]) * 0.5, hy = g[NECK + 1] + (g[HEAD + 1] - g[NECK + 1]) * 0.5, hz = g[NECK + 2] + (g[HEAD + 2] - g[NECK + 2]) * 0.5;
@@ -109,54 +115,55 @@ export function createTrunks() {
     const cx = ax + M.ux * 0.5, cy = ay + M.uy * 0.5;
     if (fresh) {
       M.gx = M.gy = M.ox = M.oy = M.wx = M.wy = 0;
-      M.vx = I.vx; M.vy = I.vy;
+      M.vx = I.vx || 0; M.vy = I.vy || 0;
     } else if (dt > 1e-4) {
       // How the drawn trunk moves, which a pose may carry off his run.
       let vx = (cx - M.cx) / dt, vy = (cy - M.cy) / dt;
       const sp = hyp(vx, vy), top = 12 * Math.max(1, k);
       if (sp > top) { vx *= top / sp; vy *= top / sp; }
-      const e = 1 - Math.exp(-dt / 0.05);
+      const e = 1 - Math.exp(-dt / 0.04);
       M.vx += (vx - M.vx) * e; M.vy += (vy - M.vy) * e;
     }
     M.cx = cx; M.cy = cy;
     M.r = (m.build === "lineman" ? K.big : K.skill) * k;
     M.mass = bulkOf(p).mass;
     M.eyes = !!I.eyes; M.qb = !!s.qb && s.qb.id === m.id;
-    M.mate = M.mate2 = M.touch = null; M.tied = 0; M.pile = false; M.duel = null; M.held = 0;
+    M.pile = false; M.duel = null; M.held = 0;
     M.low = M.uz < 0.25 * k;
     M.ball = !dead && !pre && (s.carrier ? s.carrier === m.id : M.qb && s.phase === "live");
     M.give = 1; M.lim = Infinity;
 
     // Contact. A man alone in his set, or coming out of a block, is free.
+    M.mate = null;
     const T = m.took;
-    if (T && (m.owned > 0 || m.leaving > 0)) {
+    if (T && !m.over && (m.owned > 0 || m.leaving > 0)) {
       const kind = T.kind;
-      if (m.over) M.touch = T.partner;
-      else if (kind !== "set" && kind !== "space" && kind !== "clear" && kind !== "second") {
+      if (kind !== "set" && kind !== "space" && kind !== "clear" && kind !== "second") {
         const share = m.owned > 0 ? m.mix : m.leftAt > 0 ? (m.leaving / m.leftAt) * m.leftW : 0;
         if (kind === "tackle" || kind === "sack") { M.pile = true; M.held = m.owned > 0 ? 1 : share; }
         else {
-          tie(M, T.partner);
+          if (m.owned > 0 || share > 0.3) M.mate = T.partner;
           if (kind !== "release") M.held = share;
         }
       }
     }
-    if (q && q.handTarget && q.handTarget.role !== "sackReach" && !dead) tie(M, q.handTarget.id);
+    M.hand = q && q.handTarget && q.handTarget.role !== "sackReach" && !dead && !pre ? q.handTarget.id : null;
     if (M.eyes || I.down || I.rising > 0 || M.low) M.give = 0;
     else M.give = 1 - smooth(0.35, 0.75, M.held);
 
     if (M.give > 0 && !pre) {
       const C = m.catcher, F = m.deflect;
+      let lock = 0, least = K.reach;
       if (C && C.mode) {
         if (C.duel && C.duel.on) M.duel = C.duel.D || C.duel;
         // His hands have to meet the ball where it comes down.
-        const lock = C.mode === "go" ? 1 - smooth(0.1, 0.6, C.left) : C.mode === "held" ? 1 - smooth(0.1, 0.4, C.t) : 0;
-        if (lock > 0) { M.give *= 1 - 0.8 * lock; M.lim = (K.alone + (K.reach - K.alone) * lock) * k; }
-      } else if (I.hands.world > 0) { M.give *= 1 - 0.7 * I.hands.world; M.lim = (K.alone + (K.reach - K.alone) * I.hands.world) * k; }
-      if (F && F.on && F.mode === "go") {
-        const lock = 1 - smooth(0.1, 0.5, -F.u);
-        M.give *= 1 - 0.85 * lock; M.lim = Math.min(M.lim, (K.alone + (K.reach * 0.6 - K.alone) * lock) * k);
+        lock = C.mode === "go" ? 1 - smooth(0.1, 0.6, C.left) : C.mode === "held" ? 1 - smooth(0.1, 0.4, C.t) : 0;
+      } else if (I.hands.world > 0) lock = I.hands.world;
+      if (F && F.on && (F.mode === "go" || F.mode === "after" || F.mode === "held")) {
+        const l = F.u < 0 ? 1 - smooth(0.1, 0.5, -F.u) : 1 - smooth(0.05, 0.3, F.u);
+        if (l > lock) { lock = l; least = K.reach * 0.6; }
       }
+      if (lock > 0) { M.give *= 1 - 0.8 * lock; M.lim = (K.alone + (least - K.alone) * lock) * k; }
       if (!dead) {
         if (m.layer === "handoff") { M.give *= 0.3; M.lim = Math.min(M.lim, 0.2 * k); }
         if (M.qb && s.phase !== "yac") {
@@ -170,7 +177,12 @@ export function createTrunks() {
 
   function ties(s, t, pre, dead) {
     const K = DRAWN;
-    meshA = meshB = null; under = false;
+    meshA = meshB = null;
+    for (let i = 0; i < n; i++) {
+      const M = men[i];
+      if (M.mate != null) bind(M.id, M.mate);
+      if (M.hand != null) bind(M.id, M.hand);
+    }
     const qb = s.qb ? manAt(s.qb.id) : undefined;
     if (pre) {
       under = !!qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2;
@@ -180,14 +192,20 @@ export function createTrunks() {
     // After the whistle only what is still posed holds two men together.
     if (!dead) {
       const L = s.blocks;
-      if (L) for (let i = L.length - 1; i >= 0; i--) { const r = L[i]; if (within(r, t, K.tail)) bind(r.by, r.on, 1); }
+      if (L) for (let i = L.length - 1; i >= 0; i--) {
+        const r = L[i];
+        if (!within(r, t, K.tail)) continue;
+        bind(r.by, r.on);
+        // Two blockers on one man.
+        for (let j = i - 1; j >= 0; j--) if (L[j].on === r.on && within(L[j], t, K.tail)) bind(r.by, L[j].by);
+      }
       const F = s.fights;
       if (F) for (let i = F.length - 1; i >= 0; i--) {
         const f = F[i];
         if (!within(f, t, K.tail)) continue;
-        bind(f.by, f.on, 1);
+        bind(f.by, f.on);
         const h = fightHelpAt(f, t);
-        if (h != null) { bind(h, f.on, 1); bind(h, f.by, 1); }
+        if (h != null) { bind(h, f.on); bind(h, f.by); }
       }
     }
     const T = tackleAt(s, t);
@@ -196,7 +214,7 @@ export function createTrunks() {
       if (a) a.pile = true;
       if (b) b.pile = true;
       const H = T.helpers;
-      if (H) for (let i = 0; i < H.length; i++) if (t >= H[i].t - 0.1) { const h = manAt(idOf(H[i].id)); if (h) h.pile = true; }
+      if (H) for (let i = 0; i < H.length; i++) if (t >= H[i].t) { const h = manAt(idOf(H[i].id)); if (h) h.pile = true; }
     }
     const X = meshOf(s), d = s.drop;
     if (qb && !dead) {
@@ -211,8 +229,8 @@ export function createTrunks() {
   }
 
   // The share of full spacing these two keep; 0 leaves them alone.
-  function shareOf(A, B2) {
-    if (A.eyes || B2.eyes || (A.pile && B2.pile) || tiedTo(A, B2)) return 0;
+  function shareOf(A, B2, key) {
+    if ((A.pile && B2.pile) || tied.has(key)) return 0;
     if (meshA !== null && ((A.id === meshA && B2.id === meshB) || (A.id === meshB && B2.id === meshA))) return 0;
     if (A.side === B2.side) {
       if (under && (A.qb || B2.qb)) return 0;
@@ -225,95 +243,108 @@ export function createTrunks() {
   }
 
   function gather(dt, cut, pre, dead, scale) {
-    const K = DRAWN, reach = 2.4 * scale;
+    const K = DRAWN, reach = 2.6 * scale;
+    const most = (pre ? K.pre : dead ? K.post : K.most) * scale, solo = (pre ? K.pre : K.alone) * scale;
     na = 0;
     for (let i = 0; i < n; i++) {
       const A = men[i];
+      if (A.eyes) continue;
       for (let j = i + 1; j < n; j++) {
         const B2 = men[j];
         const rx = B2.cx - A.cx, ry = B2.cy - A.cy;
-        if (rx > reach || rx < -reach || ry > reach || ry < -reach) continue;
-        const able = A.give > 0 || B2.give > 0;
-        const key = A.slot < B2.slot ? A.slot * 256 + B2.slot : B2.slot * 256 + A.slot;
+        if (rx > reach || rx < -reach || ry > reach || ry < -reach || B2.eyes) continue;
+        const key = keyOf(A, B2);
         let P = pairs.get(key);
-        const known = !!P && P.tick === tick - 1 && P.A === A && P.B === B2;
-        const share = able ? shareOf(A, B2) : 0;
+        const known = !!P && P.tick === tick - 1 && P.A === A && P.B === B2 && !A.fresh && !B2.fresh;
+        const share = A.give > 0 || B2.give > 0 ? shareOf(A, B2, key) : 0;
         if (share <= 0) {
-          if (A.eyes || B2.eyes) continue;
           if (!P) pairs.set(key, (P = makePair()));
-          P.A = A; P.B = B2; P.tick = tick; P.tied = true; P.live = false; P.R = 0;
+          P.A = A; P.B = B2; P.tick = tick; P.tied = true; P.live = false; P.side = 0; P.R = 0;
           continue;
         }
         const full = (A.r + B2.r) * share;
         const sx = B2.gx - A.gx, sy = B2.gy - A.gy;
         const wx = B2.vx - A.vx, wy = B2.vy - A.vy, w2 = wx * wx + wy * wy;
-        const mx = rx + sx, my = ry + sy;
-        const h = w2 > 0.25 ? clamp(-(mx * wx + my * wy) / w2, 0, K.ahead) : 0;
-        const far = full + 0.9 * scale;
-        if (mx * mx + my * my > far * far && (mx + wx * h) ** 2 + (my + wy * h) ** 2 > far * far) continue;
+        const h = w2 > 0.25 && K.ahead > 0 ? clamp(-(rx * wx + ry * wy) / w2, 0, K.ahead) : 0;
+        const far = full + 1.1 * scale, qx = rx + wx * h, qy = ry + wy * h;
+        if (rx * rx + ry * ry > far * far && qx * qx + qy * qy > far * far) continue;
         if (!P) pairs.set(key, (P = makePair()));
         P.A = A; P.B = B2; P.tick = tick; P.full = full;
+        const was = known && P.live && !cut;
         const d = between(A, B2, sx, sy);
-        const dx = D3[0], dy = D3[1];
         if (known && P.tied) P.R = Math.min(full, d);
-        else if (known) P.R = P.R < full ? Math.min(full, Math.max(P.R, Math.min(d, full)) + K.rise * scale * dt) : full;
+        else if (known) P.R = P.R < full ? Math.min(full, Math.max(P.R, d) + K.rise * scale * dt) : full;
         else P.R = full;
         P.tied = false;
+        if (!was) P.side = 0;
 
-        // The way out.
-        const hd = hyp(dx, dy), md = hyp(mx, my);
-        let nx = hd > 1e-4 ? dx / hd : 0, ny = hd > 1e-4 ? dy / hd : 0;
-        const trust = smooth(0.05 * scale, 0.6 * full, hd);
-        if (md > 1e-4) { nx = nx * trust + (mx / md) * (1 - trust); ny = ny * trust + (my / md) * (1 - trust); }
-        P.h = 0; P.lead = 0; P.ex = P.ey = 0;
-        if (h > 0.01) {
-          const ex = wx * h, ey = wy * h, e = between(A, B2, sx + ex, sy + ey);
-          if (e < full && e < d) {
-            const w = Math.sqrt(w2), fx = wx / w, fy = wy / w;
-            // Across the way they close, on the side they will pass.
-            let lat = -(D3[0] * 0.5 + (mx + ex) * 0.5) * fy + (D3[1] * 0.5 + (my + ey) * 0.5) * fx;
-            if (known && P.live) { const was = -P.nx * fy + P.ny * fx; if (Math.abs(was) > 0.3 && Math.abs(lat) < 0.6 * full) lat = was; }
-            const side = Math.abs(lat) > 1e-3 ? Math.sign(lat) : A.id < B2.id ? 1 : -1;
-            const kk = smooth(1.5, 5, w / scale) * 0.8;
-            nx += (-fy * side - nx) * kk; ny += (fx * side - ny) * kk;
-            P.h = h; P.ex = ex; P.ey = ey; P.lead = 1 - 0.6 * (h / K.ahead);
-          }
-        }
-        let l = hyp(nx, ny);
-        if (l < 1e-3) {
-          if (known && P.live) { nx = P.nx; ny = P.ny; } else { nx = A.id < B2.id ? 1 : -1; ny = 0; }
-          l = 1;
-        }
-        nx /= l; ny /= l;
-        if (known && P.live && !cut) {
-          // Never through the other man to the far side.
-          const dot = nx * P.nx + ny * P.ny;
-          if (dot < 0.2 && d < full) { nx = P.nx; ny = P.ny; }
-          else {
-            const e = 1 - Math.exp(-dt / 0.04);
-            nx = P.nx + (nx - P.nx) * e; ny = P.ny + (ny - P.ny) * e;
-            l = hyp(nx, ny) || 1; nx /= l; ny /= l;
-          }
-        }
-        P.nx = nx; P.ny = ny;
-        P.live = d < full * 1.15 || P.lead > 0;
         let wa = A.give * B2.mass, wb = B2.give * A.mass;
         // Whoever closes on the ball carrier goes round him.
         if (share === K.chase && A.side !== B2.side) { if (A.ball) wa *= 0.3; else wb *= 0.3; }
         P.sa = wa / (wa + wb);
-        const most = (pre ? K.pre : dead ? K.post : K.most) * scale, solo = (pre ? K.pre : K.alone) * scale;
+        const capA = A.give > 0 ? Math.min(A.lim, B2.give > 0.3 ? most : solo) : 0;
+        const capB = B2.give > 0 ? Math.min(B2.lim, A.give > 0.3 ? most : solo) : 0;
+
+        // The way out, judged where the poses have them.
+        const bare = sx || sy ? between(A, B2, 0, 0) : d;
+        const bx = D3[0], by = D3[1];
+        let ex = B2.rx - A.rx, ey = B2.ry - A.ry;
+        const el = hyp(ex, ey);
+        if (el > full) { ex *= full / el; ey *= full / el; }
+        let nx = bx + rx * 0.5 + ex * K.home, ny = by + ry * 0.5 + ey * K.home;
+        let l = hyp(nx, ny);
+        if (l > 1e-4) { nx /= l; ny /= l; } else { nx = A.id < B2.id ? 1 : -1; ny = 0; }
+
+        P.h = 0; P.lead = 0; P.ex = P.ey = 0;
+        if (h > 0.005) {
+          const fx0 = wx * h, fy0 = wy * h, e = between(A, B2, fx0, fy0);
+          if (e < full * K.lead && e < bare) {
+            const w = Math.sqrt(w2), fx = wx / w, fy = wy / w;
+            // Across the way they close, on the side they will pass.
+            if (!P.side) {
+              const lat = -(D3[0] + qx + ex * K.home) * fy + (D3[1] + qy + ey * K.home) * fx;
+              P.side = Math.abs(lat) > 1e-3 ? Math.sign(lat) : A.id < B2.id ? 1 : -1;
+            }
+            const kk = smooth(1.5, 5, w / scale) * K.aside;
+            nx += (-fy * P.side - nx) * kk; ny += (fx * P.side - ny) * kk;
+            P.h = h; P.ex = fx0; P.ey = fy0; P.lead = K.lead * (1 - 0.5 * (h / K.ahead));
+          }
+        }
+        l = hyp(nx, ny);
+        if (l < 1e-3) { nx = was ? P.nx : 1; ny = was ? P.ny : 0; } else { nx /= l; ny /= l; }
+        if (was) {
+          // Keep to the side taken while it can still be held.
+          const dot = nx * P.nx + ny * P.ny;
+          if (dot < 0.5 && needOf(A, B2, 0, 0, P.nx, P.ny, P.R) > (capA + capB) * 0.9) {
+            // Too far round: swing over to the nearer side.
+            P.side = 0;
+          } else if (dot < 0.5) {
+            const keep = 1 - smooth(-0.2, 0.5, dot);
+            nx += (P.nx - nx) * keep; ny += (P.ny - ny) * keep;
+            l = hyp(nx, ny) || 1; nx /= l; ny /= l;
+          }
+          const cross = P.nx * ny - P.ny * nx, c2 = clamp(P.nx * nx + P.ny * ny, -1, 1);
+          const ang = Math.atan2(cross, c2), lim = K.turn * dt;
+          if (Math.abs(ang) > lim) {
+            const a = ang < 0 ? -lim : lim, ca = Math.cos(a), sa = Math.sin(a);
+            nx = P.nx * ca - P.ny * sa; ny = P.nx * sa + P.ny * ca;
+          }
+        }
+        P.nx = nx; P.ny = ny;
+        P.live = d < full * 1.1 || bare < full || P.lead > 0;
         if (P.live) {
-          if (A.give > 0) A.cap = Math.max(A.cap, B2.give > 0.3 ? most : solo);
-          if (B2.give > 0) B2.cap = Math.max(B2.cap, A.give > 0.3 ? most : solo);
+          if (capA > A.cap) A.cap = capA;
+          if (capB > B2.cap) B2.cap = capB;
         }
         act[na++] = P;
       }
     }
   }
 
-  function limit(M, x, y) {
-    const l = hyp(M[x], M[y]), cap = M.cap;
-    if (l > cap) { const k = l > 1e-6 ? cap / l : 0; M[x] *= k; M[y] *= k; }
+  function push(M, x, y) {
+    M.gx += x; M.gy += y;
+    const l = hyp(M.gx, M.gy);
+    if (l > M.cap) { const k = l > 1e-6 ? M.cap / l : 0; M.gx *= k; M.gy *= k; }
   }
 
   function solve() {
@@ -323,11 +354,9 @@ export function createTrunks() {
         const P = act[i], A = P.A, B2 = P.B;
         if (!P.live) continue;
         const sx = B2.gx - A.gx, sy = B2.gy - A.gy;
-        between(A, B2, sx, sy);
-        let need = clearBy(P.nx, P.ny, P.R);
+        let need = needOf(A, B2, sx, sy, P.nx, P.ny, P.R);
         if (P.lead > 0) {
-          between(A, B2, sx + P.ex, sy + P.ey);
-          const soon = clearBy(P.nx, P.ny, P.R * P.lead);
+          const soon = needOf(A, B2, sx + P.ex, sy + P.ey, P.nx, P.ny, P.R * P.lead);
           if (soon > need) need = soon;
         }
         if (need < 1e-4) continue;
@@ -340,50 +369,59 @@ export function createTrunks() {
           else if (fb < need * (1 - sa) && fa > need * sa) sa = 1 - Math.max(0, fb) / need;
         }
         const px = P.nx * need, py = P.ny * need;
-        if (sa > 0) { A.gx -= px * sa; A.gy -= py * sa; limit(A, "gx", "gy"); }
-        if (sa < 1) { B2.gx += px * (1 - sa); B2.gy += py * (1 - sa); limit(B2, "gx", "gy"); }
+        if (sa > 0) push(A, -px * sa, -py * sa);
+        if (sa < 1) push(B2, px * (1 - sa), py * (1 - sa));
       }
       if (!any) break;
     }
   }
 
-  function follow(M, dt, scale) {
+  // The speed that takes him toward what is wanted.
+  function aim(M, dt, scale) {
     const K = DRAWN;
-    if (!M.gx && !M.gy && !M.ox && !M.oy) { M.wx = M.wy = 0; return; }
-    const steps = Math.max(1, Math.ceil(dt * 60 - 1e-6)), h = dt / steps;
-    const top = (hyp(M.gx, M.gy) > hyp(M.ox, M.oy) ? K.out : Math.max(K.back * 1.5, K.out * 0.6)) * scale, grip = K.accel * scale;
-    for (let i = 0; i < steps; i++) {
-      const ex = M.gx - M.ox, ey = M.gy - M.oy, e = hyp(ex, ey);
-      const want = Math.min(e * K.gain, top, Math.sqrt(1.6 * grip * e)), q = e > 1e-6 ? want / e : 0;
-      let ax = ex * q - M.wx, ay = ey * q - M.wy;
-      const a = hyp(ax, ay), most = grip * h;
-      if (a > most) { ax *= most / a; ay *= most / a; }
-      M.wx += ax; M.wy += ay; M.ox += M.wx * h; M.oy += M.wy * h;
-    }
-    if (!M.gx && !M.gy && hyp(M.ox, M.oy) < 2e-3 && hyp(M.wx, M.wy) < 0.1) M.ox = M.oy = M.wx = M.wy = 0;
+    M.hard = false;
+    const ex = M.gx - M.ox, ey = M.gy - M.oy, e = hyp(ex, ey);
+    if (e < 1e-6) { M.tx = M.ty = 0; return; }
+    const top = (hyp(M.gx, M.gy) > hyp(M.ox, M.oy) - 0.02 * scale ? K.out : Math.max(K.back * 1.5, K.out * 0.5)) * scale;
+    const want = Math.min(e * K.gain, e / dt, top, Math.sqrt(1.5 * K.accel * scale * e));
+    M.tx = (ex / e) * want; M.ty = (ey / e) * want;
   }
 
-  // Whatever the easing left deep inside another body is taken out sooner.
+  // Whatever the easing would leave deep inside another body is taken out sooner.
   function firm(dt, scale) {
-    const K = DRAWN, most = K.rush * scale * dt;
-    for (let i = 0; i < na; i++) {
-      const P = act[i], A = P.A, B2 = P.B;
-      if (!P.live) continue;
-      between(A, B2, B2.ox - A.ox, B2.oy - A.oy);
-      const need = Math.min(most, clearBy(P.nx, P.ny, P.R * K.firm));
+    const K = DRAWN, soon = Math.max(dt, 0.05);
+    for (let it = 0; it < 2; it++) for (let i = 0; i < na; i++) {
+      const P = act[i], A = P.A, B2 = P.B, R = P.R * K.firm;
+      const sx = B2.ox + B2.tx * dt - A.ox - A.tx * dt, sy = B2.oy + B2.ty * dt - A.oy - A.ty * dt;
+      let nx = P.nx, ny = P.ny;
+      const d = between(A, B2, sx, sy);
+      if (d >= R) continue;
+      if (!P.live) { const l = hyp(D3[0], D3[1]); if (l > 1e-4) { nx = D3[0] / l; ny = D3[1] / l; } }
+      const need = clearBy(nx, ny, R);
       if (need < 1e-4) continue;
-      const px = P.nx * need, py = P.ny * need, sa = P.sa;
-      if (sa > 0) shove(A, -px * sa, -py * sa, dt);
-      if (sa < 1) shove(B2, px * (1 - sa), py * (1 - sa), dt);
+      let sa = P.sa;
+      const fa = A.give > 0 ? Math.min(A.lim, Math.max(A.cap, K.most * scale)) - hyp(A.ox, A.oy) : 0;
+      const fb = B2.give > 0 ? Math.min(B2.lim, Math.max(B2.cap, K.most * scale)) - hyp(B2.ox, B2.oy) : 0;
+      // Moving back toward his own spot is always open to him.
+      const oa = A.give > 0 && (fa > 0 || A.ox * nx + A.oy * ny > 0), ob = B2.give > 0 && (fb > 0 || B2.ox * nx + B2.oy * ny < 0);
+      if (!oa && !ob) continue;
+      if (!oa) sa = 0; else if (!ob) sa = 1;
+      const v = Math.min(need / soon, K.rush * scale);
+      if (sa > 0) { A.tx -= nx * v * sa; A.ty -= ny * v * sa; A.hard = true; }
+      if (sa < 1) { B2.tx += nx * v * (1 - sa); B2.ty += ny * v * (1 - sa); B2.hard = true; }
     }
   }
-  function shove(M, x, y) {
-    const ox = M.ox, oy = M.oy;
-    M.ox += x; M.oy += y;
-    const l = hyp(M.ox, M.oy), cap = Math.max(M.cap, hyp(ox, oy));
-    if (l > cap) { M.ox *= cap / l; M.oy *= cap / l; }
-    // Carried on as speed, so that it eases off.
-    M.fx = (M.fx || 0) + M.ox - ox; M.fy = (M.fy || 0) + M.oy - oy;
+
+  function follow(M, dt, scale) {
+    const K = DRAWN;
+    let tx = M.tx, ty = M.ty;
+    const sp = hyp(tx, ty), top = (M.hard ? K.rush : K.out) * scale;
+    if (sp > top) { tx *= top / sp; ty *= top / sp; }
+    let ax = tx - M.wx, ay = ty - M.wy;
+    const a = hyp(ax, ay), most = (M.hard ? K.grip : K.accel) * scale * dt;
+    if (a > most) { ax *= most / a; ay *= most / a; }
+    M.wx += ax; M.wy += ay; M.ox += M.wx * dt; M.oy += M.wy * dt;
+    if (!M.gx && !M.gy && !M.hard && hyp(M.ox, M.oy) < 3e-3 && hyp(M.wx, M.wy) < 0.3 * scale) M.ox = M.oy = M.wx = M.wy = 0;
   }
 
   function place(M) {
@@ -393,6 +431,8 @@ export function createTrunks() {
     const g = m.fk.gp;
     for (let j = 3; j < g.length; j += 3) { g[j] += lx; g[j + 2] += lz; }
     M.lx = lx; M.lz = lz;
+    // Posed on every frame while he is moved.
+    if (m.pace && m.pace.wary < 0.3) m.pace.wary = 0.3;
   }
 
   return {
@@ -407,46 +447,40 @@ export function createTrunks() {
       if (all.size > 200) { all.clear(); pairs.clear(); }
       tick++;
       const scale = Math.max(1, v.scale || 1), K = DRAWN;
-      if (dead) after = cut ? v.deadFor || 0 : after + dt; else after = 0;
-      const t = (lastT = (s.t || 0) + lead);
       n = 0;
+      tied.clear();
       for (let i = 0; i < list.length; i++) men[n++] = read(list[i], s, dt, cut, pre, dead);
-      ties(s, t, pre, dead);
+      ties(s, (s.t || 0) + lead, pre, dead);
       if (cut || dt > 0) {
         for (let i = 0; i < n; i++) {
           const M = men[i];
           M.cap = 0;
           // Drift home.
-          const l = hyp(M.gx, M.gy);
+          const l = (M.rest = hyp(M.gx, M.gy));
           if (l > 0) {
             const rate = (M.give > 0 ? K.back : K.back * 1.6) * scale * (dead ? 0.6 : 1);
             const q = Math.max(0, l - Math.min(rate, l * 6 + 0.15) * dt) / l;
             M.gx *= q; M.gy *= q;
             if (l * q < 1e-3) M.gx = M.gy = 0;
           }
-          M.rest = l;
         }
         gather(dt, cut, pre, dead, scale);
         for (let i = 0; i < n; i++) {
           const M = men[i];
           // A cap that falls lets him back gently.
-          const cap = Math.min(M.cap, M.lim);
-          M.cap = M.give > 0 ? Math.max(cap, cut ? 0 : Math.min(hyp(M.gx, M.gy), Math.max(cap, M.rest - K.back * 2 * scale * dt))) : hyp(M.gx, M.gy);
+          M.cap = M.give > 0 ? Math.max(M.cap, Math.min(hyp(M.gx, M.gy), M.rest - K.back * scale * dt)) : hyp(M.gx, M.gy);
         }
         solve();
         for (let i = 0; i < n; i++) {
           const M = men[i];
-          if (cut || M.m.cut) { M.ox = M.gx; M.oy = M.gy; M.wx = M.wy = 0; } else follow(M, dt, scale);
+          if (M.fresh) { M.ox = M.gx; M.oy = M.gy; M.wx = M.wy = M.tx = M.ty = 0; M.hard = false; } else aim(M, dt, scale);
         }
-        if (!cut && dt > 0) {
+        if (!cut) {
           firm(dt, scale);
           for (let i = 0; i < n; i++) {
             const M = men[i];
-            if (!M.fx && !M.fy) continue;
-            M.wx += (M.fx / dt) * 0.5; M.wy += (M.fy / dt) * 0.5;
-            const sp = hyp(M.wx, M.wy), top = K.rush * scale;
-            if (sp > top) { M.wx *= top / sp; M.wy *= top / sp; }
-            M.fx = M.fy = 0;
+            if (M.fresh || (!M.hard && !M.gx && !M.gy && !M.ox && !M.oy && !M.wx && !M.wy)) continue;
+            follow(M, dt, scale);
           }
         }
       }
