@@ -6,16 +6,16 @@
 // from his middle, all in yards.
 export const BULK = {
   QB: { mass: 101, r: 0.32, tall: 2.06, reach: 2.9, arm: 0.85 },
-  RB: { mass: 97, r: 0.31, tall: 1.98, reach: 2.8, arm: 0.82 },
-  FB: { mass: 110, r: 0.33, tall: 2.02, reach: 2.8, arm: 0.84 },
-  WR: { mass: 91, r: 0.3, tall: 2.04, reach: 3.0, arm: 0.88 },
-  TE: { mass: 114, r: 0.34, tall: 2.12, reach: 3.1, arm: 0.92 },
-  OL: { mass: 142, r: 0.37, tall: 2.12, reach: 2.9, arm: 0.9 },
-  DL: { mass: 138, r: 0.37, tall: 2.1, reach: 3.0, arm: 0.92 },
-  EDGE: { mass: 118, r: 0.34, tall: 2.1, reach: 3.05, arm: 0.92 },
-  LB: { mass: 108, r: 0.33, tall: 2.06, reach: 2.95, arm: 0.88 },
-  CB: { mass: 88, r: 0.3, tall: 2.0, reach: 2.85, arm: 0.86 },
-  S: { mass: 93, r: 0.3, tall: 2.02, reach: 2.9, arm: 0.86 },
+  RB: { mass: 97, r: 0.32, tall: 1.98, reach: 2.8, arm: 0.82 },
+  FB: { mass: 110, r: 0.34, tall: 2.02, reach: 2.8, arm: 0.84 },
+  WR: { mass: 91, r: 0.31, tall: 2.04, reach: 3.0, arm: 0.88 },
+  TE: { mass: 114, r: 0.35, tall: 2.12, reach: 3.1, arm: 0.92 },
+  OL: { mass: 142, r: 0.4, tall: 2.12, reach: 2.9, arm: 0.9 },
+  DL: { mass: 138, r: 0.4, tall: 2.1, reach: 3.0, arm: 0.92 },
+  EDGE: { mass: 118, r: 0.37, tall: 2.1, reach: 3.05, arm: 0.92 },
+  LB: { mass: 108, r: 0.34, tall: 2.06, reach: 2.95, arm: 0.88 },
+  CB: { mass: 88, r: 0.31, tall: 2.0, reach: 2.85, arm: 0.86 },
+  S: { mass: 93, r: 0.31, tall: 2.02, reach: 2.9, arm: 0.86 },
 };
 
 export const bulkOf = (p) => BULK[p && p.pos] || BULK.WR;
@@ -103,4 +103,11 @@ export function carryLaneAt(s, id, t = s.t) {
   if (!L) return null;
   for (let i = L.length - 1; i >= 0; i--) if (L[i].id === id && L[i].t0 <= t) return L[i];
   return null;
+}
+
+// The second blocker in fight `f` at `t`, or null.
+export function fightHelpAt(f, t) {
+  if (!f || !f.help) return null;
+  if (f.helpT0 !== undefined && t < f.helpT0) return null;
+  return f.helpT1 != null && t > f.helpT1 ? null : f.help;
 }

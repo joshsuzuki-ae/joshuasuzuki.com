@@ -27,6 +27,7 @@
 //               to a throw that waited for the ride), settle { t0, t1, dy },
 //               ran (when the box read him running a kept shovel), ... }.
 
+import { solidLanes, openLane } from "./solid-scramble.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "./field.js";
@@ -38,6 +39,7 @@ import { throwFeel } from "./ball.js";
 import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
+import { planLine, lineFoe, lineMan } from "./line-engine.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -240,6 +242,7 @@ export function planRpo(state) {
       m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
     }
   }
+  planLine(state);
 }
 
 // The quarterback's short step with the run before the mesh.
@@ -543,7 +546,11 @@ export function rpoKeepStep(state, qb, mv, own, dt) {
   }
   qb.faceTarget = null;
   if (!x && !y) return brake(qb, dt, K.brake);
-  if ((since < K.lead || own) && qb.y < state.los + 2) {
+  if ((since < K.lead || own) && solidLanes(state)) {
+    const w = openLane(state, x, y, true);
+    x = w.x;
+    y = w.y;
+  } else if ((since < K.lead || own) && qb.y < state.los + 2) {
     const w = round(state, qb, x, y, side);
     x = w.x;
     y = w.y;
@@ -592,6 +599,7 @@ function round(state, p, x, y, out) {
 // the backfield. False leaves him to rush.js.
 export function rpoLine(state, b, dt) {
   const P = state.rpoRun;
+  if (P.front && lineMan(state, b, dt)) return true;
   if (P.fam !== "option") return holdOff(state, b, dt);
   if (b.pos === "RB" || !b.block || state.phase !== "live") return false;
   const L = RPO.line;
@@ -1173,6 +1181,7 @@ function defend(state, d, dt) {
   const t = state.t;
   const mesh = state.drop.mesh;
   const live = state.phase === "live" && state.ball.state === "held";
+  if (P.front && d.rush && !(live && state.qbPulled && P.fam === "shovel" && downhill(state, d, dt)) && lineFoe(state, d, dt)) return true;
   if (P.fam === "shovel") {
     const S = RPO.shovel;
     const side = P.flipSide || 1;

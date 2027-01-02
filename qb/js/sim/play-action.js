@@ -519,7 +519,7 @@ function hardStart(rb, most) {
 }
 
 // Lays the back's path through the mesh.
-function layBack(state, rb, F, R, gap, deg, routes, same) {
+function layBack(state, rb, F, R, gap, deg, routes, same, aim = null) {
   const c = state.dropPlan.legs[0].curve;
   const im = Math.round(F.t / H);
   const tm = im * H;
@@ -651,7 +651,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   const g = { x: mx, y: my, vx: ux * vend, vy: uy * vend, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null };
   OPTS.cruise = drives ? rb.attrs.speed : Math.max(6.5, vend);
   if (routes) {
-    const w = dips ? { x: mx + s * 6, y: my + 4.5 } : sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : pickUp(rb.route.pts, mx, my);
+    const w = dips ? { x: mx + s * 6, y: my + 4.5 } : sweeps ? { x: mx + ux * 5, y: my + uy * 5 } : aim || pickUp(rb.route.pts, mx, my);
     for (let i = 1; i * H <= PA.intoMost + 1e-6; i++) {
       const dx = w.x - g.x;
       const dy = w.y - g.y;
@@ -699,7 +699,7 @@ function layBack(state, rb, F, R, gap, deg, routes, same) {
   return { xs, ys, go: (im - n) * H, out: (xs.length - 1) * H, mx, my, g, near };
 }
 
-function planBack(state, F, o) {
+function planBack(state, F, o, lanes) {
   const rb = state.byId[F.rb];
   const a = state.qbStart;
   const beside = a.y - rb.y < 1.5 && Math.abs(rb.x - a.x) > 0.6;
@@ -716,9 +716,12 @@ function planBack(state, F, o) {
     deg = rb.route.key === "wheel" ? PA.sweepDeg : clamp(lerp(deg, to, rb.route.vertical ? 0.8 : 0.5), 15, 60);
   }
   const same = beside && !F.cross;
-  let L = layBack(state, rb, F, R, PA.gap, deg, routes, same);
+  // Through the mesh toward the gap he will leave by.
+  const aim = lanes && routes ? lanes.aim(rb, F, beside) : null;
+  if (aim && !beside) deg = clamp(atan2((aim.x - F.qb.x) * F.side - PA.gap, aim.y - F.qb.y) / DEG, 5, 65);
+  let L = layBack(state, rb, F, R, PA.gap, deg, routes, same, aim);
   for (let i = 1; i <= 4 && L.near < PA.clear; i++) {
-    const M = layBack(state, rb, F, R, PA.gap + 0.03 * i, deg + (F.cross ? -6 : 6) * i, routes, same);
+    const M = layBack(state, rb, F, R, PA.gap + 0.03 * i, deg + (F.cross ? -6 : 6) * i, routes, same, aim);
     if (M.near > L.near) L = M;
   }
   F.go = r3(L.go);
@@ -735,7 +738,7 @@ function planBack(state, F, o) {
     m.x = L.mx;
     m.y = L.my;
   }
-  if (routes) planFrom(state, rb, F, o);
+  if (routes) planFrom(state, rb, F, o, lanes);
 }
 
 // Runs `fn` with the back standing where the fake leaves him.
@@ -781,7 +784,7 @@ function layWheel(state, rb, F, run) {
 }
 
 // The route from where the fake leaves him, its breaks on the snap's clock.
-function planFrom(state, rb, F, o) {
+function planFrom(state, rb, F, o, lanes) {
   atExit(rb, F, () => {
     planRoute(state, rb, o);
     const run = rb.route.run;
@@ -789,6 +792,7 @@ function planFrom(state, rb, F, o) {
     rb.startAt = F.go;
     run.now = F.out;
     relayRoute(rb);
+    if (lanes) lanes.lay(rb, F);
     run.now = 0;
     notBefore(run, F);
   });
@@ -810,13 +814,14 @@ function spaceFrom(state, F) {
 }
 
 // Sets up the back's fake, spaces the routes and plans the linebackers'
-// bites, after the bodies are planned.
-export function planPlayAction(state) {
+// bites, after the bodies are planned. `lanes` (fake-lane.js) finds the
+// back a way out through the line.
+export function planPlayAction(state, lanes = null) {
   const F = state.playAction;
   if (!F) return;
   const o = F.held || null;
   delete F.held;
-  if (F.rb) planBack(state, F, o);
+  if (F.rb) planBack(state, F, o, lanes);
   spaceFrom(state, F);
   planBites(state, F);
   planFakeCover(state);
