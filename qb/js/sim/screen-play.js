@@ -674,7 +674,9 @@ export function holdBlock(state, b, d, focus, dt) {
   const gap = sb.gap || K.gap;
   // Between the two, worked round from the side he took him on. A carrier
   // running by doesn't spin the pair round.
-  const to = clamp(angleDiff(sb.side0, atan2(focus.y - d.y, focus.x - d.x)), -K.swingMost, K.swingMost);
+  let to = clamp(angleDiff(sb.side0, atan2(focus.y - d.y, focus.x - d.x)), -K.swingMost, K.swingMost);
+  // With the carrier close he stays on the side he has.
+  if (sb.sealWay && spaced(state) && state.phase === "yac" && hypot(focus.x - d.x, focus.y - d.y) < 3.5) to = angleDiff(sb.side0, sb.side);
   const now = angleDiff(sb.side0, sb.side);
   sb.side = sb.side0 + now + clamp(to - now, -K.swing * dt, K.swing * dt);
   let px = (d.x + cos(sb.side) * gap - b.x) * 4;

@@ -55,7 +55,8 @@ export const SCREEN_SPACE = {
   round: 1.5,
 
   // A held pair works off the carrier's path.
-  seal: 1.6, // yd/s sideways
+  seal: 2.2, // yd/s sideways
+  sealGive: 1.5, // and upfield when he is right on them
   sealIn: 2.6, // yards from that path within which it does
   sealKeep: 0.6, // share of the fight toward the ball left
 
@@ -75,6 +76,8 @@ export const SCREEN_SPACE = {
   outFor: 1.6,
   edge: 2.5,
   swing: 3.2, // radians a second his chosen way moves
+  near: 1.3, // yards from a body within which he bends off it at once
+  nearPush: 1.6,
   dodge: 0.5, // share of his gathering left while he has open grass to go to
 
   // Winning back what giving way costs.
@@ -428,23 +431,34 @@ export function spareAim(state, b, focus, carrier, top) {
 }
 
 // The velocity a held pair works at once the ball is caught: off the
-// carrier's path, to the side the defender is on.
+// carrier's path, to the side the pair is on.
 export function sealAim(state, b, d, carrier, wx, wy, out) {
   const sb = b.screenBlock;
+  const way = carrier.carry && carrier.carry.way != null ? carrier.carry.way : 0;
   const v = hypot(carrier.vx, carrier.vy);
-  const ux = v > 1.5 ? carrier.vx / v : 0;
-  const uy = v > 1.5 ? carrier.vy / v : 1;
+  let ux = sin(way);
+  let uy = cos(way);
+  if (v > 1.5) {
+    ux = lerp(ux, carrier.vx / v, 0.6);
+    uy = lerp(uy, carrier.vy / v, 0.6);
+    const l = hypot(ux, uy) || 1;
+    ux /= l;
+    uy /= l;
+  }
   const mx = (b.x + d.x) / 2 - carrier.x;
   const my = (b.y + d.y) / 2 - carrier.y;
   const along = mx * ux + my * uy;
   const off = mx * -uy + my * ux;
   out.x = wx * G.sealKeep;
   out.y = wy * G.sealKeep;
-  if (along < -1 || along > 8 || Math.abs(off) > G.sealIn + 1) return out;
-  if (!sb.sealWay || Math.abs(off) > 1.5) sb.sealWay = Math.abs(off) > 0.3 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
-  const w = clamp((G.sealIn + 1 - Math.abs(off)) / 1.5, 0, 1);
-  out.x = lerp(out.x, -uy * sb.sealWay * G.seal + ux * 0.3, w);
-  out.y = lerp(out.y, ux * sb.sealWay * G.seal + uy * 0.3, w);
+  if (along < -1.2 || along > 9 || Math.abs(off) > G.sealIn + 1.5) return out;
+  // Once chosen the side holds unless the pair is plainly on the other.
+  if (!sb.sealWay || sb.sealWay * off < -1.2) sb.sealWay = Math.abs(off) > 0.4 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
+  const w = clamp((G.sealIn + 1.5 - Math.abs(off)) / 1.5, 0, 1) * clamp((9 - along) / 3, 0, 1);
+  // Close in front of him the pair gives ground upfield as it clears.
+  const give = clamp((3.5 - along) / 2.5, 0, 1) * clamp(1.5 - Math.abs(off), 0, 1) * G.sealGive;
+  out.x = lerp(out.x, -uy * sb.sealWay * G.seal + ux * give, w);
+  out.y = lerp(out.y, ux * sb.sealWay * G.seal + uy * give, w);
   return out;
 }
 
@@ -480,7 +494,7 @@ function laneCost(state, c, ang, v) {
       const g = hypot(px - cx, py - cy);
       const want = o.foe ? G.foe : G.body + o.r;
       if (g < want) {
-        const k = ((want - g) / want) * (1.25 - s * 0.15);
+        const k = o.foe ? ((want - g) / want) * (1.25 - s * 0.15) : Math.min(1, ((want - g) / want) * 2) * (1.25 - s * 0.15);
         if (k > worst) worst = k;
       }
     }
@@ -557,8 +571,33 @@ export function carryWay(state, c, ux, uy, chasers, dt) {
     }
   }
   k.way += clamp(k.pick - k.way, -G.swing * dt, G.swing * dt);
-  WAY.x = sin(k.way);
-  WAY.y = cos(k.way);
+  let hx = sin(k.way);
+  let hy = cos(k.way);
+  // A body right in front of him: he bends off its nearer side.
+  let bend = 0;
+  for (let i = 0; i < state.offense.length + chasers.length; i++) {
+    const p = i < state.offense.length ? state.offense[i] : chasers[i - state.offense.length];
+    if (p === c || (p.side !== c.side && !(p.blockedUntil > state.t))) continue;
+    const dx = p.x + p.vx * 0.25 - c.x;
+    const dy = p.y + p.vy * 0.25 - c.y;
+    if (dx > 3 || dx < -3 || dy > 3 || dy < -1) continue;
+    const along = dx * hx + dy * hy;
+    if (along < -0.2 || along > 3) continue;
+    const off = dx * -hy + dy * hx;
+    if (Math.abs(off) > G.near) continue;
+    const sgn = Math.abs(off) > 0.15 ? -Math.sign(off) : k.bendBy === p.id ? k.bendWay : hx * sc.side > 0 ? -sc.side : sc.side;
+    k.bendBy = p.id;
+    k.bendWay = sgn;
+    bend += sgn * (1 - Math.abs(off) / G.near) * clamp((3 - along) / 1.5, 0, 1);
+  }
+  k.bend = (k.bend || 0) + clamp(clamp(bend, -1, 1) - (k.bend || 0), -5 * dt, 5 * dt);
+  const push = k.bend * G.nearPush;
+  const nx = hx - hy * push;
+  hy = Math.max(0.25, hy + hx * push);
+  hx = nx;
+  const l = hypot(hx, hy);
+  WAY.x = hx / l;
+  WAY.y = hy / l;
   WAY.open = k.open;
   return WAY;
 }
