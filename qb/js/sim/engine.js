@@ -3759,9 +3759,9 @@ function pocketSteer(state) {
 function runLane(state) {
   const qb = state.qb;
   // A designed boot keeps rolling its way until he's turned the corner.
-  if (state.drop.boot && !state.scramble) return solidLanes(state) ? openLane(state, state.bootSide * 0.4, 1, true) : { x: state.bootSide * 0.4, y: 1, sprint: true };
-  if (qb.y < state.los && solidLanes(state)) return openLane(state, 0, 1, false, state.escapeDir || 0);
+  if (state.drop.boot && !state.scramble) return solidLanes(state) ? bendLane(state, { x: state.bootSide * 0.4, y: 1, sprint: true }) : { x: state.bootSide * 0.4, y: 1, sprint: true };
   if (qb.y < state.los && state.physics === 2 && state.escapeDir && !state.free) return bentLane(state);
+  if (qb.y < state.los && solidLanes(state)) return openLane(state);
   if (qb.y < state.los) {
     const ahead = Math.max(3, state.los + 1.5 - qb.y);
     const lane = (dx) => {
@@ -3801,7 +3801,7 @@ function runLane(state) {
   if (qb.x < 2.5) ux = Math.max(ux, 0.2);
   if (qb.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
   const way = { x: clamp(ux, -1.2, 1.2), y: Math.max(uy, 0.3), sprint: true };
-  return (solidLanes(state) && bendLane(state, way.x, way.y)) || way;
+  return solidLanes(state) ? bendLane(state, way) : way;
 }
 
 // ---------------------------------------------------------------- throws
@@ -4820,7 +4820,7 @@ function updateQb(state, dt) {
   }
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
   if (state.optionKeep && !state.rpoRun && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
-  if (state.optionKeep && !state.rpoRun && !mv.manual && (mv.x || mv.y) && solidLanes(state)) mv = openLane(state, mv.x, mv.y, true);
+  if (state.optionKeep && !state.rpoRun && !mv.manual && (mv.x || mv.y) && solidLanes(state)) mv = bendLane(state, mv);
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
   const tackleBox = 2 * LINE_SPLIT + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
