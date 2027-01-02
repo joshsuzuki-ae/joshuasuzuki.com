@@ -261,7 +261,7 @@ export default function create() {
         // side and clear of his partner's shoulder.
         o.track += mateOpen(W.s && W.s.qb, R.foe.x, R.foe.y, sd);
         const vx = Math.cos(o.track), vy = Math.sin(o.track);
-        mateSpot(mateTurn(o.M, R.foe.p.id, t), -(ax - fx) * vy + (ay - fy) * vx, (ax - fx) * vx + (ay - fy) * vy, sd, k, SPOT);
+        mateSpot(mateTurn(o.M, R.foe.p.id, t, W.s), -(ax - fx) * vy + (ay - fy) * vx, (ax - fx) * vx + (ay - fy) * vy, sd, k, SPOT);
         tx = fx + vx * SPOT[0] - vy * SPOT[1]; ty = fy + vy * SPOT[0] + vx * SPOT[1];
       }
       // The hips ride a little behind his spot.
