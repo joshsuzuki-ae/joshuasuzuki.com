@@ -685,14 +685,19 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   // Working off toward the side he'll win on.
   if (!two && m.until && age > m.until - 0.5 && run) vx += (q.rush ? q.rush.winSide : Math.sign(run.rb.x - q.x) || 1) * 0.8;
   // The hole opens for the carrier.
+  let acc = age < 0.5 ? (q.vy < -1.5 ? 11 : 8) : 5;
   if (run) {
     let c = clearOf(q, run, 1.5);
     if (run.part) c = run.part(d, q, c);
-    if (c.own) { vx *= 1 - c.own; vy *= 1 - c.own; }
+    if (c.own) {
+      vx *= 1 - c.own;
+      vy *= 1 - c.ownY;
+      acc = Math.max(acc, 8);
+    }
     vx += c.x * 3;
     vy += c.y * 3;
   }
-  ease(q, vx, vy, dt, age < 0.5 ? (q.vy < -1.5 ? 11 : 8) : 5);
+  ease(q, vx, vy, dt, acc);
   face(q, state.byId[m.id]);
   if (q.rush) q.rush.engagedT += dt;
 }

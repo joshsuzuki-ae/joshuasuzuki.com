@@ -51,7 +51,10 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
   let piles = 0;
   withSet(LANES, { crowd: [1, 1] }, () => {
     for (let i = 0; i < 9; i++) {
-      const { s, rb, track, gap } = carry(i, 4);
+      let room = null;
+      const { s, rb, track, gap } = carry(i, 4, (st) => {
+        if (room === null && st.runWay.hits) room = roomBeside(st, st.byId[st.runWay.hitId]);
+      });
       assert.ok(s.carryLanes.length > 0);
       for (const l of s.carryLanes) {
         assert.equal(l.id, rb.id);
@@ -72,9 +75,33 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
       assert.ok(low < track[Math.max(0, k - 1)].v * 0.9, "the hit slows him");
       assert.ok(low > 1, "without stopping him");
       assert.ok(Math.abs(track[k].off - track[Math.max(0, k - 30)].off) < 0.5, "the hole shut on him; he did not veer into it");
+      assert.ok(room < 3, `${room} yd of room beside the man he hit`);
     }
   });
   assert.ok(piles >= 3, `${piles} piles`);
+});
+
+// Yards to the next body on the wider side of p.
+function roomBeside(s, p) {
+  let l = 9;
+  let r = 9;
+  for (const o of [...s.offense, ...s.defense]) {
+    if (o === p || o === s.byRole.rb || o === s.qb || o.y < p.y - 1.5 || o.y > p.y + 2.5 || Math.abs(o.x - p.x) < 0.3) continue;
+    if (o.x < p.x) l = Math.min(l, p.x - o.x);
+    else r = Math.min(r, o.x - p.x);
+  }
+  return Math.max(l, r);
+}
+
+test("with an open way beside every block, the back takes one", () => {
+  withSet(LANES, { crowd: [1, 1], stuck: 9, wide: 0, tight: 0 }, () => {
+    for (let i = 0; i < 3; i++) {
+      const { s, rb } = carry(i, 4);
+      assert.ok(!s.bumps.some((r) => r.kind === "pile" && r.side));
+      assert.ok(s.carryLanes.every((l) => !l.closed));
+      assert.ok(Math.abs(rb.y - (s.los + 4)) < 0.06);
+    }
+  });
 });
 
 test("when his tackler is held up, another man brings the back down promptly", () => {

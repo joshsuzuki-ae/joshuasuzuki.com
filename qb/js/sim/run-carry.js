@@ -3,7 +3,7 @@
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
 import { solidStep } from "./solid.js";
-import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
+import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, spared, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
 import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
@@ -581,7 +581,7 @@ export function createCarry(state, run) {
     // A man well short of the spot has to run him down: the quickest do.
     if (depth > 8 && ahead < -3) w += 2 + Math.max(0, 10.2 - q.attrs.speed) * 4;
     w += read(d);
-    if (lanesOn(state) && depth < 12) w += inTheWay(state, q, c.x, c.y) * LANES.traffic;
+    if (lanesOn(state) && depth < 12) w += inTheWay(state, q, c.x, c.y) * LANES.traffic + spared(R.lane.read, d);
     if (d.meets) w += 2;
     else if (d.role === "spill") w += 1.5;
     return w + g.range(0, 0.5);
