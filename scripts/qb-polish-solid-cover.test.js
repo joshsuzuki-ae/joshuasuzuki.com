@@ -443,32 +443,3 @@ test("in a scramble too a free teammate makes the room for a man defender", () =
   M[d.id].chase = s.t;
   assert.ok(!coverRule(s, d, o, "play", createPair()), "not once he has left his man to chase");
 });
-
-test("a man defender gets through a slant crossing him near the line", () => {
-  const worst = (on) => {
-    RIGHT_OF_WAY.on = on;
-    try {
-      let sum = 0;
-      for (const seed of [107, 108, 109, 110, 111, 112]) {
-        const s = createSnap({ seed, knobs: { ...KNOBS, rushTime: 50 }, los: 35, ballX: HASH_RIGHT, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" });
-        command(s, { type: "snap" });
-        const r = s.receivers.find((q) => q.route && q.route.key === "flat");
-        const d = s.defense.find((q) => q.ai && q.ai.assign && q.ai.assign.t === "man" && q.ai.assign.targetId === r.id);
-        until(s, 1.5);
-        if (on && seed === 107) {
-          const give = pairOf(s, d, s.byId.o_Z).give;
-          assert.ok(give > 0.75 && give < 0.8, `the defender takes ${give}`);
-        }
-        let far = 0;
-        until(s, 3, () => (far = Math.max(far, dist(d, r))));
-        sum += far;
-      }
-      return sum / 6;
-    } finally {
-      RIGHT_OF_WAY.on = true;
-    }
-  };
-  const now = worst(true);
-  const was = worst(false);
-  assert.ok(now < 4.5 && now < was - 1.5, `fell ${now} yd behind against ${was}`);
-});

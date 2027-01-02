@@ -26,12 +26,11 @@ export const COVER_RULES = {
   plaster: true, // whether a man defender rides his own man's hip in a scramble too
 };
 
-// Who gives way when a man defender crosses someone else before the throw.
+// A man defender crossing a teammate who has no man of his own, before the
+// throw. Any share at all starts a detour that takes him off his man.
 export const RIGHT_OF_WAY = {
   on: true,
-  mate: 0, // share of a correction he takes against a teammate with no man of his own
-  cross: 0.78, // and against another receiver crossing him near the line
-  shallow: 6, // yards past the line that such a crossing is shared
+  give: 0, // share of a correction the man defender takes
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -216,14 +215,14 @@ function scrambleMates(state, a, b, out) {
   if (!D || D.awake === null || a.side !== "D" || !loose(state, D, a) || !loose(state, D, b)) return false;
   const A = stays(state, a);
   if (A === stays(state, b)) return false;
-  out.give = A ? RIGHT_OF_WAY.mate : 1 - RIGHT_OF_WAY.mate;
+  out.give = A ? RIGHT_OF_WAY.give : 1 - RIGHT_OF_WAY.give;
   return true;
 }
 
 // The same before the scramble.
 function mates(A, B) {
-  if (A.job === JOB.man && B.job < JOB.man) return RIGHT_OF_WAY.mate;
-  if (B.job === JOB.man && A.job < JOB.man) return 1 - RIGHT_OF_WAY.mate;
+  if (A.job === JOB.man && B.job < JOB.man) return RIGHT_OF_WAY.give;
+  if (B.job === JOB.man && A.job < JOB.man) return 1 - RIGHT_OF_WAY.give;
   return -1;
 }
 
@@ -296,10 +295,6 @@ export function coverRule(state, a, b, how, out) {
     give = K.giveHip;
     if (keepsOff(state, d, r)) out.avoid = false;
     if (J && J.end >= 0 && state.t - J.end < K.after) out.kind = "";
-  } else if (!air && R.job === JOB.man && RIGHT_OF_WAY.on && r.status === "route" && r.y - state.los < RIGHT_OF_WAY.shallow) {
-    // Near the line a crossing receiver bends a little too. Left with all
-    // of it, the defender is run over and loses his man.
-    give = RIGHT_OF_WAY.cross;
   }
   out.give = A ? give : 1 - give;
   return true;
