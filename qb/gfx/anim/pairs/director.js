@@ -27,7 +27,7 @@ import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
-import { createCover } from "./cover/hold.js";
+import { createCover, letGo } from "./cover/hold.js";
 import { FILL, stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -352,7 +352,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   }) : null;
   let look = null, showing = null;
   const covers = cover && runBlocks && extras ? createCover() : null;
-  const host = covers && { age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; }, skip: (id) => !released(id) || loose.has(id) || (!!look && !look(id)) };
+  const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; }, skip: (id) => !released(id) || loose.has(id) || (!!look && !look(id)) };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -648,7 +648,10 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (extras) for (const [k, o] of [...pairs]) if (o.kind === "block" && o.b.down > 0) drop(k, o, []);
     for (const [id, L] of loose) stepLoose(id, L);
     for (const [k, o] of pairs) {
-      if (o.kind === "block" && !now.has(k)) o.c.end(o.prox ? "release" : blockOutcome(s, o.a, o.b));
+      if (o.kind === "block" && !now.has(k)) {
+        if (covers && !o.c.outcome && o.c.ease) letGo(s, o);
+        o.c.end(o.prox ? "release" : blockOutcome(s, o.a, o.b));
+      }
       let exit = (o.c.leaving || o.c.soon) && get ? [own(o.a.id), own(o.b.id)] : null;
       // A blocker still in protection is handed on into his set.
       const into = exit && watch && o.kind === "block" && o.c.kept && exit[0] && exit[1] ? watch.exitFor(o) : null;
@@ -659,7 +662,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
       if (exit && o.c.leaving) o.went = exit.map((P) => P.twin());
       const c = o.c;
-      const held1 = o.cover && !c.outcome ? covers.spots(o.cover, man(o.a), man(o.b)) : null;
+      const held1 = o.cover ? covers.spots(o.cover, man(o.a), man(o.b), !!c.outcome) : null;
       if (held1) c.step(held1.A, held1.B, exit);
       else c.step(man(o.a), man(o.b), exit);
       o.n++;

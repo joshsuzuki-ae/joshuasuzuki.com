@@ -68,11 +68,31 @@ test("after the throw pairs hold on and let go one at a time, but not a defender
   assert.ok(ends.o_LT < 3.1, `let the runner go at ${ends.o_LT}`);
 });
 
-test("a lineman near the carrier picks up a free defender, never one about to tackle", () => {
-  const run = (more) => {
+test("a held pair lets go once it moves off together or the defender is driven backward", () => {
+  const held = (vx, vy) => {
+    const s = field(), C = M.hold.createCover(), host = { age: () => 1 };
+    C.step(s, locked(s), host);
+    Object.assign(s, { phase: "air", throwInfo: { t: 2 } });
+    s.ball.target = { x: 30, y: 70 };
+    let n = 0;
+    for (let i = 0; i < 90; i++) {
+      s.t += DT;
+      if (s.t >= 2.7) for (const d of s.defense) d.rush.phase = "free";
+      if (s.t > 2.8) for (const p of [...s.offense.slice(1, 5), ...s.defense]) { p.vx = vx; p.vy = vy; p.x += vx * DT; p.y += vy * DT; }
+      n = C.step(s, locked(s), host).length;
+    }
+    return n;
+  };
+  assert.ok(held(0.3, 0) >= 2);
+  assert.equal(held(3, 0), 0);
+  assert.equal(held(0, 2), 0);
+});
+
+test("a lineman near the carrier picks up a free defender from the front, never one about to tackle", () => {
+  const run = (more, def = {}) => {
     const s = field({ phase: "yac", carrier: "o_X", throwInfo: { t: 1 }, blocks: [], ...more });
     for (const d of s.defense) { d.rush.phase = "free"; d.y += 20; }
-    Object.assign(s.byId.o_RT, { x: 28, y: 43 }); Object.assign(s.byId.d_RE, { x: 27.5, y: 44 });
+    Object.assign(s.byId.o_RT, { x: 28, y: 43 }); Object.assign(s.byId.d_RE, { x: 27.5, y: 44, ...def });
     const C = M.hold.createCover();
     let got = [];
     for (let i = 0; i < 20; i++) { s.t += DT; got = C.step(s, [], {}); }
@@ -82,6 +102,8 @@ test("a lineman near the carrier picks up a free defender, never one about to ta
   assert.equal(got.length, 1);
   assert.equal(got[0].cover.why, "pick");
   assert.equal(run({ breakdowns: [{ id: "d_RE", t0: 1.5, t1: 4 }] }).length, 0);
+  assert.equal(run({}, { facing: 1.57 }).length, 0, "not from behind");
+  assert.equal(run({}, { vy: 4, facing: 1.57 }).length, 0, "not one running off");
 });
 
 test("free linemen reach for a free defender and lead a screen in a blocking posture", () => {

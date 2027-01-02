@@ -73,6 +73,11 @@ export function inReach(W, it, vx, vy, was, k = 1) {
     // Gone by behind him at pace.
     const v = hyp(vx, vy);
     if (v > 2.5 && (dx * vx + dy * vy) / ((g * v) || 1) < (mine ? -0.6 : -0.3)) continue;
+    // Not at the back of one running away from him.
+    if (W.given && W.seen && !mine) {
+      const fx = vxOf(f) / k, fy = vyOf(f) / k, fv = hyp(fx, fy);
+      if (fv > 2 && (dx * fx + dy * fy) / ((g * fv) || 1) > 0.4) continue;
+    }
     if (W.given && W.seen && hyp(f.x - W.cx, f.y - W.cy) < 1.8) continue;
     if (tackling(s, q.id, W.t)) continue;
     // One free man to each defender: the nearest.

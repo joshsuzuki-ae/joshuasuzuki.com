@@ -9,6 +9,12 @@ export const soon = (p, q, h) => hyp(q.x - p.x + ((q.vx || 0) - (p.vx || 0)) * h
 // Yards a second `q` moves away from `p`.
 export const parting = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, g = hyp(dx, dy) || 1; return (((q.vx || 0) - (p.vx || 0)) * dx + ((q.vy || 0) - (p.vy || 0)) * dy) / g; };
 
+// Cosine of the angle between the way `p` faces and the way to `q`.
+export const faces = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, g = hyp(dx, dy) || 1; return Number.isFinite(p.facing) ? (Math.cos(p.facing) * dx + Math.sin(p.facing) * dy) / g : 1; };
+// Yards a second `q` moves the way from `p` through him: backward, were
+// he facing `p`.
+export const driven = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, g = hyp(dx, dy) || 1; return ((q.vx || 0) * dx + (q.vy || 0) * dy) / g; };
+
 // Whether the line of this RPO or shovel fires out from the snap, as the
 // simulation says with `s.rpoRun.line`.
 export const firesOut = (s) => !!s && !!s.rpoRun && typeof s.rpoRun === "object" && !!s.rpoRun.line;
