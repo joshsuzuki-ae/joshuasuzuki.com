@@ -8,7 +8,7 @@
 // the bodies from overlapping.
 
 import { clamp } from "./geom.js";
-import { hypot, sin, cos } from "./math.js";
+import { sin, cos } from "./math.js";
 import { gapOf } from "./solid-read.js";
 
 export const FIGHT_RULES = {
@@ -45,6 +45,7 @@ export const FIGHT_RULES = {
 };
 
 const K = FIGHT_RULES;
+const len = (x, y) => Math.sqrt(x * x + y * y);
 export const wayOn = (state) => K.on && state.solid === 1;
 
 // Whether `p` is a rusher coming through at a quarterback with the ball.
@@ -67,7 +68,7 @@ function settle(out, a, r, gap, give) {
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function fightRule(state, a, b, how, out) {
-  if (!K.on || how !== "play" || state.phase !== "live") return false;
+  if ((!a.rush && !b.rush) || !K.on || how !== "play" || state.phase !== "live") return false;
   if (!a.solid || !b.solid || state.runFit || state.qbRunner) return false;
   const ca = coming(state, a);
   const cb = coming(state, b);
@@ -99,6 +100,7 @@ export function fightRule(state, a, b, how, out) {
 // ------------------------------------------------------------ the way round
 
 const NEAR = []; // scratch for one call
+let near = 0;
 
 // Once a step, before any pair is looked at.
 export function fightStep(state, dt, how) {
@@ -119,7 +121,7 @@ export function fightStep(state, dt, how) {
 // How crowded the ground is at (x, y), leaving out `o`.
 function crowd(o, x, y) {
   let c = 0;
-  for (let i = 0; i < NEAR.length; i++) {
+  for (let i = 0; i < near; i++) {
     const p = NEAR[i];
     if (p === o) continue;
     const dx = p.x + p.vx * 0.25 - x;
@@ -131,13 +133,14 @@ function crowd(o, x, y) {
 }
 
 function gather(list, r, qb) {
+  const R = K.reach;
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
-    if (p === r || p === qb) continue;
     const dx = p.x - r.x;
+    if (dx > R || dx < -R) continue;
     const dy = p.y - r.y;
-    if (dx > K.reach || dx < -K.reach || dy > K.reach || dy < -K.reach) continue;
-    if (trench(p)) NEAR.push(p);
+    if (dy > R || dy < -R || p === r || p === qb) continue;
+    if (trench(p)) NEAR[near++] = p;
   }
 }
 
@@ -147,15 +150,19 @@ function wayRound(state, r, qb, dt) {
   const toBlock = qb !== state.qb;
   let ux = qb.x - r.x;
   let uy = qb.y - r.y;
-  const far = hypot(ux, uy);
+  const far = len(ux, uy);
   if (far < 1) return;
   ux /= far;
   uy /= far;
   const go = r.vx * ux + r.vy * uy;
   if (go < -0.5) return;
-  NEAR.length = 0;
+  near = 0;
   if (!toBlock) gather(state.offense, r, qb);
   gather(state.defense, r, qb);
+  if (!near) {
+    if (rs.round) rs.round = null;
+    return;
+  }
   const lx = -uy;
   const ly = ux;
   const pace = Math.max(go, 3);
@@ -164,7 +171,7 @@ function wayRound(state, r, qb, dt) {
   let soon = 9;
   let across = 0;
   let need = 0;
-  for (let i = 0; i < NEAR.length; i++) {
+  for (let i = 0; i < near; i++) {
     const p = NEAR[i];
     const dx = p.x - r.x;
     const dy = p.y - r.y;
@@ -173,7 +180,7 @@ function wayRound(state, r, qb, dt) {
     // A teammate going the same way is no obstacle.
     const his = p.vx * ux + p.vy * uy;
     if (p.side === "D" && p.rush.phase !== "engaged" && his > pace - 1.5) continue;
-    const room = gapOf(r, p) * (rs.blockerId === p.id ? K.hip : K.tight) + K.margin;
+    const room = (r.solid && p.solid ? r.solid.r + p.solid.r : gapOf(r, p)) * (rs.blockerId === p.id ? K.hip : K.tight) + K.margin;
     const t = Math.max(0, along - room * 0.6) / Math.max(1.5, pace - his);
     if (t > K.look || t >= soon) continue;
     const c = (dx + p.vx * t * 0.5) * lx + (dy + p.vy * t * 0.5) * ly;
@@ -185,7 +192,6 @@ function wayRound(state, r, qb, dt) {
   }
   if (!o) {
     if (rs.round) rs.round = null;
-    NEAR.length = 0;
     return;
   }
   const own = rs.blockerId === o.id;
@@ -200,7 +206,6 @@ function wayRound(state, r, qb, dt) {
     rs.round = o.id;
     rs.roundSide = side;
   }
-  NEAR.length = 0;
   const sx = lx * rs.roundSide;
   const sy = ly * rs.roundSide;
   const want = need + across * rs.roundSide; // yards still to open across
@@ -216,10 +221,10 @@ function wayRound(state, r, qb, dt) {
   const lat = r.vx * sx + r.vy * sy;
   const put = clamp(K.bendMost - lat, 0, Math.min(short * mine, K.bend * dt));
   if (put > 0) {
-    const v = Math.max(2, hypot(r.vx, r.vy));
+    const v = Math.max(2, len(r.vx, r.vy));
     r.vx += sx * put;
     r.vy += sy * put;
-    const w = hypot(r.vx, r.vy);
+    const w = len(r.vx, r.vy);
     if (w > v) {
       r.vx *= v / w;
       r.vy *= v / w;
