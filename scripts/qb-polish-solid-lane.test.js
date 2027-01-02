@@ -208,6 +208,29 @@ test("the defender the catch is moving is left to the catch", () => {
   assert.ok(S.s.reaches.every((q) => q.hit !== null));
 });
 
+test("the flight is judged up to the catch, and no hand reaches past an arm", () => {
+  const S = stage();
+  // A body 1.8 yd short of the catch, inside the last 0.12 s.
+  put(S.lb, 16.2, 0, true);
+  const b = fire(S, 18, 1, 1.0);
+  assert.ok(fly(S, S.lb));
+  assert.ok(b.T - (S.s.ballTouch.t - b.releaseT) < 0.12);
+  // Crossing in front of the ball, his helmet is out ahead of his middle.
+  put(S.lb, 6, -0.42, true);
+  fire(S, 14, 1, 0.9);
+  assert.equal(fly(S, S.lb), null);
+  S.lb.facing = 0;
+  fire(S, 14, 1, 0.9);
+  assert.ok(fly(S, S.lb));
+  let far = 0;
+  for (let i = 1; i <= 40; i++) {
+    put(S.lb, 13, 0.5 + (i % 8) * 0.08);
+    fire(S, 18, i, 1.0 + (i % 5) * 0.15);
+    if (fly(S, S.lb)) far = Math.max(far, Math.hypot(S.s.ballTouch.x - S.lb.x, S.s.ballTouch.y - S.lb.y));
+  }
+  assert.ok(far > 0.4 && far < 0.9, `${far}`);
+});
+
 test("in a real snap a pick in the lane on the right read on time is a tip", () => {
   const run = (guard) => {
     const s = snap({ noPickOnRightRead: guard });
