@@ -6,7 +6,7 @@ import { rollAt, rateAt } from "./spiral.js";
 import { createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, SET, gapOf, midOf, plainPose } from "./stage.js";
 import { heldLength, eyesLength, broadcastBall } from "./ball-size.js";
-import { snapSize, outward } from "./ball-size-ease.js";
+import { snapSize, outward, leadOn } from "./ball-size-ease.js";
 import { turningTake, createTurnAim, createRound, roundAngle, roundSnap, clearOfEye } from "./snap-turn.js";
 
 export function createHands() {
@@ -189,6 +189,7 @@ export function createHands() {
       const off = sub(from, arc.at(0));
       const keep = length(off) > (eyesThrow ? 5 : 2.5 * c.scale) ? [0, 0, 0] : off;
       shot.path = drawnPath(arc, { lag, offset: keep, over: span * (eyesThrow ? 0.6 : 0.8) });
+      if (eyesThrow && !shot.old && shot.st.flip) shot.path = leadOn(shot.path, arc, keep, span * 0.6);
       if (eyesThrow) shot.path = clearOfEye(c, shot.path);
       if (eyesThrow && !shot.old && span < 0.3 && !shot.st.flip) shot.path = outward(c, shot.path);
       if (!shot.wound || shot.unfinished) return { over: Math.min(shot.wound ? 0.08 : 0.14, 0.6 * span), place: false };

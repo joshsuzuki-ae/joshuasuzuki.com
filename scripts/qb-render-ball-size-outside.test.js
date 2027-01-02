@@ -176,14 +176,49 @@ test("from the eyes a shovel or short throw goes straight to the catcher's size"
   for (const eyesBall of EYES) for (const [route, T] of [["shovel", 0.3], ["slant", 0.4]]) {
     const R = rig({ eyes: true, eyesBall, route }).ready(), F = R.fly(T, route === "shovel" ? [28, 30] : [28, 29]);
     const out = F.filter((q) => q.stage === "fly");
-    near(out[out.length - 1].size, M.Z.heldLength(), `${route} arrives at the catcher's size`, 0.006);
+    if (route !== "shovel") near(out[out.length - 1].size, M.Z.heldLength(), `${route} arrives at the catcher's size`, 0.006);
     for (let i = 1; i < out.length; i++) assert.ok(out[i].size / out[i].away <= out[i - 1].size / out[i - 1].away, `${route} never swells on screen`);
-    R.catch(); R.run(0.5);
+    R.catch();
+    near(R.run(0.6).size, M.Z.heldLength(), `${route} settles at the catcher's size`);
     const all = R.frames.slice(R.frames.indexOf(F[0]));
     assert.ok(oneWay(all), `${route} swells`);
     assert.ok(peak(all) <= M.Z.heldLength() + 1e-9);
     assert.ok(worst(all) < 0.035, `${route} steps ${worst(all)}`);
   }
+});
+
+test("a shovel from the eyes keeps its held size out of the hand and grows late", () => {
+  for (const eyesBall of EYES) for (const [T, to] of [[0.25, [27, 29]], [0.4, [29, 30]]]) {
+    const R = rig({ eyes: true, eyesBall, route: "shovel" }).ready(), F = R.fly(T, to);
+    const out = F.filter((q) => q.stage === "fly"), s0 = TRUE * eyesBall, s1 = M.Z.heldLength();
+    const done = (u) => Math.log(out[Math.floor(u * (out.length - 1))].size / s0) / Math.log(s1 / s0);
+    near(done(0.3), 0, "held size at first", 1e-6);
+    assert.ok(done(0.6) < 0.2, `only ${done(0.6)} of the way by mid-flight`);
+    assert.ok(done(1) > 0.3 && done(1) < 0.6, `the rest is left to the catch: ${done(1)}`);
+    R.catch();
+    near(R.run(0.6).size, s1, "settled in the hands");
+    const all = R.frames.slice(R.frames.indexOf(F[0]));
+    assert.ok(oneWay(all), "one way only");
+    assert.ok(worst(all) < 0.025, `steps ${worst(all)}`);
+  }
+});
+
+test("a shovel let go ahead of its arc recedes at once, between the same two points", () => {
+  const arc = M.f.ballistic({ from: [26, 25, 1], to: [27, 29, 1.2], T: 0.27, vz0: 2.2 });
+  const offset = [0.2, 1, 0.3], over = 0.6 * arc.T, was = M.f.drawnPath(arc, { offset, over }), now = M.E.leadOn(was, arc, offset, over);
+  const eye = [26, 25.2, 1.8];
+  assert.ok(dist(now.at(0), was.at(0)) < 1e-9 && dist(now.at(arc.T), was.at(arc.T)) < 1e-9, "same release and catch");
+  assert.ok(dist(now.at(0.3 * arc.T), eye) > dist(was.at(0.3 * arc.T), eye) * 1.1, "further out early on");
+  const n = 54, h = arc.T / n;
+  for (let i = 1; i <= n; i++) {
+    const a = now.at((i - 1) * h), b = now.at(i * h), v = now.vel((i - 0.5) * h);
+    assert.ok(b[1] > a[1], "always onward");
+    assert.ok(dist(b, eye) >= dist(was.at(i * h), eye) - 1e-9, "never nearer the eye");
+    assert.ok(Math.abs((b[1] - a[1]) / h - v[1]) < 0.5, "speed matches the path");
+  }
+  // A hand behind the arc is left as it was.
+  const back = [0, -0.5, 0.3], p = M.f.drawnPath(arc, { offset: back, over });
+  assert.equal(M.E.leadOn(p, arc, back, over), p);
 });
 
 test("a dump-off from the eyes adds no size while it is not receding", () => {
