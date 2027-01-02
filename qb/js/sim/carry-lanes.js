@@ -201,7 +201,7 @@ export function startWay(state, rb, o) {
   if (!lanesOn(state)) return null;
   const r = o.read;
   const W = {
-    id: rb.id, on: !!r, side: o.side, td: o.td,
+    id: rb.id, on: !!r, side: o.side, td: o.td, v0: len(rb.vx, rb.vy),
     off: 0, w: 0, to: 0, nx: -1, ny: 0, k: 1, kTo: 1,
     lookT: 0, holdT: 0, told: false, kind: r ? r.kind : "press",
     crowded: r ? r.crowded : false, luck: r ? r.luck : 0, keep: r ? r.keep : 0.5, tie: r ? r.tie : 1,
@@ -610,10 +610,10 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   if (since < L.early + 0.1) {
     const tvx = A.hx * v;
     const tvy = A.hy * v;
-    const least = Math.max(0, v - 0.4);
+    const least = Math.max(0, v - 0.4, W.v0 - 0.65);
     const room = Math.sqrt(Math.max(0, least * least - tvy * tvy));
     // (Across is toward -x.)
-    if (want * -tvx < 0) want = Math.sign(want) * Math.min(Math.abs(want), Math.max(0, Math.abs(tvx) - room) + 0.3);
+    if (want * -tvx < 0) want = Math.sign(want) * Math.min(Math.abs(want), Math.max(0, Math.abs(tvx) - room));
   }
   // Less of it while the track itself is turning hard.
   const tv = v * W.k;
