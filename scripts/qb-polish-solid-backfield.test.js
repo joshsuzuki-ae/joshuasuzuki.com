@@ -1,0 +1,290 @@
+// Room in the backfield on solid bodies (qb/js/sim/solid-backfield.js, fake-lane.js, backfield-keep.js, backfield-release.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSnap, command, step, DT } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { FIELD_WIDTH } from "../qb/js/sim/field.js";
+import { copySnap } from "../qb/js/sim/oracle-replay.js";
+import { markStudied } from "../qb/js/sim/unseen.js";
+import { gapOf } from "../qb/js/sim/solid-read.js";
+import { createPair, clearPair, pairRule } from "../qb/js/sim/solid-rules.js";
+import { ROOM } from "../qb/js/sim/backfield-room.js";
+import { keepStep, stepRoom } from "../qb/js/sim/backfield-keep.js";
+import { releaseStep } from "../qb/js/sim/backfield-release.js";
+import { BACKFIELD_RULES, backfieldRule } from "../qb/js/sim/solid-backfield.js";
+
+const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover1Blitz", "cover6", "cover3Match", "fireZone"];
+const FAKES = [["drift", "iPro"], ["paCrossers", "iPro"], ["drift", "ucDoubles"], ["paCrossers", "wing12"], ["longDig", "aceTwins"]];
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+function snap(concept, formation, i = 0, extra = {}) {
+  const s = createSnap({ seed: 5200 + i * 13, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: i % 2 ? -1 : 1, down: 1, togo: 10, formation, concept, kill: concept, coverage: COVERS[i % COVERS.length], auto: true, motion: null, runCredibility: 0.6, ...extra });
+  command(s, { type: "snap" });
+  assert.equal(s.phase, "live");
+  return s;
+}
+const until = (s, t) => {
+  while (s.phase === "live" && !s.tackle && s.t < t) step(s);
+  return s;
+};
+function ask(s, a, b, how = "play") {
+  const out = clearPair(createPair(), gapOf(a, b));
+  return backfieldRule(s, a, b, how, out) ? out : null;
+}
+function without(fn) {
+  ROOM.on = false;
+  try {
+    return fn();
+  } finally {
+    ROOM.on = true;
+  }
+}
+
+// The faking backs' hard knocks on their way out, and how many found a lane.
+function fakes() {
+  let hard = 0;
+  let lanes = 0;
+  let routed = 0;
+  for (let i = 0; i < 10; i++) {
+    const [c, f] = FAKES[i % FAKES.length];
+    const s = snap(c, f, i, { protection: "check" });
+    const F = s.playAction;
+    if (!F || F.then !== "route") continue;
+    routed++;
+    if (F.lane) {
+      lanes++;
+      assert.ok(Number.isFinite(F.lane.x) && Number.isFinite(F.lane.y));
+      assert.ok(s.byId[F.lane.of]);
+    }
+    until(s, F.out + 1.8);
+    hard += s.bumps.filter((b) => (b.a === F.rb || b.b === F.rb) && b.close > 3.5).length;
+  }
+  return { hard, lanes, routed };
+}
+
+test("the back who faked a run finds a way out past the line", () => {
+  const on = fakes();
+  const off = without(fakes);
+  assert.ok(on.routed >= 6, `${on.routed} fakes into routes`);
+  assert.ok(on.lanes >= 3, `${on.lanes} lanes laid`);
+  assert.equal(off.lanes, 0);
+  assert.ok(on.hard <= off.hard / 2, `${on.hard} hard knocks against ${off.hard}`);
+});
+
+test("only the center stands close to the quarterback, and only at the snap", () => {
+  const s = snap("verts", "ucDoubles", 0);
+  step(s);
+  const c = s.byId[s.backfield.snap];
+  assert.equal(c.pos, "OL");
+  const r = ask(s, s.qb, c);
+  assert.equal(r.gap, BACKFIELD_RULES.snap);
+  assert.equal(r.give, 0);
+  assert.equal(r.kind, "");
+  const g = s.offense.find((o) => o.pos === "OL" && o !== c);
+  const o = ask(s, s.qb, g);
+  assert.ok(!o || o.gap === gapOf(s.qb, g));
+  until(s, BACKFIELD_RULES.snapFor + 0.1);
+  assert.equal(s.backfield.snap, null);
+});
+
+test("handoffs come on time through a narrow exemption", () => {
+  [["iPro", "insideZone"], ["gunDoubles", "wideZone"], ["aceTwins", "power"], ["tight13", "counter"], ["gunTrips", "duo"], ["wing12", "draw"]].forEach(([f, runType], i) => {
+    const s = snap("zoneRun", f, i, { runType });
+    const m = s.mesh;
+    const rb = s.byId[m.rb];
+    const due = m.at ?? m.t;
+    let low = 9;
+    let seen = false;
+    while (s.phase === "live" && s.t < 4) {
+      step(s);
+      low = Math.min(low, apart(s.qb, rb));
+      if (!seen && s.phase === "live" && s.t >= due - 0.05) {
+        seen = true;
+        const r = ask(s, s.qb, rb);
+        assert.equal(r.gap, BACKFIELD_RULES.mesh);
+        assert.equal(r.avoid, false);
+        assert.equal(r.kind, "");
+      }
+    }
+    assert.equal(s.result.kind, "run");
+    assert.ok(m.given, `${runType}: handed off`);
+    assert.ok(Math.abs(m.t - due) < 0.05, `${runType}: handed off at ${m.t}, due ${due}`);
+    assert.ok(low > BACKFIELD_RULES.mesh - 0.05, `${runType}: ${low.toFixed(2)} yd apart`);
+  });
+});
+
+test("the exemption ends once the back has come away from the fake", () => {
+  const s = snap("drift", "iPro", 1);
+  const m = s.mesh;
+  const rb = s.byId[m.rb];
+  until(s, m.t);
+  assert.equal(ask(s, s.qb, rb).gap, BACKFIELD_RULES.mesh);
+  until(s, m.t1 + BACKFIELD_RULES.meshAfter + 0.3);
+  const free = gapOf(s.qb, rb);
+  assert.equal(pairRule(s, s.qb, rb, "play", clearPair(createPair(), free)).gap, free);
+});
+
+// A teammate set beside the quarterback in open grass.
+function beside(s, o, dx, dy) {
+  for (const p of [...s.offense, ...s.defense]) if (p !== s.qb && p !== o && apart(p, s.qb) < 6) p.x += 20;
+  o.x = s.qb.x + dx;
+  o.y = s.qb.y + dy;
+  o.vx = o.vy = s.qb.vx = s.qb.vy = 0;
+  o.down = 0;
+  o.solid.tie = null;
+  o.solid.role = 0;
+  if (o.block) Object.assign(o.block, { engaged: false, rusherId: null, dbl: null, by: 0 });
+}
+
+test("the quarterback keeps his path unless hit hard", () => {
+  const s = snap("verts", "ucDoubles", 0);
+  until(s, s.drop.setTime + 0.2);
+  assert.ok(s.qbSet && s.phase === "live");
+  const o = s.byRole.rb;
+  beside(s, o, 0.8, 0);
+  o.vx = -2;
+  assert.equal(ask(s, s.qb, o).give, 0);
+  assert.equal(ask(s, o, s.qb).give, 1);
+  o.vx = -7;
+  assert.equal(ask(s, s.qb, o).give, BACKFIELD_RULES.hardGive);
+  // No pocket step into him.
+  o.vx = 0;
+  assert.ok(stepRoom(s, s.qb, 1, 0) < 0.3);
+  assert.equal(stepRoom(s, s.qb, -1, 0), 1);
+});
+
+test("after the throw a teammate steps off the quarterback and goes round him", () => {
+  const s = until(snap("verts", "ucDoubles", 0), 2.4);
+  const o = s.byRole.rb;
+  s.phase = "air";
+  beside(s, o, 0.8, 0);
+  o.status = "blocking";
+  keepStep(s, s.backfield, DT);
+  assert.ok(o.vx > 0, "steps away");
+  beside(s, o, 0.3, -2);
+  o.vy = 4;
+  keepStep(s, s.backfield, DT);
+  assert.ok(o.vx > 0, "goes by on his own side");
+  assert.deepEqual(plain(s.backfield), s.backfield);
+});
+
+// A checkdown back on his way out, and where he will be half a second on.
+function releasing(formation, i) {
+  const s = snap("verts", formation, i);
+  step(s);
+  const r = s.byId[s.backfield.out[0]];
+  until(s, r.startAt + 0.4);
+  const q = until(copySnap(s), s.t + 0.5);
+  const o = s.offense.find((p) => p.pos === "OL");
+  o.x = q.byId[r.id].x;
+  o.y = q.byId[r.id].y;
+  o.vx = o.vy = 0;
+  return { s, r, o };
+}
+
+test("a checkdown back whose way out has closed takes another", () => {
+  let moved = 0;
+  let clear = 0;
+  for (let i = 0; i < 6; i++) {
+    const { s, r, o } = releasing(i % 2 ? "ucDoubles" : "gunDoubles", i);
+    const W = r.route.run.out;
+    const n = W.n;
+    W.at = 0;
+    releaseStep(s, s.backfield.out);
+    if (W.n === n) continue;
+    moved++;
+    assert.deepEqual(plain(W), W);
+    const end = r.route.pts[r.route.pts.length - 1];
+    assert.ok(end.y > s.los, "still ends past the line");
+    // Half a second on he is clear of where the lineman stood.
+    const q = copySnap(s);
+    const b = q.byId[r.id];
+    q.byId[o.id].x = o.x > 26 ? 2 : 50;
+    until(q, s.t + 0.5);
+    clear += apart(b, o);
+  }
+  assert.ok(moved >= 4, `${moved} of 6 took another way`);
+  assert.ok(clear / moved > 0.3, `${(clear / moved).toFixed(2)} yd off the spot he left`);
+});
+
+test("a pair coming back down on a releasing back gives way", () => {
+  const { s, r, o } = releasing("gunDoubles", 0);
+  o.x = r.x;
+  o.y = r.y + 0.8;
+  o.vy = -1.5;
+  o.solid.tie = "d_LDT";
+  o.solid.seek = r.solid.seek = null;
+  o.solid.was = r.solid.was = null;
+  o.solid.role = 0;
+  const p = ask(s, r, o);
+  assert.equal(p.give, ROOM.out.hold);
+  assert.equal(ask(s, o, r).give, 1 - ROOM.out.hold);
+  assert.ok(p.avoid);
+  o.vy = 0;
+  assert.equal(ask(s, r, o).give, ROOM.out.give);
+});
+
+test("a wheel out of the fake clears the line and gets upfield", () => {
+  let deep = 0;
+  let n = 0;
+  for (let i = 0; i < 6; i++) {
+    const f = i % 2 ? "aceTwins" : "gunDoubles";
+    const s = snap("overWheel", f, i, { protection: "check" });
+    const F = s.playAction;
+    const r = s.byRole.rb;
+    if (!F || F.then !== "route" || r.route.key !== "wheel") continue;
+    let vx = r.vx;
+    let vy = r.vy;
+    let jump = 0;
+    while (s.phase === "live" && s.t < F.out + 0.3) {
+      step(s);
+      jump = Math.max(jump, Math.hypot(r.vx - vx, r.vy - vy));
+      vx = r.vx;
+      vy = r.vy;
+    }
+    assert.ok(jump < 1.2, `${f}: ${jump.toFixed(2)} yd/s in a tick out of the fake`);
+    until(s, 3.3);
+    deep += r.y - s.los;
+    n++;
+  }
+  assert.ok(n >= 4, `${n} wheels`);
+  assert.ok(deep / n > 6, `${(deep / n).toFixed(1)} yd deep at 3.3 s`);
+});
+
+test("on a zone read the man inside the read end leaves him alone", () => {
+  let seen = 0;
+  for (let i = 0; i < 4; i++) {
+    const s = snap("zoneRead", "gunDoubles", i);
+    const e = s.byId[s.conflictId];
+    for (const r of s.receivers) {
+      const inside = (e.x - r.x) * s.readSide;
+      if (!r.route.stalk || r.status === "blocking" || inside < -0.3 || inside > 2.5) continue;
+      seen++;
+      const p = r.route.pts[r.route.pts.length - 1];
+      assert.ok((e.x - p.x) * s.readSide > 2.5, `${r.id} climbs ${((e.x - p.x) * s.readSide).toFixed(1)} yd inside the end`);
+    }
+  }
+  assert.ok(seen > 0, "somebody lines up inside the end");
+});
+
+test("a snap copied mid-play, or studied unseen, ends the same", () => {
+  const s = until(snap("paCrossers", "iPro", 3), 1.2);
+  const a = copySnap(s);
+  const b = copySnap(s);
+  markStudied(b, 30);
+  const end = (q) => {
+    until(q, 3);
+    return q.offense.map((p) => [p.x, p.y]);
+  };
+  const was = end(s);
+  assert.deepEqual(end(a), was);
+  assert.deepEqual(end(b), was);
+});
+
+test("switched off, nothing is settled", () => {
+  const s = without(() => until(snap("verts", "ucDoubles", 0), 0.1));
+  assert.equal(s.backfield, undefined);
+  assert.equal(ask(s, s.qb, s.byRole.rb), null);
+  assert.equal(stepRoom(s, s.qb, 0, 1), 1);
+});

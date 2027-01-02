@@ -3,6 +3,7 @@
 // an offset from where the game has him, and walks it back slowly once he
 // is clear.
 import { clamp, damp } from "./locomotion/math.js";
+import { ROOM as TRIM, noteSpots, walkRound, dropSpots } from "./solid-room.js";
 
 const ROOM = 1; // yards from a body's line to a standing man's middle, as his feet stand wide
 const FAR = 1.8; // furthest a man is moved
@@ -11,7 +12,7 @@ const BACK = 0.6; // and comes back once clear
 
 export const createClear = () => ({ men: new Map(), bodies: [] });
 
-const O = [0, 0], Q = [0, 0];
+const O = [0, 0], Q = [0, 0], W = [0, 0];
 // Distance from (x, y) to the lines from a body's hips to its head, feet
 // and hands; `o` gets the way out.
 export function offBody(x, y, b, o = Q) {
@@ -26,9 +27,10 @@ export function offBody(x, y, b, o = Q) {
 }
 
 // Moves the items of a loose post-whistle frame.
-export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder }) {
+export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder, solid = false }) {
   if (!C.bodies.length && !C.men.size) return;
   const room = ROOM * scale;
+  if (solid) noteSpots(list, C.men, (it) => it.pose.kind === "down" || down(it.p.id) || (fallers && fallers.has(it.p.id)));
   for (const it of list) {
     const id = it.p.id;
     let o = C.men.get(id);
@@ -70,11 +72,12 @@ export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder })
       if (l > 1e-4) { gx = (-o.x / l) * BACK; gy = (-o.y / l) * BACK; }
     }
     if (!o) continue;
+    if (solid && (gx || gy)) [gx, gy] = walkRound(it, it.x + o.x, it.y + o.y, gx, gy, scale, W);
     if (dt > 0) {
       const k = damp(0.12, dt);
       o.vx += (gx - o.vx) * k; o.vy += (gy - o.vy) * k;
       o.x += o.vx * dt; o.y += o.vy * dt;
-      const l = Math.hypot(o.x, o.y), far = FAR * scale;
+      const l = Math.hypot(o.x, o.y), far = (solid ? TRIM.far : FAR) * scale;
       if (l > far) { o.x *= far / l; o.y *= far / l; o.vx *= 1 - k; o.vy *= 1 - k; }
       if (!gx && !gy && l < 0.01) { C.men.delete(id); continue; }
     }
@@ -83,6 +86,7 @@ export function clearOut(C, list, { fallers, down, scale, dt, deadFor, holder })
     const slow = Math.max(0, 1 - deadFor * 2.2), v = it.v || it.joltV || [(it.p.vx || 0) * slow, (it.p.vy || 0) * slow];
     it.v = [v[0] + o.vx, v[1] + o.vy];
   }
+  if (solid) dropSpots();
 }
 
 // Notes a body coming down, for the next frame. Joints in world space.

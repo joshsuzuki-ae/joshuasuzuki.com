@@ -55,7 +55,7 @@ function cost(T, bodies, i0, n, first) {
 // What planPlayAction asks for the back's way out, or null.
 export function fakeLanes(state) {
   const F = state.playAction;
-  if (!roomy(state) || !F || !F.rb || !shaped(state)) return null;
+  if (!roomy(state) || !ROOM.lane.on || !F || !F.rb || !shaped(state)) return null;
   clearFor(state, F);
   if (!F.held) return null;
   const K = ROOM.lane;
@@ -63,7 +63,7 @@ export function fakeLanes(state) {
   const most = Math.round((F.t + 0.5) / H) + n;
   const bodies = forecast(state, most).map((B) => ({ id: B.id, at: B.at, room: B.qb ? K.qb : K.room, w: B.qb ? 1.5 : 1, qb: !!B.qb }));
   const W = { state, bodies, n, most, gap: null };
-  return { aim: (rb, F, beside) => aimFor(W, rb, F, beside), lay: (rb, F) => layLane(W, rb, F) };
+  return { aim: (rb, F, beside) => aimFor(W, rb, F, beside), lay: (rb, F) => layLane(W, rb, F), exit: (rb, F, L, lay, clear) => exitFor(W, rb, F, L, lay, clear) };
 }
 
 // The gaps in the line as a man leaving (x0, y0) at sample i0 meets them.
@@ -142,6 +142,8 @@ function layLane(W, rb, F) {
   const n = Math.min(W.n, W.most - i0);
   const T = runTrack(rb, F.out, n);
   const first = { i: -1 };
+  const wheels = K.wheel.on && rb.route.key === "wheel" && !F.cross && F.kind === "drop" && rb.route.pts.length === 4 && run.legs.length >= 2 && !run.legs[0].end;
+  if (wheels) for (const B of bodies) if (!B.qb) B.room = K.wheel.room;
   let now = cost(T, bodies, i0, n, first);
   if (first.i < 0 && !W.gap) return;
   const of = first.i >= 0 ? nearest(T, bodies, i0, first.i) : nearest(T, bodies, i0, Math.min(n, 5));
@@ -168,6 +170,20 @@ function layLane(W, rb, F) {
       now = cost(U, bodies, i0, n, first);
       changed = true;
     }
+  }
+  if (wheels) {
+    const L = first.i >= 0 ? wheelLane(W, F, rb, T, i0, n, now) : null;
+    if (L) {
+      rb.route.pts = L.pts;
+      run.around = null;
+      run.legs = [{ ...run.legs[0], ax: rb.x, ay: rb.y, f: 0, i: 0, used: 0 }];
+      relay(rb, F, null);
+      tighten(rb, L);
+      U = L.T;
+      changed = true;
+    }
+    // (A bend off a sweep would carry him wide of it.)
+    first.i = -1;
   }
   if (first.i >= 0) {
     const V = bendRound(rb, F, U, bodies, i0, n, now, first, hold);
@@ -349,6 +365,232 @@ function leakLane(W, F, rb, T, i0, n, now) {
         best = { ...c, h, pts: gh.route.pts };
       }
     }
+  }
+  return best;
+}
+
+// The biggest change of speed in a tick on a laid fake.
+function jolt(M) {
+  let most = 0;
+  let vx = 0;
+  let vy = 0;
+  for (let i = 1; i < M.xs.length; i++) {
+    const wx = (M.xs[i] - M.xs[i - 1]) * 60;
+    const wy = (M.ys[i] - M.ys[i - 1]) * 60;
+    most = Math.max(most, hypot(wx - vx, wy - vy));
+    vx = wx;
+    vy = wy;
+  }
+  return most;
+}
+
+// Corners tried from there: yards out from the ball and past the line.
+const CORNERS = [[7.2, 2.5], [6, 3.5], [5, 5], [8.5, 1.5]];
+
+// The way a wheel from the gun comes out of the mesh: the drawn one while
+// it is clear, else the one that leaves him clearest of the line.
+function exitFor(W, rb, F, L, lay, clear) {
+  const K = ROOM.lane.wheel;
+  if (!K.on) return L;
+  const { state, most } = W;
+  const bodies = W.bodies.filter((B) => !B.qb).map((B) => ({ ...B, room: K.snug }));
+  const i0 = Math.round(F.t / H);
+  const n = Math.min(10, most - i0);
+  const G = new Array((n + 1) * 3).fill(0);
+  const s = F.side;
+  // The best he can do from where `M` leaves him, over a few corners.
+  const rate = (M) => {
+    const g = M.g;
+    const out = (g.x - state.ballX) * s;
+    let best = { c: Infinity, y: 0, all: Infinity };
+    for (const [o, up] of CORNERS) {
+      const cx = state.ballX + s * Math.max(o, out + 2);
+      const cy = state.los + up;
+      let x = g.x;
+      let y = g.y;
+      let vx = g.vx;
+      let vy = g.vy;
+      let t = M.out;
+      for (let i = 0; i <= n; i++) {
+        const at = (i0 + i) * H;
+        const k = Math.round(at * 60);
+        if (k < M.xs.length) {
+          G[i * 3] = M.xs[k];
+          G[i * 3 + 1] = M.ys[k];
+          continue;
+        }
+        while (t < at - 1e-6) {
+          const h = 1 / 30;
+          const l = hypot(cx - x, cy - y) || 1;
+          const v = Math.min(7.5, hypot(vx, vy) + 4 * h);
+          let ex = ((cx - x) / l) * v - vx;
+          let ey = ((cy - y) / l) * v - vy;
+          const e = hypot(ex, ey);
+          const lim = 7 * h;
+          if (e > lim) {
+            ex *= lim / e;
+            ey *= lim / e;
+          }
+          vx += ex;
+          vy += ey;
+          x += vx * h;
+          y += vy * h;
+          t += h;
+        }
+        G[i * 3] = x;
+        G[i * 3 + 1] = y;
+      }
+      const c = cost(G, bodies, i0, n, null);
+      const all = c - (y - state.los) * K.exit;
+      if (all < best.all) best = { c, y, all };
+    }
+    return best;
+  };
+  const was = rate(L);
+  if (was.c === 0) return L;
+  let best = L;
+  let low = was.all;
+  // Steepest first: the first that is clear enough will do.
+  for (const [at, deg, v, x, y, hold] of K.ways) {
+    const M = lay({ at, deg, v, x, y, hold, feet: K.feet });
+    if (M.near < clear || jolt(M) > K.jolt) continue;
+    const r = rate(M);
+    if (r.c <= K.ok) return M;
+    if (r.all < low) {
+      low = r.all;
+      best = M;
+    }
+  }
+  return best;
+}
+
+// Through a gap he holds his line to it and turns up hard past it.
+function tighten(g, c) {
+  const run = g.route.run;
+  const L = run.legs[0];
+  const N = run.legs[1];
+  const K = ROOM.lane.wheel;
+  if (K.pace && c.more) {
+    for (const M of run.legs) M.v += g.attrs.speed * c.more;
+    L.drive = Math.max(L.drive, 1.2);
+  }
+  if (!N || !L.hold || !c.hold) return;
+  const most = Math.max(0.6, L.l - c.hold);
+  if (L.lead > most) {
+    L.lead = most;
+    N.used = most;
+  }
+  L.lat = N.lat = Math.max(L.lat, g.attrs.lat * K.lat);
+  L.build = true;
+}
+
+// A wheel whose sweep runs into the line moves its corner: up through an
+// open gap and drifting out past it, or out under the end of the line.
+function wheelLane(W, F, rb, T, i0, n, now) {
+  const { state, bodies } = W;
+  const K = ROOM.lane.wheel;
+  const route = rb.route;
+  const run = route.run;
+  const pts = route.pts;
+  const L0 = run.legs[0];
+  const L1 = run.legs[1];
+  const s = F.side;
+  const top = Math.min(END_LINE_OPP - 4, pts[2].y - 2);
+  const edge = (x) => clamp(x, 4, FIELD_WIDTH - 4);
+  const v = Math.max(3, hypot(rb.vx, rb.vy));
+  const drift0 = clamp((L1.ux * s) / Math.max(0.5, L1.uy), 0, K.drift);
+  const gone = [0];
+  for (let i = 1; i <= n; i++) gone.push(gone[i - 1] + hypot(T[i * 3] - T[i * 3 - 3], T[i * 3 + 1] - T[i * 3 - 2]));
+  const G = new Array((n + 1) * 3).fill(0);
+  const y0 = T[n * 3 + 1];
+  const x0 = T[n * 3];
+  const own = (U, ux, uy) => Math.max(0, y0 - U[n * 3 + 1]) * K.deep + Math.abs(U[n * 3] - x0) * K.wide + Math.max(0, 0.95 - (ux * rb.vx + uy * rb.vy) / v) * v * K.turn;
+  const list = [];
+  const offer = (cx, cy, drift, hold = 0) => {
+    cx = edge(cx);
+    cy = Math.min(top, cy);
+    const l1 = hypot(cx - rb.x, cy - rb.y);
+    if (l1 < 2.5) return;
+    const ux = (cx - rb.x) / l1;
+    const uy = (cy - rb.y) / l1;
+    if (uy < 0.4) return;
+    const wl = hypot(drift, 1);
+    const wx = (s * drift) / wl;
+    const wy = 1 / wl;
+    const c = ux * wx + uy * wy;
+    // A sweep he keeps his speed through.
+    if (c < 0.45) return;
+    const tan = Math.sqrt(Math.max(0, (1 - c) / (1 + c)));
+    const arc = Math.max(0.4, Math.min(hold ? l1 - hold : l1 * 0.9, 8, 10 * tan));
+    for (let i = 0; i <= n; i++) {
+      const q = gone[i];
+      if (q < l1 - arc) {
+        G[i * 3] = rb.x + ux * q;
+        G[i * 3 + 1] = rb.y + uy * q;
+      } else if (q > l1 + arc) {
+        G[i * 3] = cx + wx * (q - l1);
+        G[i * 3 + 1] = cy + wy * (q - l1);
+      } else {
+        const u = (q - (l1 - arc)) / (2 * arc);
+        G[i * 3] = lerp(cx - ux * arc * (1 - u), cx + wx * arc * u, u);
+        G[i * 3 + 1] = lerp(cy - uy * arc * (1 - u), cy + wy * arc * u, u);
+      }
+    }
+    list.push({ cx, cy, drift, ux, uy, hold, guess: cost(G, bodies, i0, n, null) + own(G, ux, uy) });
+  };
+  // Through a gap, on along that line before he turns up.
+  for (const g of gapsIn(state, bodies, i0, W.most, rb.x, rb.y, v)) {
+    for (const o of g.w > 1.8 ? [0, -0.3, 0.3] : [0]) {
+      const gx = g.x + o - rb.x;
+      const gy = g.y - rb.y;
+      const gl = hypot(gx, gy) || 1;
+      if ((gx / gl) * s < 0.15) continue;
+      for (const past of [1.5, 3, 4.5]) {
+        const cx = g.x + o + (gx / gl) * past;
+        const cy = g.y + (gy / gl) * past;
+        const back = clamp(((L0.bx - cx) * s) / 12, drift0, K.drift);
+        offer(cx, cy, back, past < 4 ? gl : 0);
+      }
+    }
+  }
+  // Or the drawn corner moved.
+  for (const [o, up] of [[-1, 1], [-2, 2], [-3, 2], [-1, 2.5], [1, 0], [2, 0], [1.5, -1], [3, -1], [2, 1.5], [0, -1.5], [0, 1.5]]) offer(L0.bx + s * o, L0.by + up, drift0);
+  list.sort((a, b) => a.guess - b.guess);
+  const gh = { x: rb.x, y: rb.y, vx: rb.vx, vy: rb.vy, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null, startAt: rb.startAt, route: { ...route, run: { ...run, around: null } } };
+  const gr = gh.route.run;
+  let best = null;
+  let low = now;
+  let tried = 0;
+  for (const c of list) {
+    if (tried >= K.tries) break;
+    tried++;
+    const len = Math.max(1, pts[3].y - c.cy);
+    const room = (s > 0 ? FIELD_WIDTH - c.cx : c.cx) - 1.5;
+    const k = Math.min(c.drift, Math.max(0, room) / len);
+    gh.route.pts = pts.map((p, i) => (i === 0 ? { ...p, x: lerp(rb.x, c.cx, 0.5), y: lerp(rb.y, c.cy, 0.5) } : i === 1 ? { ...p, x: c.cx, y: c.cy } : { ...p, x: c.cx + s * (p.y - c.cy) * k }));
+    gr.legs = [{ ...L0, ax: rb.x, ay: rb.y, f: 0, i: 0, used: 0 }];
+    relayRoute(gh);
+    if (gr.legs.length < 2 || gr.legs[0].end) continue;
+    tighten(gh, c);
+    const U = runTrack(gh, F.out, n);
+    const h = cost(U, bodies, i0, n, null);
+    const all = h + own(U, c.ux, c.uy);
+    if (all < low) {
+      low = all;
+      best = { ...c, pts: gh.route.pts, T: U, more: 0 };
+    }
+    if (h === 0 && tried >= 3) break;
+  }
+  // The depth a way round costs he runs back.
+  const lost = best ? y0 - best.T[n * 3 + 1] : 0;
+  if (K.pace && lost > 0.3) {
+    const more = Math.min(K.pace, lost * 0.05);
+    gh.route.pts = best.pts;
+    gr.legs = [{ ...L0, ax: rb.x, ay: rb.y, f: 0, i: 0, used: 0 }];
+    relayRoute(gh);
+    tighten(gh, { ...best, more });
+    const U = runTrack(gh, F.out, n);
+    if (cost(U, bodies, i0, n, null) <= cost(best.T, bodies, i0, n, null) + 2) best = { ...best, T: U, more };
   }
   return best;
 }
