@@ -31,7 +31,7 @@ export const DRIVE = {
   // Size of every exchange in pass protection and on runs.
   pass: 1, run: 1.05,
   // Size of the trade across a held run block, and of a double team's turns.
-  trade: 1.35, tandem: 1.12,
+  trade: 1, tandem: 1.12,
   // Seconds a pair waits for its fight to be recorded, and holds on to
   // one that has ended.
   wait: 0.12, after: 0.1,
