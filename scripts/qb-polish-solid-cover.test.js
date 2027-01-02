@@ -6,11 +6,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
-import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
-import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep, CHASE, chaseAim } from "../qb/js/sim/cover-space.js";
+import { FIELD_WIDTH, END_LINE_OPP, HASH_RIGHT } from "../qb/js/sim/field.js";
+import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep, CHASE, chaseAim, outletEnd } from "../qb/js/sim/cover-space.js";
 import { COVER_RULES, coverRule, coverStep } from "../qb/js/sim/solid-cover.js";
 import { ballSteer } from "../qb/js/sim/cover-move.js";
-import { createPair } from "../qb/js/sim/solid-rules.js";
+import { createPair, settlePair } from "../qb/js/sim/solid-rules.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 
 function snap(concept, coverage, seed, more = {}) {
@@ -339,4 +339,70 @@ test("the angle shows in how he runs", () => {
   const on = run(true);
   assert.ok(off < 0 && on > off + 1, `runs across at ${on} against ${off}`);
   assert.equal(d.legs.room.x, b.target.x, "the spot he is after is still the catch");
+});
+
+test("in a scramble a man defender still rides his own man's hip", () => {
+  const roll = (on) => {
+    COVER_RULES.plaster = on;
+    try {
+      const s = createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover1", auto: true, scramble: true, freeScramble: true });
+      command(s, { type: "snap" });
+      for (const r of s.rushers) r.down = 99;
+      until(s, s.drop.setTime + 0.2);
+      command(s, { type: "move", x: 1, y: 0, manual: true, pace: 1 });
+      for (let i = 0; i < 180 && s.phase === "live" && s.qb.x - s.ballX <= 10; i++) step(s);
+      command(s, { type: "move", x: 0, y: 0, manual: true });
+      until(s, s.t + 1.5);
+      return s;
+    } finally {
+      COVER_RULES.plaster = true;
+    }
+  };
+  const own = (s, d) => (d.ai.assign.t === "man" ? s.byId[d.ai.assign.targetId] : null);
+  const swerves = (s) => s.swerves.filter((w) => {
+    const d = s.byId[w.id];
+    const r = d.side === "D" && d.ai.assign ? own(s, d) : null;
+    return r && r.id === w.of && w.t0 >= s.scramble.t0;
+  }).length;
+  const s = roll(true);
+  assert.ok(s.scramble && s.phase === "live");
+  const d = s.defense.find((q) => !q.rush && own(s, q) && s.free.def.men[q.id].chase === null && own(s, q).status === "route");
+  const r = own(s, d);
+  const ask = (a, b) => settlePair(s, a, b, "play", { ...createPair(), gap: gapOf(a, b) });
+  assert.ok(!ask(d, r).avoid && ask(d, r).give > 0.7);
+  assert.ok(Math.abs(ask(r, d).give - (1 - ask(d, r).give)) < 1e-9);
+  const other = s.receivers.find((q) => q !== r && q.status === "route");
+  assert.ok(ask(d, other).avoid, "he still goes round anyone else");
+  s.free.def.men[d.id].chase = s.t;
+  assert.ok(!coverRule(s, d, r, "play", createPair()), "not once he has left his man to chase");
+  s.free.def.men[d.id].chase = null;
+  assert.equal(swerves(s), 0);
+  assert.ok(swerves(roll(false)) > 0, "without it he swerves off his own man");
+});
+
+test("a man defender pulls up over an outlet that has run out of room", () => {
+  const arrive = (on) => {
+    SPACE.outlet.on = on;
+    try {
+      const s = createSnap({ seed: 11, knobs: { ...KNOBS, rushTime: 50 }, los: 35, ballX: HASH_RIGHT, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" });
+      command(s, { type: "snap" });
+      const r = s.receivers.find((q) => q.route && q.route.key === "flat");
+      const d = s.defense.find((q) => q.ai && q.ai.assign && q.ai.assign.t === "man" && q.ai.assign.targetId === r.id);
+      until(s, 2);
+      assert.equal(outletEnd(r), null);
+      let seen = false;
+      let past = -9;
+      until(s, 6, () => {
+        if (outletEnd(r)) seen = true;
+        if (r.status === "settled") past = Math.max(past, d.x - r.x);
+      });
+      return { seen, past };
+    } finally {
+      SPACE.outlet.on = true;
+    }
+  };
+  const now = arrive(true);
+  const was = arrive(false);
+  assert.ok(now.seen && !was.seen);
+  assert.ok(now.past < 0.5 && now.past < was.past - 0.5, `carried ${now.past} yd outside him against ${was.past}`);
 });

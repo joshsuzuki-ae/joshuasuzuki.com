@@ -20,6 +20,7 @@ export const COVER_RULES = {
   pressFor: 0.4, // seconds a press jam lasts at most
   pressBy: 1.6, // and seconds after the snap by which it has to start
   after: 0.4, // seconds after a jam that the two may still brush quietly
+  plaster: true, // whether a man defender rides his own man's hip in a scramble too
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -169,11 +170,39 @@ function chaseStyle(out, room) {
   return true;
 }
 
+// Whether d is staying on r, his own man, while the quarterback scrambles
+// (plaster in free-scramble-defense.js).
+function plasters(state, d, r) {
+  const D = state.free ? state.free.def : null;
+  if (!D || D.awake === null || d.rush || !d.ai || !d.ai.assign) return false;
+  const a = d.ai.assign;
+  if (a.t !== "man" || a.targetId !== r.id) return false;
+  const m = D.men[d.id];
+  if (!m || m.chase !== null || m.force) return false;
+  const q = r.route;
+  if (!q || r.status === "blocking" || q.block || q.stalk || r.screenBlock) return false;
+  if (d.down > 0 || r.down > 0 || tied(state, d) || tied(state, r)) return false;
+  const A = d.solid;
+  const B = r.solid;
+  return !!A && !!B && A.role === 0 && B.role === 0 && A.seek !== r.id && B.seek !== d.id && !(A.was !== null && A.was === B.was);
+}
+
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function coverRule(state, a, b, how, out) {
   const A = a.side === "D" ? covering(state, a) : null;
   const B = b.side === "D" ? covering(state, b) : null;
-  if ((!A && !B) || !active(state, how)) return false;
+  if (!A && !B) {
+    // In a scramble too he rides his own man's hip. A swerve off him
+    // carries the defender to the far side as his man breaks.
+    if (!state.scramble || a.side === b.side || !COVER_RULES.plaster || !active(state, how)) return false;
+    if (state.phase !== "live" || state.qbRunner || state.tucked || state.tackle || state.screen || state.runFit) return false;
+    const first = a.side === "D";
+    if (!plasters(state, first ? a : b, first ? b : a)) return false;
+    out.give = first ? COVER_RULES.giveHip : 1 - COVER_RULES.giveHip;
+    out.avoid = false;
+    return true;
+  }
+  if (!active(state, how)) return false;
   const K = COVER_RULES;
   const air = state.ball.state === "air";
   if (air && chasing(state, a, A, b, B)) {
