@@ -14,8 +14,7 @@
 //
 // state.fightSim is internal.
 
-import { clamp, rotateToward } from "./geom.js";
-import { hypot, atan2 } from "./math.js";
+import { clamp } from "./geom.js";
 import { createRng } from "./rng.js";
 import { bulkOf } from "./solid-read.js";
 import { studiedUntil } from "./unseen.js";
@@ -23,6 +22,7 @@ import { studiedUntil } from "./unseen.js";
 export const FIGHT = {
   on: true,
   dt: 0.1, // seconds between samples of a track
+  every: 3, // steps between workings of a fight; bodies glide between
   // Bodies.
   drive: 9, // force a man drives with per kg (kg yd/s²)
   vary: 0.08, // share his mass differs from his position's
@@ -85,17 +85,19 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 function simOf(state) {
   let S = state.fightSim;
   if (!S) {
-    S = state.fightSim = { dice: createRng(`${(state.setup && state.setup.seed) ?? 1}:fight`), live: [], men: [], lifted: false, from: 0, quiet: false, how: "play", bumps: 0 };
+    S = state.fightSim = { dice: createRng(`${(state.setup && state.setup.seed) ?? 1}:fight`), live: [], men: [], lifted: false, from: 0, quiet: false, how: "play", bumps: 0, n: 0, read: -1 };
   }
   return S;
 }
 
 // ------------------------------------------------------------ offsets
 
+const len = (x, y) => Math.sqrt(x * x + y * y);
+
 function manOf(S, id) {
   const M = S.men;
   for (let i = 0; i < M.length; i++) if (M[i].id === id) return M[i];
-  const m = { id, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, on: false, bx: 0, by: 0, bvx: 0, bvy: 0, lx: 0, ly: 0, lvx: 0, lvy: 0, bf: 0, lf: 0, hurry: false };
+  const m = { id, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, gx: 0, gy: 0, on: 0, of: null, bx: 0, by: 0, bvx: 0, bvy: 0, lx: 0, ly: 0, lvx: 0, lvy: 0, svx: 0, svy: 0, qvx: 0, qvy: 0 };
   M.push(m);
   return m;
 }
@@ -114,7 +116,6 @@ export function liftFights(state) {
     p.y = p.y === m.ly ? m.by : p.y - m.y;
     p.vx = p.vx === m.lvx ? m.bvx : p.vx - m.vx;
     p.vy = p.vy === m.lvy ? m.bvy : p.vy - m.vy;
-    if (p.facing === m.lf) p.facing = m.bf;
   }
 }
 
@@ -177,10 +178,8 @@ export function asSeen(state, test, arg, more) {
     if (!p) continue;
     m.bx = p.x;
     m.by = p.y;
-    m.bf = p.facing;
     p.x = m.lx = m.bx + m.x;
     p.y = m.ly = m.by + m.y;
-    p.facing = m.lf;
   }
   S.lifted = false;
   const res = test(state, arg, more);
@@ -191,19 +190,8 @@ export function asSeen(state, test, arg, more) {
     if (!p) continue;
     p.x = p.x === m.lx ? m.bx : p.x - m.x;
     p.y = p.y === m.ly ? m.by : p.y - m.y;
-    if (p.facing === m.lf) p.facing = m.bf;
   }
   return res;
-}
-
-// The way integrate() (players.js) turns a man this step.
-function turned(p, dt) {
-  let to;
-  if (p.legs && p.legs.face != null) return p.legs.face;
-  if (p.faceTarget) to = atan2(p.faceTarget.y - (p.y + p.vy * dt), p.faceTarget.x - (p.x + p.vx * dt));
-  else if (hypot(p.vx, p.vy) > 0.6) to = atan2(p.vy, p.vx);
-  else return p.facing;
-  return rotateToward(p.facing, to, (p.side === "D" ? 7.5 : 11) * dt);
 }
 
 // Lays the offsets on again. The step's share of the motion goes in as
@@ -215,33 +203,36 @@ function layFights(state, S, dt) {
     const m = M[i];
     const p = state.byId[m.id];
     if (!p) continue;
-    let lim = 3 * dt;
-    if (!m.on) {
+    let ex;
+    let ey;
+    if (m.on > 0) {
+      // Gliding to where the fight last put him.
+      ex = m.gx;
+      ey = m.gy;
+      m.on--;
+    } else {
+      let lim = 3 * dt;
       const k = Math.max(0, 1 - FIGHT.out * dt);
       m.tx = m.x * k;
       m.ty = m.y * k;
       // Off the hold and closing on the ball: back where he is judged.
       const room = roomAt(state, p, p, null, S.how) * FIGHT.all;
-      const l = hypot(m.tx, m.ty);
+      const l = len(m.tx, m.ty);
       if (l > room) {
         m.tx *= room / l;
         m.ty *= room / l;
         lim = 4 * dt;
       }
       if (Math.abs(m.tx) + Math.abs(m.ty) < 0.004) m.tx = m.ty = 0;
-    } else if (m.hurry) lim = 4 * dt;
-    m.hurry = false;
-    // No faster than a body is shoved.
-    let ex = m.tx - m.x;
-    let ey = m.ty - m.y;
-    const e = hypot(ex, ey);
-    if (e > lim) {
-      ex *= lim / e;
-      ey *= lim / e;
+      // No faster than a body is shoved.
+      ex = m.tx - m.x;
+      ey = m.ty - m.y;
+      const e = len(ex, ey);
+      if (e > lim) {
+        ex *= lim / e;
+        ey *= lim / e;
+      } else if (m.tx === 0 && m.ty === 0) continue; // back on his path
     }
-    // Back on his path.
-    if (!m.on && m.tx === 0 && m.ty === 0 && e <= lim) continue;
-    m.bf = turned(p, dt);
     m.bx = p.x;
     m.by = p.y;
     m.bvx = p.vx;
@@ -256,13 +247,11 @@ function layFights(state, S, dt) {
     m.by += m.bvy * dt;
     m.lx = p.x + p.vx * dt;
     m.ly = p.y + p.vy * dt;
-    m.lf = turned(p, dt);
     m.x += ex;
     m.y += ey;
-    m.on = false;
     M[n++] = m;
   }
-  M.length = n;
+  if (M.length !== n) M.length = n;
   S.lifted = false;
 }
 
@@ -275,16 +264,22 @@ function massOf(S, p) {
 }
 
 // Seconds until the defender is due off this block.
-function leftOf(state, b, d, how) {
+function leftOf(state, f, b, d) {
   const t = state.t;
   const fit = state.runFit;
   if (fit) {
-    for (const m of fit.men) {
-      if (m.id !== b.id) continue;
-      if (!m.until || (!fit.live && !m.lost)) return 9;
-      return m.since + m.until - t;
+    let m = f.man >= 0 ? fit.men[f.man] : null;
+    if (!m || m.id !== b.id) {
+      f.man = -1;
+      m = null;
+      for (let i = 0; i < fit.men.length; i++) if (fit.men[i].id === b.id) {
+        f.man = i;
+        m = fit.men[i];
+        break;
+      }
     }
-    return 9;
+    if (!m || !m.until || (!fit.live && !m.lost)) return 9;
+    return m.since + m.until - t;
   }
   const rs = d.rush;
   if (rs && rs.phase === "engaged" && rs.blockerId === b.id) {
@@ -300,7 +295,7 @@ function begin(state, S, b, d, rec, how) {
   const g = S.dice;
   let ux = d.x - b.x;
   let uy = d.y - b.y;
-  const gap = hypot(ux, uy) || 1;
+  const gap = len(ux, uy) || 1;
   ux /= gap;
   uy /= gap;
   const mb = massOf(S, b);
@@ -329,6 +324,7 @@ function begin(state, S, b, d, rec, how) {
     k: 1, seen: true,
     bt: state.t, bd: 0, who: 0, bk: "", bdir: 0, bf: 0, n: 0, won: false, last: 0,
     next: 0, held: undefined,
+    r1: -1, r2: -1, man: -1, wait: 0, glide: 1, worked: state.t, // steps until worked again
   };
   // The first exchange is the meeting itself.
   const who = run ? (both > -0.3 ? 1 : -1) : both < 0.6 ? -1 : 1;
@@ -427,14 +423,14 @@ function offSquare(state, f, b, d, how) {
     const c = state.phase === "yac" && state.carrier ? state.byId[state.carrier] : state.qb;
     qx = d.x - c.x;
     qy = d.y - c.y;
-    const l = hypot(qx, qy) || 1;
+    const l = len(qx, qy) || 1;
     qx /= l;
     qy /= l;
   }
   return clamp(1 - (qx * f.ux + qy * f.uy), 0, 1.5);
 }
 
-const ramp = (g, r) => smooth((g - r[0]) / (r[1] - r[0]));
+const ramp = (g, r) => (g >= r[1] ? 1 : g <= r[0] ? 0 : smooth((g - r[0]) / (r[1] - r[0])));
 // Yards between `p` and `c`, now or a moment on, whichever is less.
 function closing(p, c) {
   const dx = p.x - c.x;
@@ -494,37 +490,57 @@ function shareOf(state, f) {
 // offset gives way to it.
 function noteShoves(state, S) {
   const B = state.bumps;
-  if (!B) return;
+  if (!B || S.bumps === B.length) return;
   if (S.bumps > B.length) S.bumps = 0;
   for (; S.bumps < B.length; S.bumps++) {
     const u = B[S.bumps];
     if (u.kind !== "pile" && u.kind !== "hit") continue;
     for (const f of S.live) {
-      if (f.on === u.a || f.on === u.b || f.by === u.a || f.by === u.b || (f.help && (f.help === u.a || f.help === u.b))) f.hit = state.t;
+      if (f.on === u.a || f.on === u.b || f.by === u.a || f.by === u.b || (f.help && (f.help === u.a || f.help === u.b))) {
+        f.hit = state.t;
+        f.wait = 0;
+      }
     }
   }
 }
 
-function lay(S, id, x, y, hurry) {
+// Sends `id` gliding to the offset (x, y) over the next `n` steps.
+function lay(S, id, of, x, y, hurry, n, dt) {
   const m = manOf(S, id);
-  m.tx = x;
-  m.ty = y;
-  m.on = true;
-  m.hurry = hurry;
+  let ex = x - m.x;
+  let ey = y - m.y;
+  const lim = (hurry ? 4 : 3) * dt * n;
+  const e = len(ex, ey);
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  m.gx = ex / n;
+  m.gy = ey / n;
+  m.on = n;
+  m.of = of;
 }
 
-function work(state, S, f, b, d, h, dt, how) {
+// Stops whoever was gliding with the fight on `of` (or only `id`).
+function halt(S, of, id) {
+  const M = S.men;
+  for (let i = 0; i < M.length; i++) if (M[i].of === of && (id === null || M[i].id === id)) M[i].on = 0;
+}
+
+// Works the fight on over the `dt` seconds since it last was, and sends
+// the bodies gliding there over the next `n` steps of `step` seconds.
+function work(state, S, f, b, d, h, dt, how, n, step) {
   const F = FIGHT;
   const t = state.t;
   let ux = d.x - b.x;
   let uy = d.y - b.y;
-  const gap = hypot(ux, uy);
+  const gap = len(ux, uy);
   if (gap > 0.2) {
     // The axis follows slowly, so a quick turn doesn't fling the offset.
     const e = Math.min(1, dt * 6);
     ux = f.ux + (ux / gap - f.ux) * e;
     uy = f.uy + (uy / gap - f.uy) * e;
-    const l = hypot(ux, uy) || 1;
+    const l = len(ux, uy) || 1;
     f.ux = ux / l;
     f.uy = uy / l;
   }
@@ -535,7 +551,7 @@ function work(state, S, f, b, d, h, dt, how) {
   const go = ((b.vx + d.vx) * ux + (b.vy + d.vy) * uy) * 0.5;
   const across = ((b.vx + d.vx) * lx + (b.vy + d.vy) * ly) * 0.5;
 
-  const left = how === "struggle" ? 9 : leftOf(state, b, d, how);
+  const left = how === "struggle" ? 9 : leftOf(state, f, b, d);
   const live = state.phase === "live" || !!state.runFit || f.kind === "screen" || f.kind === "stalk";
   // (In the pocket a second blocker only puts the win off.)
   const due = live && (!h || (!!state.pocket && !state.runFit));
@@ -543,7 +559,8 @@ function work(state, S, f, b, d, h, dt, how) {
   // Whose advantage it is: the heavier side, and the one lower and squarer.
   const off = h ? 0 : offSquare(state, f, b, d, how);
   const hip = d.rush && d.rush.hip && state.phase === "live" ? d.rush.hip : 0;
-  const heavy = clamp(((f.mb + f.mh * F.help * 0.5 - f.md) / ((f.mb + f.md) / 2) - (f.run ? 0.03 : F.rushLean)) / F.massFull, -1, 1);
+  const mean = (f.mb + f.md) / 2;
+  const heavy = clamp(((f.mb + f.mh * F.help * 0.5 - f.md) / mean - (f.run ? 0.03 : F.rushLean)) / F.massFull, -1, 1);
   const low = F.pad * (f.padB - f.padD) - F.angle * Math.max(0, off - 0.25) * 0.6 - 0.3 * hip + 0.05;
   f.edge = clamp(heavy * F.massShare + (low / F.levFull) * 0.6, -1, 1);
 
@@ -568,19 +585,12 @@ function work(state, S, f, b, d, h, dt, how) {
 
   // Forces. An even pair is matched; mass and leverage tip it.
   const mb = f.mb + f.mh * F.help;
-  const mean = (f.mb + f.md) / 2;
   const wb = mean + (mb - mean) * F.massLean * (h ? 0.2 : 0.5);
   const wd = mean + (f.md - mean) * F.massLean * 0.5;
   const fb = F.drive * wb * (1 + 0.35 * lev) * (1 + F.surge * f.eb);
   const fd = F.drive * wd * (1 - 0.35 * lev) * (1 + F.surge * f.ed);
   const M = f.mb + f.md + f.mh * F.help;
   const net = ((fb - fd) / M) * F.gain;
-  f.v += (net - F.stiff * f.x - F.damp * f.v) * dt;
-  f.x += f.v * dt;
-  if (f.x > F.most || f.x < -F.most) {
-    f.x = clamp(f.x, -F.most, F.most);
-    f.v *= 0.5;
-  }
   // Ground the side with the advantage wins slowly and keeps.
   const gw = f.edge * F.ground;
   f.gv += ((gw - f.gr) * F.groundRate * 4 - f.gv * 4) * dt;
@@ -594,16 +604,26 @@ function work(state, S, f, b, d, h, dt, how) {
     side -= clamp(hs, -1, 1) * 0.12;
   }
   const fs = ((F.drive * (f.who > 0 ? f.mb : f.md) * side) / M) * F.gain * 1.6;
-  f.vs += (fs - F.stiff * f.s - F.damp * f.vs) * dt;
-  f.s += f.vs * dt;
-  if (f.s > F.sideMost || f.s < -F.sideMost) {
-    f.s = clamp(f.s, -F.sideMost, F.sideMost);
-    f.vs *= 0.5;
-  }
   // The gap between them gives under load.
   const want = mv.open * env * F.squeeze;
-  f.vc += ((want - f.c) * 120 - f.vc * 16) * dt;
-  f.c = clamp(f.c + f.vc * dt, -0.1, 0.1);
+  const parts = dt > 0.02 ? 2 : 1;
+  const w = dt / parts;
+  for (let i = 0; i < parts; i++) {
+    f.v += (net - F.stiff * f.x - F.damp * f.v) * w;
+    f.x += f.v * w;
+    if (f.x > F.most || f.x < -F.most) {
+      f.x = clamp(f.x, -F.most, F.most);
+      f.v *= 0.5;
+    }
+    f.vs += (fs - F.stiff * f.s - F.damp * f.vs) * w;
+    f.s += f.vs * w;
+    if (f.s > F.sideMost || f.s < -F.sideMost) {
+      f.s = clamp(f.s, -F.sideMost, F.sideMost);
+      f.vs *= 0.5;
+    }
+    f.vc += ((want - f.c) * 120 - f.vc * 16) * w;
+    f.c = clamp(f.c + f.vc * w, -0.1, 0.1);
+  }
 
   // What is read of it.
   const scale = (F.drive * mean * 0.5) / M * F.gain;
@@ -636,9 +656,9 @@ function work(state, S, f, b, d, h, dt, how) {
   const sb = s * (1 - F.twist * 0.5);
   const sd = s * (1 + F.twist * 0.5);
   const hurry = room < 0.5 || t - f.hit < F.shoved;
-  lay(S, b.id, ux * (x - cb) + lx * sb, uy * (x - cb) + ly * sb, hurry);
-  lay(S, d.id, ux * (x + cd) + lx * sd, uy * (x + cd) + ly * sd, hurry);
-  if (h) lay(S, h.id, ux * x + lx * s, uy * x + ly * s, hurry);
+  lay(S, b.id, f.on, ux * (x - cb) + lx * sb, uy * (x - cb) + ly * sb, hurry, n, step);
+  lay(S, d.id, f.on, ux * (x + cd) + lx * sd, uy * (x + cd) + ly * sd, hurry, n, step);
+  if (h) lay(S, h.id, f.on, ux * x + lx * s, uy * x + ly * s, hurry, n, step);
   f.gap = gap + c;
   if (f.i >= 0) {
     const K = state.fights[f.i].track;
@@ -654,6 +674,36 @@ function work(state, S, f, b, d, h, dt, how) {
 const foes = [];
 const firsts = [];
 const seconds = [];
+const at1 = [];
+const at2 = [];
+
+// Whether every fight still stands on the records it was read from.
+function unchanged(S, L) {
+  if (S.read !== L.length) return false;
+  const live = S.live;
+  for (let i = 0; i < live.length; i++) {
+    const f = live[i];
+    const r = L[f.r1];
+    if (!r || (r.t1 !== null && r.t1 !== undefined)) return false;
+    if (f.r2 >= 0) {
+      const o = L[f.r2];
+      if (!o || (o.t1 !== null && o.t1 !== undefined)) return false;
+    }
+  }
+  return true;
+}
+
+function advance(state, S, f, b, d, h, dt, how) {
+  if (f.wait > 0) {
+    f.wait--;
+    return;
+  }
+  const span = clamp(state.t - f.worked, dt, 0.1);
+  f.worked = state.t;
+  f.wait = f.glide - 1;
+  work(state, S, f, b || state.byId[f.by], d || state.byId[f.on], h || (f.help ? state.byId[f.help] : null), span, how, f.glide, dt);
+  f.glide = FIGHT.every;
+}
 
 export function fightStep(state, dt, how) {
   if (!FIGHT.on || !(dt > 0)) {
@@ -662,11 +712,26 @@ export function fightStep(state, dt, how) {
   }
   const L = state.blocks;
   if (!L) return;
+  if (!L.length && !state.fightSim) return;
   const S = simOf(state);
   if (!S.lifted) liftFights(state);
   S.quiet = studiedUntil(state) !== undefined;
-  S.how = how;
+  if (S.how !== how) {
+    S.how = how;
+    S.read = -1;
+  }
   noteShoves(state, S);
+  if (unchanged(S, L)) {
+    const live = S.live;
+    for (let i = 0; i < live.length; i++) {
+      const f = live[i];
+      if (f.wait > 0) f.wait--;
+      else advance(state, S, f, null, null, null, dt, how);
+    }
+    layFights(state, S, dt);
+    return;
+  }
+  S.read = L.length;
   // Who holds whom now.
   let n = 0;
   let from = L.length;
@@ -680,17 +745,21 @@ export function fightStep(state, dt, how) {
       foes[n] = r.on;
       firsts[n] = r;
       seconds[n] = null;
+      at1[n] = i;
+      at2[n] = -1;
       n++;
     } else if (r.by !== firsts[j].by) {
       const d = state.byId[r.on];
       // The man the rusher names holds him; the other helps.
-      if (firsts[j].kind === "double" && r.kind !== "double") {
+      if ((firsts[j].kind === "double" && r.kind !== "double") || (d && d.rush && d.rush.blockerId === r.by && r.kind === "double" && firsts[j].kind === "double" && !state.runFit)) {
         seconds[j] = firsts[j];
         firsts[j] = r;
-      } else if (d && d.rush && d.rush.blockerId === r.by && r.kind === "double" && firsts[j].kind === "double" && !state.runFit) {
-        seconds[j] = firsts[j];
-        firsts[j] = r;
-      } else if (!seconds[j]) seconds[j] = r;
+        at2[j] = at1[j];
+        at1[j] = i;
+      } else if (!seconds[j]) {
+        seconds[j] = r;
+        at2[j] = i;
+      }
     }
   }
   // (A record closed this step may be opened again.)
@@ -710,9 +779,15 @@ export function fightStep(state, dt, how) {
       end(state, f);
       f = null;
     }
-    if (!f) f = begin(state, S, b, d, r, how);
-    else if (f.held !== undefined) {
+    if (!f) {
+      f = begin(state, S, b, d, r, how);
+      // Fights take turns, so that no one step works them all.
+      f.glide = 1 + (S.n++ % FIGHT.every);
+      f.worked = state.t - dt;
+    } else if (f.held !== undefined) {
       f.held = undefined;
+      f.wait = 0;
+      f.worked = state.t - dt;
       if (f.i >= 0) {
         const rec = state.fights[f.i];
         rec.t1 = null;
@@ -720,10 +795,14 @@ export function fightStep(state, dt, how) {
       }
     }
     f.seen = true;
+    f.r1 = at1[j];
+    f.r2 = at2[j];
     const h = o ? state.byId[o.by] : null;
     const hid = h ? h.id : null;
     if (hid !== f.help) {
+      if (f.help) halt(S, f.on, f.help);
       f.help = hid;
+      f.wait = 0;
       f.mh = h ? massOf(S, h) : 0;
       if (f.i >= 0) {
         const rec = state.fights[f.i];
@@ -735,19 +814,20 @@ export function fightStep(state, dt, how) {
       }
       if (h) f.v += 0.5;
     }
-    work(state, S, f, b, d, h, dt, how);
+    advance(state, S, f, b, d, h, dt, how);
   }
   let m = 0;
   for (let i = 0; i < live.length; i++) {
     if (live[i].seen) live[m++] = live[i];
     else if (live[i].held === undefined) end(state, live[i]);
   }
-  live.length = m;
+  if (live.length !== m) live.length = m;
   layFights(state, S, dt);
 }
 
 function end(state, f) {
   f.seen = false;
+  halt(state.fightSim, f.on, null);
   if (f.i < 0) return;
   const rec = state.fights[f.i];
   if (rec.t1 === null) rec.t1 = state.t;
@@ -762,6 +842,7 @@ export function endFights(state) {
   }
   const S = state.fightSim;
   if (!S) return;
+  S.read = -1;
   if (S.lifted) {
     // Ended mid-step: leave each man where he was seen.
     for (const m of S.men) {
@@ -775,7 +856,6 @@ export function endFights(state) {
       p.y = m.ly = p.y + m.y;
       p.vx = m.lvx = p.vx + m.vx;
       p.vy = m.lvy = p.vy + m.vy;
-      m.bf = m.lf = p.facing;
     }
     S.lifted = false;
   }
