@@ -4,6 +4,7 @@ import { steer, speedOf } from "./players.js";
 import { hypot, atan2, sin, cos, exp } from "./math.js";
 import { freePressure } from "./free-scramble-defense.js";
 import { letGoStep, squareUp } from "./screen-play.js";
+import { quickRush, quickBlock, fixHold, fixRush } from "./line-engine.js";
 import { isWide, inNarrow, narrow } from "./front.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
@@ -370,6 +371,7 @@ export function rushStep(state, r, dt) {
     return;
   }
   if (rs.phase === "approach") {
+    if (state.screen && state.screen.kind && quickRush(state, r, b, dt)) return;
     const aim = rushAim(state, r);
     if ((state.free || (state.physics === 2 && !rs.crash && !rs.loop)) && meetBlocker(state, r, b, aim, dt)) return;
     steer(r, aim.x, aim.y, dt, state.physics === 2 ? COME_GO : { arrive: false, speedFrac: 0.92 });
@@ -398,6 +400,12 @@ export function rushStep(state, r, dt) {
     }
     // Locked up: the pair drifts toward the QB at a push rate; edge rushers
     // also bend the arc around the corner.
+    if (state.screen && state.screen.kind) {
+      if (quickRush(state, r, b, dt)) return;
+      const vx = r.vx, vy = r.vy;
+      pairStep(state, r, b, dt);
+      return fixRush(state, r, b, dt, vx, vy);
+    }
     if (state.physics === 2) return pairStep(state, r, b, dt);
     const toQ = atan2(qb.y - r.y, qb.x - r.x);
     const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse) * (state.runBlocking ? 0.15 : 1);
@@ -423,6 +431,7 @@ export function blockStep(state, b, dt) {
   if (state.playAction && holdHole(state, b, dt)) return;
   if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
+  if (state.screen && state.screen.kind && (quickBlock(state, b, r, dt) || (r && r.rush.phase === "engaged" && fixHold(state, b, r, dt)))) return;
   if (state.screen && squareUp(state, b, r, dt, setPoint)) return;
   // The ball is out and his man has shed him (or he had none): he jogs
   // toward where it's going, as a lineman does after a pass.

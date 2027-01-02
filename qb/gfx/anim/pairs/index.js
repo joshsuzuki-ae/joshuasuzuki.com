@@ -81,7 +81,8 @@ export function createContact(approach, spec) {
 function inertial(core, spec) {
   const make = () => spec.builds.map((b) => new Pose(b));
   const out = make(), prev = make(), now = make(), seen = [{}, {}];
-  const blendIn = core.blendIn ?? 0.3, blendOut = core.blendOut ?? 0.4;
+  const blendIn = core.blendIn ?? 0.3;
+  let blendOut = core.blendOut ?? 0.4, most = Infinity;
   const ease = (d, o) => (core.steps ? core.steps.live(createInertia(d, o), d) : createInertia(d, o));
   const inn = [0, 1].map((k) => ease((core.blendEach && core.blendEach[k]) || blendIn, core.inertia.in));
   const gone = [0, 1].map(() => ease(blendOut, core.inertia.out));
@@ -94,7 +95,9 @@ function inertial(core, spec) {
     // is left: for playback over some other pose.
     kept: (k) => (phase < 2 ? out[k] : now[k]), get share() { return phase >= 2 ? gone[0].left : 1; },
     get t() { return (n - 1) * DT; },
-    end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; api.leaving = hold <= 0; },
+    end(how = "release") { if (outcome || spec.kind !== "block") return; outcome = how; api.outcome = how; if (core.holdFor) hold = core.holdFor[how] ?? hold; hold = Math.min(hold, most); api.leaving = hold <= 0; },
+    // Before end(): hands back within `wait` seconds and over `dur`.
+    ease(dur, wait, o) { if (outcome) return; blendOut = dur; most = wait; for (let k = 0; k < 2; k++) gone[k] = ease(dur, { ...core.inertia.out, ...o }); },
     // Whether hand-back is near, so that the exit poses are worth knowing.
     get soon() { return !!outcome && left + DT >= hold; },
     step(a, b, exit) {
@@ -120,7 +123,7 @@ function inertial(core, spec) {
       if (outcome) {
         left += DT;
         // They stay held while the poses underneath would run together.
-        if (left >= hold && !api.leaving) api.leaving = !(exit && core.holds && core.holds(left - hold, exit));
+        if (left >= hold && !api.leaving) api.leaving = !(exit && core.holds && (most === Infinity || left - hold < 0.1) && core.holds(left - hold, exit));
       }
       // Watch the exit poses for one step to learn their speed.
       if (api.leaving && exit && n > 0) phase = Math.min(3, phase + 1);

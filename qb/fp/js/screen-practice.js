@@ -50,7 +50,7 @@ export const SCREENS = {
       [641098499, "cover3Match", 1],
       [663819808, "cover2", 1],
       [623632258, "tampa2", -1],
-      [890979723, "tampa2", 1],
+      [236962790, "tampa2", 1],
       [905545543, "tampa2", -1],
     ],
   },
@@ -77,7 +77,7 @@ export const SCREENS = {
       [750881460, "cover3", -1],
       [393263858, "cover3", 1],
       [852966035, "cover4", -1],
-      [976615982, "cover3", 1],
+      [836730790, "cover3", 1],
       [79044344, "cover3", -1],
       [639803860, "cover3Match", 1],
       [631262101, "cover3Match", -1],
@@ -91,7 +91,7 @@ const ORDER = Object.keys(SCREENS);
 export const OPTIONS = {
   rpo: {
     concept: "rpo", book: "reid", formation: "gunTrips", name: "RPO bubble", seed: "rpo-1",
-    brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
+    brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it past 1.5 seconds and you risk a flag; by 2 it's likely.",
     coverages: ["cover2", "tampa2", "cover1", "cover3"],
     draws: [
       [390668380, "cover2", 1],
@@ -109,11 +109,11 @@ export const OPTIONS = {
     brief: "Every snap is the shovel option, and you keep the ball at the mesh. Flip it right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
     coverages: ["cover3", "cover3Match", "cover6", "tampa2"],
     draws: [
-      [388076139, "cover3Match", 1],
+      [716847160, "cover3Match", 1],
       [379981154, "cover3Match", -1],
       [368902558, "cover3Match", 1],
       [912272474, "cover3Match", -1],
-      [983768972, "tampa2", 1],
+      [886487533, "tampa2", 1],
       [546226017, "cover3Match", -1],
       [264063291, "cover3Match", 1],
       [830864995, "cover3Match", 1],

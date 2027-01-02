@@ -63,6 +63,12 @@ const ALLOWED = [
     off: 2.5, offHelmet: 2.75,
     when: (e) => e.free && LINEMEN.has(e.pos),
   },
+  {
+    name: "spare blockers stepping over to help",
+    why: "a blocker with nobody of his own closes onto a rusher beside him (gfx/anim/pairs/fight/double/)",
+    off: 2.2, offHelmet: 2.2,
+    when: (e) => e.what === "set",
+  },
 ];
 
 // Measurements left out altogether. `when(e)` as above. Besides these,
@@ -372,7 +378,7 @@ function createPage(c, R) {
       const pp = app.postPlay;
       pp.elapsed += dt;
       if (pp.elapsed >= pp.whistleAt) settle(pp);
-      if (pp.elapsed >= pp.replayAt || (pp.blocked && pp.settled && pp.elapsed >= pp.whistleAt + 0.15)) { app.postPlay = null; settle(pp); enter(s); }
+      if (pp.elapsed >= pp.replayAt) { app.postPlay = null; settle(pp); enter(s); }
     }
     const tape = app.replay ? flow.tape : flow.loopTape;
     withRecording(tape, s, app.frames);
@@ -385,9 +391,6 @@ function createPage(c, R) {
     eyes();
     ctx.film = active() ? (P.footprint ||= V.playFootprint(app.frames, s.los, s.ballX)) : null;
     ctx.under = active() ? 0.2 : 0;
-    const pp = app.postPlay;
-    if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = V.carrierBlocked(s, view);
-    ctx.lift = !rep && pp && pp.blocked ? 0.6 : 0;
     if (!replayCam.update(s, dt)) V.updateView(view, ds, ctx, dt);
     else V.stopShake(view);
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting, replayCam.on ? replayCam.glides : M.carry.glidesIn(view));

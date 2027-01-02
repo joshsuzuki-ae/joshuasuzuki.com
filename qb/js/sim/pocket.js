@@ -722,7 +722,7 @@ export function trackBlocks(state) {
     if (on && (!held || held.by !== rs.blockerId)) {
       if (held) held.t1 = state.t;
       rs.held = state.blocks.length;
-      state.blocks.push({ by: rs.blockerId, on: r.id, t0: state.t, t1: null, kind: state.runBlocking ? "run" : "pass" });
+      state.blocks.push({ by: rs.blockerId, on: r.id, t0: state.t, t1: null, kind: state.runBlocking || (state.rpoRun && state.rpoRun.line) ? "run" : "pass" });
       if (rs.onT === null && shaped(state)) locked(state, r);
     } else if (!on && held) {
       held.t1 = state.t;

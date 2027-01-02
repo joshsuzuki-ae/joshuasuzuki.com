@@ -22,12 +22,14 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
+import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
+import { fakeHolds, fakeBeaten } from "./after-catch.js";
 import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
@@ -4403,6 +4405,7 @@ export function step(state, dt = DT) {
       }
     }
     if (state.screen) screenStep(state, null, dt);
+    if (state.screen && state.screen.kind) for (const b of state.offense) keepApart(state, b, dt);
     if (state.screen && state.screen.rules) screenContact(state);
     for (const d of state.defense) {
       defenderStep(state, d, dt);
@@ -4890,6 +4893,7 @@ function queueThrow(state, cmd) {
     const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
     state.throwQueue.releaseT = state.t + Math.ceil(wait / DT - 1e-6) * DT;
     if (state.rpoRun) rpoHolds(state, state.throwQueue);
+    else fakeHolds(state, state.throwQueue);
   }
   if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
@@ -4903,12 +4907,13 @@ function releaseQueuedThrow(state) {
   // Pressed before he can let it go: hold the press and throw the first moment he can.
   if (state.rpoRun) rpoTurns(state, q, setEyes);
   if (state.rpoRun && rpoHolds(state, q)) return;
+  if (q.fakeHold && fakeHolds(state, q)) return;
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
-  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - (state.rpoRun ? rpoTurnFrom(state, q) : q.t0) < 0.6) {
+  if (!q.fakeHold && Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - (state.rpoRun ? rpoTurnFrom(state, q) : q.t0) < 0.6) {
     if (q.releaseT !== undefined) q.releaseT = Math.max(q.releaseT, state.t + DT);
     return;
   }
@@ -5422,6 +5427,7 @@ function setupScreen(state) {
   // expect (screenRead).
   if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
   startScreenPlay(state, target);
+  planQuick(state);
   if (screenRulesOn(state) && calledScreenMan(target.route.key)) startScreenRules(state, target);
 }
 
@@ -5698,7 +5704,7 @@ function escortBlocks(state, carrier) {
       }
     }
     if (!near) continue;
-    if (b.route && b.route.run) b.route.run.escortT = state.t;
+    b.escortT = state.t;
     if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
@@ -5917,6 +5923,7 @@ function checkSack(state) {
     if (d > 0.85) continue;
     if (state.free && (freeClears(state, r) || freeSlips(state, r, d))) continue;
     if (state.pocket && heldOff(state, r)) continue;
+    if (state.throwQueue && fakeBeaten(state) && (releaseQueuedThrow(state), state.ball.state !== "held")) return;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;
@@ -6083,6 +6090,7 @@ function startYac(state, carrier, res) {
     for (const p of state.offense) p.faceTarget = null;
     startCarry(state, carrier);
     trackBlocks(state);
+    if (state.rpoRun && state.rpoRun.front) lineCaught(state, res.kind === "complete");
   }
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }
@@ -6127,6 +6135,7 @@ function yacStep(state, dt) {
       else d.down -= dt;
       continue;
     }
+    if (offenseBall && state.rpoRun && state.rpoRun.front && lineAfter(state, d, c, dt)) continue;
     if (offenseBall && stillBlocked(state, d)) {
       brake(d, dt);
       continue;
@@ -6210,6 +6219,10 @@ const ADD_ON_HOLD = 1.6;
 // get off the block.
 const SHED_AFTER_THROW = 0.7;
 function stillBlocked(state, d) {
+  if (state.rpoRun && state.rpoRun.front) {
+    const k = lineKeeps(state, d);
+    if (k !== null) return k;
+  }
   return !!(d.rush && d.rush.phase === "engaged" && state.ball.releaseT != null && state.t < state.ball.releaseT + SHED_AFTER_THROW);
 }
 

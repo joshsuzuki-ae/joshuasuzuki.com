@@ -37,6 +37,9 @@ test("the ball stays in the open picture through the flight", () => {
       for (const sh of [shape, { ...shape, side: 0.3 }]) {
         for (let i = Math.ceil((play.release + 0.25) * 60); i / 60 < play.arrive - DT; i += 2) {
           const c = d.at(i * DT, sh, DT, true, {}), b = play.ball(i * DT), s = shotAt(d, i * DT);
+          // The close shot on the passer stays for his follow-through and
+          // lets the ball leave it.
+          if (s.beat === "release") { assert.ok(i * DT < play.release + 0.45, "the follow-through is brief"); continue; }
           assert.ok(inside(c, sh, b.x, b.y, b.z), `${s.beat}/${s.kind} ${sh.aspect} side ${sh.side}: ball at ${i}`);
           if (i * DT + DT > A.keyT - 0.12) {
             const j = play.of(s.subject);
