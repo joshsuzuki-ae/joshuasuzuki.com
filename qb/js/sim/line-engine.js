@@ -346,7 +346,11 @@ export function lineFoe(state, d, dt) {
   const floor = state.los + (shovel ? S.floor : LINE.floor) - o.oy * LINE.gap - over * LINE.give;
   if (over > 0) vy -= LINE.give * clamp(over * 2, 0, 1.3);
   vy = clamp(vy, Math.min(0.5, (floor - d.y) * 4), Math.max(-0.5, (top - d.y) * 4));
-  if (shovel) vx += laneOut(state, F, (d.x + b.x) / 2) * S.open;
+  if (shovel) {
+    vx += laneOut(state, F, (d.x + b.x) / 2) * S.open;
+    const fl = state.byId[P.flip];
+    if (fl && Math.abs(fl.x - b.x) < 2 && b.y - fl.y < 0.9 && (b.x - fl.x) * (P.flipSide || 1) > -0.5) vy = Math.max(vy, Math.min(2.2, (top + 0.3 - d.y) * 5));
+  }
   // Off the back selling his fake.
   const rb = P.rb ? state.byId[P.rb] : null;
   if (rb && P.decided !== null && dist(rb, b) < LINE.room + 0.6 && rb.y < b.y) vy = Math.max(vy, 0.6);
@@ -480,6 +484,12 @@ export function lineMan(state, b, dt) {
         let ty = Math.min(top, d.y + wy * LINE.gap * 0.8);
         if (f.up || ty >= top) tx = d.x + (state.qb.x - d.x) * clamp((d.y - top) / Math.max(1, d.y - state.qb.y), 0, 1);
         const v = (g > 2.6 ? LINE.fireFar : LINE.fire) * m.k;
+        // Beside the shovel's man: up over his path before going across it.
+        const fl = shovel ? state.byId[P.flip] : null;
+        if (fl && Math.abs(fl.x - b.x) < 2.2 && b.y < floor + 0.25 && (b.x - fl.x) * (P.flipSide || 1) > -0.3) {
+          tx = b.x + clamp(tx - b.x, -0.3, 0.3);
+          ty = Math.max(ty, floor + 0.4);
+        }
         go(b, tx, Math.max(ty, Math.min(floor, b.y + 0.5)), v, dt, g > 2 && ty >= top ? 0 : 1.2);
         return true;
       }

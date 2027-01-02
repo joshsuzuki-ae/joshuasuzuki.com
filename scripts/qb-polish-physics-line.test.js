@@ -135,3 +135,20 @@ test("dropbacks are left alone", () => {
   assert.ok(s.blocks.length && s.blocks.every((b) => b.kind === "pass" || b.kind === "double"));
   assert.ok(LINE.top <= 1);
 });
+
+test("the shovel's man crosses behind the line untouched", () => {
+  for (let i = 0; i < 6; i++) {
+    const s = snap(i, "shovel", "gunTrey", i % 2 ? FP : {});
+    const man = s.byId[s.rpoRun.flip];
+    const held = s.rushers.filter((d) => d.rush.blockerId);
+    let near = 9;
+    const watch = () => {
+      if (s.t < 0.5 || (s.phase !== "live" && s.phase !== "air")) return;
+      for (const p of [...lineOf(s), ...held]) near = Math.min(near, apart(p, man));
+    };
+    until(s, 0.8, watch);
+    throwFirst(s);
+    until(s, 2.5, watch);
+    assert.ok(near > 0.5, `came within ${near.toFixed(2)}`);
+  }
+});
