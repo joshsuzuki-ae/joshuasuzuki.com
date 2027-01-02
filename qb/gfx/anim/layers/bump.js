@@ -5,6 +5,7 @@ import { isSolid, bumpAt, swerveAt, reachAt, touchAt, fightAt, fightHelpAt, afoo
 import { tackleAt, meshOf, blockAt } from "../sim-read.js";
 import { inTackle } from "./pursuit/read.js";
 import { BUMP, kindOf, createHit, beginHit, followHit, endOf, createAsk, clearAsk, askHit, createSwerve, resetSwerve, stepSwerve, askSwerve } from "./bump/shape.js";
+import { createRoom, resetRoom, keepRoom } from "./bump/room.js";
 import { createFeet, resetFeet, stepFeet, layBody, headingOf, createReach, resetReach } from "./bump/body.js";
 
 const LONGEST = 4; // seconds back a record may still matter
@@ -13,12 +14,12 @@ const HANDS = new Set(["help", "chip"]);
 const BUSY = new Set(["catch", "mesh", "ride", "flip", "load", "throw", "fall", "down", "rising", "eyes", "clap", "huddle", "huddleQb"]);
 
 const create = (m) => ({
-  m, hits: [createHit(), createHit()], A: createAsk(), S: createFeet(), mem: createReach(),
+  m, hits: [createHit(), createHit()], A: createAsk(), S: createFeet(), mem: createReach(), room: createRoom(),
   free: [1, 1], w: 1, tied: 0, on: false, kind: "", seenRec: null, live: false, swerve: createSwerve(),
 });
 function reset(B) {
   for (const H of B.hits) { H.on = false; H.rec = null; }
-  resetFeet(B.S); resetSwerve(B.swerve); resetReach(B.mem);
+  resetFeet(B.S); resetSwerve(B.swerve); resetReach(B.mem); resetRoom(B.room);
   B.w = 1; B.tied = 0; B.on = B.live = false; B.kind = ""; B.seenRec = null;
   B.free[0] = B.free[1] = 1;
 }
@@ -40,6 +41,8 @@ function freeOf(m, F, s, t, T, pile) {
   if (T && (T.carrier === id || inTackle(T, id, t))) return 0;
   if (BUSY.has(I.why) || BUSY.has(I.kind)) return 0;
   if (m.layer === "stance" && t < 0.35) return 0;
+  // The simulation lets others close in on a man it has down.
+  if (m.it.p.down > 0 && m.it.p.side === "D") return 0;
   let w = 1;
   const C = m.catcher;
   if (C && C.mode) {
@@ -254,6 +257,8 @@ export default function createLayer() {
         B.tied += clamp(tied - B.tied, -dt / 0.2, dt / 0.15);
       }
       armsFree(m, B, s, t, dt, first);
+      const H0 = B.hits[0], H1 = B.hits[1], one = H0.on ? H0.who : null, two = H1.on ? H1.who : null;
+      keepRoom(B.room, A, m, F, one, two, H0.on && H0.kind === "pile" ? one : H1.on && H1.kind === "pile" ? two : null, dt, first);
       const G = m.runner && m.runner.run, steps = !(G && G.seen && G.act) && !(m.qb && m.qb.on);
       stepFeet(B.S, m, A, B.w * (1 - B.tied) * (steps ? 1 : 0), dt, B.tied < 0.1 && B.w > 0.5 && steps);
       B.kind = kind || (sw ? "swerve" : "");

@@ -9,9 +9,13 @@ export const BUMP = {
   dv: 4, // yd/s change of velocity that counts as a full blow
   full: 0.6, // recorded force that counts as a full blow
   swerve: 0.12, // radians of lean into a detour
-  tied: 0.7,
+  tied: 0.7, // share of a shove a man tied up in a block shows
   passer: 0.7, // share a scrambling quarterback shows with the ball in both hands
-  escape: 0.6, // share a carrier shows of a blow he is already moving away from // share of a shove a man tied up in a block shows
+  escape: 0.6, // share a carrier shows of a blow he is already moving away from
+  shift: 0.4, // share of the keyed hip shift shown
+  most: 0.04, // most body yards the hips move off his spot
+  room: 0.5, // body yards kept between his trunk and a neighbour's
+  into: 0.3, // and between a piling carrier's and the man he drives into
   after: 1.25, // seconds a reaction may outlast the touch
   // Least and most strength each kind shows.
   brush: [0.4, 1], bump: [0.45, 1], hit: [0.8, 1.1], jam: [0.55, 1], pile: [0.75, 1.1],

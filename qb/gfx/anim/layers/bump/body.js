@@ -243,7 +243,7 @@ function reachFor(m, i, w, cy, a) {
   const q = handQ(S, [dx * 0.6, 0.8, dz * 0.6], [dx, -0.4, dz]);
   const pole = [S.sg * Math.cos(cy) * 0.7, -1, -S.sg * Math.sin(cy) * 0.7];
   stash(pose, i, kept);
-  setArm(sk, pose, fk, i, wrist, q, { hand: q, curl: 0.05, soft: 0.03 });
+  setArm(sk, pose, fk, i, wrist, pole, { hand: q, curl: 0.05, soft: 0.03 });
   const B = ARM[i], e = w * w * (3 - 2 * w);
   for (let j = 1; j < 6; j++) qnlerp(pose.q, B[j] * 4, kept, j * 4, pose.q, B[j] * 4, e);
   for (const b of B) forwardBone(sk.rig, pose.q, fk, b);
