@@ -234,18 +234,35 @@ test("a caption keeps the part of the reason that explains the grade", async () 
   assert.ok(n > 100, `${n} graded captions`);
 });
 
+// The first snap that ended this way. Touchdowns are rare, so where the
+// shared snaps have none the search goes on through the shipped snaps
+// nearest the goal, and then through a few of them moved to the 8.
+function endedAs(kind, td = false) {
+  const { snaps, def, played } = kit;
+  const fits = (p) => !!p && p.entry.result.kind === kind && !!p.entry.result.td === td && (kind !== "complete" || p.entry.result.yards > 3);
+  const hit = played.find(fits);
+  if (hit) return hit;
+  const way = kind === "scramble" ? "run" : "answer";
+  const all = snaps.shippedSnaps(225).sort((a, b) => (td ? b.scenario.los - a.scenario.los : a.scenario.los - b.scenario.los));
+  const moved = td ? all.slice(0, 20).map((s) => ({ ...s, scenario: { ...s.scenario, los: 92, togo: 8 } })) : [];
+  for (const s of [...all.slice(0, 40), ...moved]) {
+    const p = snaps.playOne(s, way);
+    if (fits(p) && def.COVERAGES[p.state.coverageKey]) return p;
+  }
+  assert.fail(`no snap ended as ${kind}${td ? " for a touchdown" : ""}`);
+}
+
 test("late-clock, scramble and two-part reasons keep their point", async () => {
-  const { W, M, played } = await setup();
-  const of = (kind, td = false) => played.find((p) => p.entry.result.kind === kind && !!p.entry.result.td === td && (kind !== "complete" || p.entry.result.yards > 3));
+  const { W, M } = await setup();
   const say = (p, play, why) => {
     const t = gradedCaption({ state: p.state, entry: { ...p.entry, grade: { ...p.entry.grade, play, why } } });
     sound(t, why);
     assert.ok(t.length <= W.TAPE_ROOM && (t.match(/: /g) || []).length <= 1, `"${why}" -> "${t}"`);
     return t;
   };
-  const done = of("complete");
-  const scored = of("complete", true);
-  const run = of("scramble");
+  const done = endedAs("complete");
+  const scored = endedAs("complete", true);
+  const run = endedAs("scramble");
   const cases = [
     [done, -1, "Tackled in bounds short of the goal with no timeouts and 0:16 left: no time for another snap. X keeps the clock alive.", /^Tackled in bounds.*: no time for another snap\.$/],
     [done, -1, "Tackled in bounds short of the goal with 0:12 left: no time for another snap.", /^Tackled in bounds.*: no time for another snap\.$/],
