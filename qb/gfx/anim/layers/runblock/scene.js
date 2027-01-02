@@ -57,7 +57,7 @@ export function readScene(W, F) {
   W.runs = runBlocking(s) || (ph === "yac" && !!s.run && W.called);
   W.kept = recorded(s);
   W.fit = W.runs ? fitOf(s) : null;
-  W.out = firesOut(s); W.loose = W.out ? "" : coverOf(s); W.k = F.scale || 1;
+  W.out = firesOut(s); W.loose = W.out ? "" : coverOf(s); W.k = Math.sqrt(F.scale || 1);
   if (!W.runs && !W.kept && !W.loose) return false;
   W.t = s.t || 0; W.tape = !!F.tape || !!s.tape; W.given = ph === "yac";
   callOf(s, W.call);

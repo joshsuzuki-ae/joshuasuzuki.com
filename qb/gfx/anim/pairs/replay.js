@@ -110,15 +110,9 @@ export function createRecording(scale = 1) {
     },
     // Holds the pose just recorded for `id`, and whatever it is blended
     // with, `dx, dy` off its spot.
-    // `carried`: the same offset runs on through whatever comes before and after.
-    aside(id, dx, dy, carried = false) {
+    aside(id, dx, dy) {
       const tr = open.get(id);
-      if (tr && !tr.edit && tr.n) { (tr.aside ||= [])[tr.n - 1] = [dx, dy]; if (carried) tr.carried = true; }
-    },
-    // Moves the edit just recorded for `id` further off.
-    nudge(id, tick, dx, dy) {
-      const tr = open.get(id);
-      if (tr && tr.edit && tr.from + tr.n === tick + 1) { const r = tr.rows[tr.n - 1]; r[5] += dx; r[6] += dy; tr.carried = true; }
+      if (tr && !tr.edit && tr.n) (tr.aside ||= [])[tr.n - 1] = [dx, dy];
     },
     edit(tick, id, meta, e) {
       const tr = begin(id, meta, tick);
@@ -139,7 +133,7 @@ export function createRecording(scale = 1) {
         if (j < 0) continue;
         let tail = 1;
         if (j >= tr.n && !tr.holds) {
-          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || (following(tr) && !(tr.carried && following(tr).edit))) continue;
+          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || following(tr)) continue;
           const Z = tr.rows[tr.n - 1];
           if (tr.edit ? Z[0] < 0.05 && hypot2(Z[5], Z[6]) < 0.05 : tape.weight(Z) < 0.05) continue;
           tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
@@ -185,13 +179,11 @@ export function createRecording(scale = 1) {
           if (tr.over && x - tr.from < cross) {
             const u = tr.over, Z = u.rows[u.n - 1];
             o.over = u.edit ? { edit: editOf(u, Z) } : { from: u.from, pose: decode(u, Z, buf(u).a), w: tape.weight(Z), age: (u.from + u.n - 1 - u.since) / HZ, way: u.way || u.wayIn };
-            if (tr.carried && u.edit && tr.aside[0]) o.over.edit.dx = o.over.edit.dy = 0;
           }
         }
         if (this.layer) {
-          if (was && was.tail && o.edit && (tr.kind === "space" || was.carried)) { was.onto = o.edit; continue; }
-          if (o.pose && tail < 1 && tr.carried && following(tr)) { o.tail = o.carried = true; o.aside = null; }
-          else if (o.pose && tail < 1 && tr.kind === "set") o.tail = true;
+          if (was && was.tail && o.edit && tr.kind === "space") { was.onto = o.edit; continue; }
+          if (o.pose && tail < 1 && tr.kind === "set") o.tail = true;
         }
         out.set(tr.id, o);
       }

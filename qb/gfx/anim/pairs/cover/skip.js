@@ -4,7 +4,9 @@
 import { framesOf } from "../../layers/takedown/frames.js";
 
 const SLOTS = 7, HZ = 60;
-const MOST = 12 * HZ; // ticks filled at most
+// Ticks filled a frame, seconds the fill may trail what is shown, and
+// seconds filled at most.
+export const FILL = { ticks: 3, ahead: 0.6, most: 10 };
 
 // The recorded steps of finished play `s`, or null.
 export function stepsOf(s, tape) {
@@ -14,9 +16,10 @@ export function stepsOf(s, tape) {
   return fr;
 }
 
-// Whether the skipped stretch of `s` can be filled in. Only runs, whose
+// Whether the skipped stretch of `s` can be filled in: runs whose
+// fall is drawn from `s.tackle` outside this recording and whose
 // blocks are all in their records.
-export const fillable = (s, fr) => !!fr && !!s.run && !s.throwInfo && s.physics === 2 && !!s.runFit && Array.isArray(s.blocks) && Number.isFinite(s.yacStart) && !!s.byId && !!s.qb;
+export const fillable = (s, fr) => !!fr && !!s.run && !s.throwInfo && s.physics === 2 && !!s.runFit && Array.isArray(s.blocks) && Number.isFinite(s.yacStart) && !!s.byId && !!s.qb && !!s.tackle;
 
 // A stand-in for `s` that can be put at any recorded moment.
 export function createFill(s, fr, from) {
@@ -35,12 +38,13 @@ export function createFill(s, fr, from) {
   st.byId = byId; st.qb = byId[s.qb.id] || s.qb;
   st.ball = { ...(s.ball || {}) }; st.result = null; st.phase = "yac"; st.t = from;
   const stop = s.tackle && Number.isFinite(s.tackle.t0) ? Math.min(s.t, s.tackle.t0) : s.t;
-  const end = Math.min(Math.floor(stop * HZ) - 1, Math.round(from * HZ) + MOST);
+  let end = Math.min(Math.floor(stop * HZ) - 1, Math.round((from + FILL.most) * HZ));
   let i = Math.ceil(from * HZ - 1e-3);
   const o = men.length * SLOTS;
   return {
     state: st,
     stand: (id) => byId[id],
+    stop() { end = i; },
     get done() { return i >= end || i >= fr.length; },
     // Puts the stand-in at the next tick and returns its time.
     next() {

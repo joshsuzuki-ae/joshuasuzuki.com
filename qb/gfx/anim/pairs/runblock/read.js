@@ -85,11 +85,10 @@ export function meshTime(s) {
 // Whether record `r` is a block for a ball carrier. A double team may be
 // pass protection too, so it counts only on a run.
 export function runRecord(s, r) {
-  if (!r || (KINDS[r.kind] !== 1 && !(r.kind === "pass" && firesOut(s)))) return false;
-  // Whatever the line holds before the ball is out on such a snap is a run block.
-  if (r.kind === "pass") return firesOut(s);
+  // Whatever the line holds on a snap where it fires out is a run block.
+  if (r && (r.kind === "pass" || r.kind === "double") && firesOut(s)) return true;
+  if (!r || KINDS[r.kind] !== 1) return false;
   if (r.kind !== "double") return true;
-  if (firesOut(s)) return true;
   if (!calledRun(s) && !((s.phase === "yac" || s.phase === "dead") && s.run)) return false;
   // In protection the helper joins a man who keeps his "pass" record.
   const L = blocksOf(s);
@@ -270,7 +269,7 @@ export function carrierOf(s) {
   return (M && s.byId[M.rb]) || (s.byRole && s.byRole.rb) || null;
 }
 
-export { measured, tackleAt, firesOut };
+export { measured, tackleAt };
 
 // ---- Read from where men stand, where the records say no more.
 const far = (p, q) => { const x = p.x - q.x, y = p.y - q.y; return Math.sqrt(x * x + y * y); };

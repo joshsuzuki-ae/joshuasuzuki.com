@@ -3,7 +3,6 @@
 // itself.
 import { blockAt, replayed, meshOf, tackleAt, measured } from "../../../sim-read.js";
 import { hash } from "../../math.js";
-import { drawnAt, drawnDx, drawnDy } from "../../drive/sway.js";
 import { screenRep, firesOut } from "../../cover/read.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { freedState, showShed } from "../../../../../js/gameday/motion.js";
@@ -332,8 +331,7 @@ export function createReader(spec) {
         if (!r || r.kind !== "double" || r.on !== b.id || r.by === a.id || s.t < r.t0 || (r.t1 != null && s.t > r.t1)) continue;
         const h = s.byId[r.by];
         if (!h || !Number.isFinite(h.x)) return null;
-        const q = drawnAt(s, h);
-        mate[0] = q.x / scale; mate[1] = q.y / scale;
+        mate[0] = h.x / scale; mate[1] = h.y / scale;
         return mate;
       }
       return null;
@@ -365,13 +363,12 @@ export function createReader(spec) {
         if (!p || Math.abs(p.x - X) > far || Math.abs(p.y - Y) > far || p === a || p === s.qb || p.down > 0 || p.block || p.screenBlock) continue;
         if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
         const o = pool[passers.length] || (pool[passers.length] = {});
-        const q = drawnAt(s, p);
-        o.id = p.id; o.x = q.x / scale; o.y = q.y / scale; o.vx = (q.vx || 0) / scale; o.vy = (q.vy || 0) / scale; o.girth = girthOf(p);
+        o.id = p.id; o.x = p.x / scale; o.y = p.y / scale; o.vx = (p.vx || 0) / scale; o.vy = (p.vy || 0) / scale; o.girth = girthOf(p);
         o.track = null;
         if (foreseen(s, p)) {
           const T = trackOf(s, p), u = (s.t - T.t) / AHEAD.h, K = o.own || (o.own = new Float64Array(2 * (AHEAD.n + 1)));
           K[0] = o.x; K[1] = o.y;
-          for (let j = 2; j < K.length; j++) K[j] = (T.at[j] + (T.at[j + 2] - T.at[j]) * u + (j & 1 ? q.y - p.y : q.x - p.x)) / scale;
+          for (let j = 2; j < K.length; j++) K[j] = (T.at[j] + (T.at[j + 2] - T.at[j]) * u) / scale;
           o.track = K;
         }
         passers.push(o);
@@ -385,46 +382,6 @@ export function createReader(spec) {
       if (!q || !Number.isFinite(q.x)) return null;
       aim[0] = q.x / scale; aim[1] = q.y / scale;
       return aim;
-    },
-  };
-}
-
-// What the staging of a rep needs besides: whether the hold is one of the
-// short, loose ones of a screen or an option, and which side of the
-// blocker has room for the rusher to show on.
-export function createStage(spec) {
-  const sim = spec.sim, a = sim && sim.a, b = sim && sim.b, scale = (sim && sim.scale) || 1;
-  const s0 = a && b ? stateOf(spec) : null;
-  const r0 = b && b.rush;
-  const shaped = !!r0 && (Number.isFinite(r0.hip) || "onT" in r0 || !!(s0 && s0.pocket));
-  const d = s0 && s0.drop;
-  const loose = !!s0 && !shaped && !!(s0.screen || a.screenBlock || s0.dropKey === "screenDrift" || (s0.playDef && s0.playDef.family === "screen") || (d && (d.rpo || d.shovel)) || s0.rpoRun);
-  return {
-    loose,
-    // +1 when there is more room to the left of the way (ux, uy), -1 to
-    // the right, 0 when neither. Only teammates are read, since a defender
-    // may be hidden from the viewer. `lean` > 0 favours the left.
-    room(ux, uy, lean = 0) {
-      const s = stateOf(spec);
-      if (!s || !a || !Array.isArray(s.offense)) return 0;
-      let score = lean, n = 0;
-      for (const p of s.offense) {
-        if (!p || p === a || p === s.qb || !(p.block || p.screenBlock) || !Number.isFinite(p.x)) continue;
-        const dx = drawnDx(s, a, p) / scale, dy = drawnDy(s, a, p) / scale, dist = hypot2(dx, dy);
-        if (dist > 3.2 || dist < 1e-3) continue;
-        const across = -dx * uy + dy * ux;
-        if (Math.abs(across) < 0.2) continue;
-        n++;
-        const mate = p.block && b && (p.block.dbl === b.id || p.block.rusherId === b.id);
-        // Tackles drop back out of the way; a man inside crowds more.
-        const wide = p.block && p.block.role === "out" ? 0.4 : 1;
-        score -= Math.sign(across) * (1 - dist / 3.2) * (mate ? 3 : wide);
-      }
-      if (!n) return 0;
-      // Keep the middle of the field open: lean away from the quarterback.
-      const mid = s.qb && Number.isFinite(s.qb.x) ? s.qb.x : Number.isFinite(s.ballX) ? s.ballX : a.x, off = (a.x - mid) / scale;
-      if (Math.abs(off) > 0.6) score += Math.sign(-uy * off) * 0.8;
-      return Math.abs(score) < 0.05 ? 0 : Math.sign(score);
     },
   };
 }

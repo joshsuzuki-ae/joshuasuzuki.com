@@ -9,6 +9,10 @@ export const soon = (p, q, h) => hyp(q.x - p.x + ((q.vx || 0) - (p.vx || 0)) * h
 // Yards a second `q` moves away from `p`.
 export const parting = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, g = hyp(dx, dy) || 1; return (((q.vx || 0) - (p.vx || 0)) * dx + ((q.vy || 0) - (p.vy || 0)) * dy) / g; };
 
+// Yards a second `q` moves the way from `p` through him: backward, were
+// he facing `p`.
+export const driven = (p, q) => { const dx = q.x - p.x, dy = q.y - p.y, g = hyp(dx, dy) || 1; return ((q.vx || 0) * dx + (q.vy || 0) * dy) / g; };
+
 // Whether the line of this RPO or shovel fires out from the snap, as the
 // simulation says with `s.rpoRun.line`.
 export const firesOut = (s) => !!s && !!s.rpoRun && typeof s.rpoRun === "object" && !!s.rpoRun.line;
@@ -35,13 +39,6 @@ export function leads(s, p, t = s.t || 0) {
 export function spared(s) {
   const O = s && s.rpoRun;
   return O && O.fam !== "rpo" && s.conflictId != null ? s.conflictId : null;
-}
-// Whether rusher `d` was let through on purpose by a releasing line.
-export function letThrough(s, d, t = s.t || 0) {
-  const S = calledScreen(s), r = d && d.rush;
-  if (!S || !r || s.phase === "yac") return false;
-  if (!(t >= releaseOf(s))) return false;
-  return (d.pos === "DL" || d.pos === "EDGE") && !(r.phase === "engaged" && r.blockerId && !s.tape);
 }
 
 // Seconds a protection block begun now on a called screen can be expected

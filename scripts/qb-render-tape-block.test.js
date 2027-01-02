@@ -96,20 +96,19 @@ test("a shed builds on the named hip and the rusher carries his speed out", () =
   }
 });
 
-test("hands strike about once a second in every rep and often hold off the chest", () => {
+test("hands re-set in every rep, about once or twice a second, and often off the chest", () => {
   let resets = 0, none = 0, off = 0, all = 0, edgeOff = 0, edgeAll = 0;
   const N = 24;
   for (let i = 0; i < N; i++) {
     const edge = i % 2 === 0, g = stage({ seed: 100 + i * 7, edge, move: ["power", "speed", "inside", "power"][i % 4] });
     g.run(2);
     resets += g.c.resets; if (!g.c.resets) none++;
-    for (const f of g.c.fits[0]) { all++; const o = f !== "chest" && f !== "high"; if (o) off++; if (edge) { edgeAll++; if (o) edgeOff++; } }
+    for (const f of g.c.fits[0]) { all++; if (f !== "chest") off++; if (edge) { edgeAll++; if (f !== "chest") edgeOff++; } }
   }
   const rate = resets / (N * 2);
-  assert.ok(rate > 0.6 && rate < 1.8, `${rate} re-sets a second`);
-  // No rep is left quiet.
+  assert.ok(rate > 0.8 && rate < 2, `${rate} re-sets a second`);
   assert.equal(none, 0, `${none} without`);
-  assert.ok(off / all > 0.25 && off / all < 0.9, `${off / all} off the chest`);
+  assert.ok(off / all > 0.25 && off / all < 0.65, `${off / all} off the chest`);
   assert.ok(edgeOff / edgeAll > off / all, "mostly on the edge");
 });
 
