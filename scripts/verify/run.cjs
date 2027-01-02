@@ -13,7 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
 const { spawn } = require("node:child_process");
-const { TIMES, PARTS, ROOM, UNKNOWN, placer } = require("./plan.cjs");
+const { TIMES, PARTS, ROOM, BURST, UNKNOWN, placer } = require("./plan.cjs");
 
 const JOBS = Math.max(1, Math.min(4, Number(process.env.VERIFY_JOBS) || 4));
 const CAN_SPLIT = typeof Module.registerHooks === "function";
@@ -33,6 +33,7 @@ function tasksOf(line) {
   const guess = (TIMES.files && TIMES.files[id]) || UNKNOWN;
   const n = CAN_SPLIT && PARTS[id];
   if (!n) {
+    if (!quarters && BURST[id]) return [{ id, steps, slots: Math.min(JOBS, BURST[id]), after: slots, guess }];
     if (!quarters) return [{ id, steps, slots, guess }];
     return quarters.map((q) => ({ id: `${id} shard ${q} of 4`, steps, slots, guess: guess / 4, env: { QB_SIM_SHARD: `${q}/4` } }));
   }
@@ -80,13 +81,27 @@ function step(words, fd, env) {
   });
 }
 
-async function run(task, k) {
+async function run(task, k, freed) {
   const log = path.join(dir, String(k));
+  let timer = null;
+  if (task.after) {
+    // Holds `slots` places until it writes this file, then `after`.
+    const file = `${log}.release`;
+    task.env = { ...task.env, VERIFY_RELEASE: file };
+    timer = setInterval(() => {
+      if (!fs.existsSync(file)) return;
+      clearInterval(timer);
+      const n = task.slots - task.after;
+      task.slots = task.after;
+      freed(n);
+    }, 500);
+  }
   const fd = fs.openSync(log, "w");
   const t0 = (task.t0 = Date.now());
   going.set(log, task);
   let code = 0;
   for (const s of task.steps) if ((code = await step(s, fd, task.env))) break;
+  clearInterval(timer);
   fs.closeSync(fd);
   going.delete(log);
   task.secs = (Date.now() - t0) / 1000;
@@ -112,10 +127,11 @@ async function main() {
       for (let j; (j = queue.findIndex((t) => used + t.slots <= JOBS)) >= 0; ) {
         const [t] = queue.splice(j, 1);
         used += t.slots;
-        run(t, k++).then(() => {
-          used -= t.slots;
+        const freed = (n) => {
+          used -= n;
           next();
-        }, stop);
+        };
+        run(t, k++, freed).then(() => freed(t.slots), stop);
       }
     };
     next();

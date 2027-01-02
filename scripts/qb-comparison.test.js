@@ -892,25 +892,21 @@ function playDaily(m, daily, script, storage) {
   return { g, report: tend.report(g) };
 }
 
-// Three days of every playbook's Daily, built once for the tests below.
+// Three days of every playbook's Daily, built once for the tests below,
+// several at a time on worker threads (scripts/qb-sim/daily-pool.mjs).
 const BOOKS = ["shanahan", "mcvay", "mccarthy", "reid", "johnson"];
 let dailiesCache = null;
-function realDailies(m) {
+function realDailies() {
   if (!dailiesCache) {
-    dailiesCache = [];
-    for (const dateKey of ["2026-12-10", "2026-12-11", "2026-12-12"]) {
-      for (const playbook of BOOKS) {
-        const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook });
-        dailiesCache.push({ dateKey, playbook, scenarios: g.scenarios, weather: g.weather });
-      }
-    }
+    const days = ["2026-12-10", "2026-12-11", "2026-12-12"].flatMap((dateKey) => BOOKS.map((playbook) => ({ dateKey, playbook })));
+    dailiesCache = import(pathToFileURL(path.join(__dirname, "qb-sim", "daily-pool.mjs")).href).then((pool) => pool.buildDailies(days));
   }
   return dailiesCache;
 }
 
 test("scripted quarterbacks playing real Dailies land where their style says", async () => {
   const m = await load();
-  const dailies = realDailies(m);
+  const dailies = await realDailies();
   const out = {};
   for (const name of ["onSchedule", "bomber", "checker", "statue"]) {
     const storage = memoryStorage();
@@ -972,7 +968,7 @@ function everyMan(m, dailies) {
 
 test("the playbook doesn't decide the match: no leanings reads as none in all five, and styles differ within each", async () => {
   const m = await load();
-  const dailies = realDailies(m);
+  const dailies = await realDailies();
   const styles = Object.keys(SCRIPTS);
   const keys = m.traits.MATCH_TRAITS.map((t) => t.key);
   const weight = Object.fromEntries(m.traits.MATCH_TRAITS.map((t) => [t.key, t.weight]));
@@ -1105,7 +1101,7 @@ test("real Dailies: off the answer, a throw is into coverage exactly when its ca
   const m = await load();
   let checked = 0;
   const seen = { covered: 0, other: 0 };
-  for (const d of realDailies(m)) {
+  for (const d of await realDailies()) {
     for (const style of ["bomber", "checker", "coin", "late"]) {
       const { g } = playDaily(m, d, SCRIPTS[style], null);
       for (const snap of g.snaps) {
@@ -1127,7 +1123,7 @@ test("real Dailies: off the answer, a throw is into coverage exactly when its ca
 
 test("real Dailies: a right answer by the game's own grade is never called a habit or a risk", async () => {
   const m = await load();
-  const dailies = realDailies(m);
+  const dailies = await realDailies();
   // One miss a day: on the third snap, the second man in the answer key at his own time.
   const nearly = () => {
     const seen = new Set();
@@ -1207,7 +1203,7 @@ function crowd(m, size = 20) {
 test("one Daily, many players: the matches spread out, and follow how cleanly each played", async () => {
   const m = await load();
   const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-  const dailies = realDailies(m).filter((d) => d.dateKey === "2026-12-10");
+  const dailies = (await realDailies()).filter((d) => d.dateKey === "2026-12-10");
   assert.equal(dailies.length, BOOKS.length);
   const spread = [];
   for (const d of dailies) {
@@ -1239,7 +1235,7 @@ test("one Daily, many players: the matches spread out, and follow how cleanly ea
 
 test("the game's hooks: each snap is noted, the Daily is added once, replays don't count, and it survives a reload", async () => {
   const m = await load();
-  const [day] = realDailies(m);
+  const [day] = await realDailies();
   const storage = memoryStorage();
   const first = playDaily(m, day, SCRIPTS.onSchedule, storage);
   assert.equal(first.g.snaps.length, 5);
