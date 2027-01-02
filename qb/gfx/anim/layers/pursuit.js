@@ -1,10 +1,11 @@
 // Defenders closing on the ball carrier for the tackle, and those who
 // miss it. See index.js for the hooks a layer may have.
 import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
-import { createFeet, resetFeet, shape, leanOf, yawOf } from "./pursuit/body.js";
+import { createFeet, resetFeet, shape, leanOf, yawOf, sizeOf } from "./pursuit/body.js";
 import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, screenRun, qbRun, keptAt, qbTouch, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
 import { createSteps, askSteps } from "./pursuit/steps.js";
-import { styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
+import { PASS, passing, runEscape, runLead, namedBy, guessFoe, foreBy, setBy, aimBy, resetBy, BY_N, BY_STEP } from "./bump/pass.js";
+import { downStyle, styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
 import { createKin, trackKin, tackleAt, replayed, measured } from "../sim-read.js";
 import { dice } from "./react/kin.js";
 import { createEdit, holdOff, carryOff, createDelta, noteFrom, noteTo, layDelta, moveEnds } from "./pursuit/edit.js";
@@ -83,10 +84,10 @@ export function readChase(o, rx, ry, vx, vy, cvx, cvy) {
 }
 
 const KEYS = ["drive", "gather", "reach", "hit", "close", "lunge", "look", "urge", "bank", "push", "watch", "square", "wrap", "tall"];
-const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4), K0 = new Float64Array(4), H0 = new Float64Array(4), W0 = new Float64Array(4);
+const L0 = new Float64Array(2), D0 = new Float64Array(4), K1 = new Float64Array(4), K0 = new Float64Array(4), H0 = new Float64Array(4), W0 = new Float64Array(4), REL = new Float64Array(4);
 function create(m) {
   const P = { on: false, rush: 0, to: 0, gap: 9, held: 0, out: 0, spent: false, side: 0, pref: m.seed & 1 ? 1 : -1, vary: dice(m.seed, 11) - 0.5,
-    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, own: 0, off: null, laid: null,
+    feet: createFeet(), steps: createSteps(), kin: createKin(), miss: null, late: false, over: false, way: 0, mine: false, room: 1, spare: 0, closing: 0, round: false, down: false, rose: 0, seen: false, b: new Float64Array(4), ex: 0, ey: 0, ew: 0, keep: 1, own: 0, off: null, laid: null,
     o: { drive: 0, urge: 0, gather: 0, reach: 0, hit: 0, wrap: 0, tall: 0, room: 1, closing: 0, close: 0, lunge: 0, look: 0, still: 0, chop: 0, bank: 0, push: 0, side: 1, to: 0, gap: 9, rush: 0, lean: LEAN, low: 0.72, beat: 0, arms: 1, calm: 0,
       e: { x: 0, z: 0, sink: 0, twist: 0 } } };
   for (const k of KEYS) P[k] = S();
@@ -134,7 +135,7 @@ function toLegs(I) {
 export default function make() {
   const goal = createRead(), fooled = createRead();
   let since = -1, live = false, loose = false, runs = false, busy = 0, cx = 0, cy = 0, cvx = 0, cvy = 0, cid = null, step = 0;
-  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false, screen = false, qb = "";
+  let T = null, misses = null, breaks = null, playing = false, body = false, onQb = false, fallen = false, set = false, screen = false, qb = "", solid = false;
   // The escape under way and the man it is meant to beat.
   const E = { q: null, of: null, who: null, from: new Float64Array(4), at: new Float64Array(4), on: false };
 
@@ -208,6 +209,7 @@ export default function make() {
   // ---- the escape before a miss
   function findEscape(F, s) {
     E.on = false;
+    if (solid && set && !onQb && !T && s.phase === "yac") return findRunEscape(F, s);
     if (!(ESCAPE > 0) || !body || set || onQb || T || s.phase !== "yac") return;
     const q = escapeAt(s.moves, misses, cid, s.t);
     if (!q) return;
@@ -222,12 +224,47 @@ export default function make() {
       }
       let best = Infinity;
       const L = F.items;
-      for (let i = 0; i < L.length; i++) {
+      if (solid) { E.who = foeOf(s, C, q); if (E.who != null) best = -1; }
+      for (let i = 0; i < L.length && best > -1; i++) {
         const d = L[i].p;
         if (d.side !== "D" || recordOf(misses, d.id, q.t0)) continue;
         if (!pastOf(d, q.t0, s, F.tape, D0)) { if (s.t - q.t0 > 0.1) continue; D0[0] = d.x; D0[1] = d.y; D0[2] = d.vx || 0; D0[3] = d.vy || 0; }
         const when = escapeFrom(D0[0] - f[0], D0[1] - f[1], D0[2], D0[3], f[2], f[3], q.side, q.kind);
         if (when < best) { best = when; E.who = d.id; }
+      }
+    }
+    if (E.who == null) return;
+    headedFor(E.from, q, s.t - q.t0, E.at);
+    E.on = true;
+  }
+
+  // The man an escape is meant for, where that is known.
+  function foeOf(s, C, q) {
+    const named = namedBy(q);
+    if (named != null) return named;
+    if (misses) for (let i = 0; i < misses.length; i++) {
+      const r = misses[i];
+      if (r && r.t0 >= q.t0 - 0.05 && r.t0 < q.t0 + 1.25 && (!r.kind || r.kind === q.kind)) return r.id;
+    }
+    const c = C.p.carry;
+    return c && typeof c === "object" && c.dodge != null && !s.tape ? c.dodge : null;
+  }
+  // On a run the move comes a moment before the miss.
+  function findRunEscape(F, s) {
+    const L = s.moves;
+    if (!L) return;
+    let q = null;
+    for (let i = L.length - 1; i >= 0; i--) { const o = L[i]; if (o && o.id === cid && o.t0 <= s.t && s.t - o.t0 < 0.7 && runEscape(s, o)) { q = o; break; } }
+    if (!q || (misses && misses.some((r) => r && r.t0 <= s.t && r.t0 >= q.t0 - 0.05))) return;
+    if (!(E.q && E.q.t0 === q.t0 && E.q.kind === q.kind && E.of === s.offense)) {
+      const C = itemOf(F, cid);
+      if (!C) return;
+      E.q = q; E.of = s.offense; E.who = foeOf(s, C, q);
+      const f = E.from;
+      if (!pastOf(C.p, q.t0, s, F.tape, f)) { f[0] = C.x; f[1] = C.y; f[2] = cvx; f[3] = cvy; }
+      if (E.who == null && s.t - q.t0 < 0.15) {
+        const o = guessFoe(F, C.p.side, f[0], f[1], f[2], f[3], q.side < 0 ? -1 : 1, runLead(q), (it) => !!blockOn(s, it.p.id, s.t));
+        E.who = o ? o.p.id : null;
       }
     }
     if (E.who == null) return;
@@ -246,6 +283,12 @@ export default function make() {
   }
   function settle(M, as) {
     const kind = as === "stiff" ? "stiff" : as === "juke" ? "juke" : "spin";
+    if (M.by.on) {
+      M.as = kind;
+      const to = downStyle(kind, M.len, M.seed);
+      if (to !== M.style) { M.style = to; timeMiss(M, M.len); }
+      return;
+    }
     const style = styleOf(kind, M.len, M.seed, M.far);
     M.as = kind;
     if (style === M.style) return;
@@ -261,6 +304,8 @@ export default function make() {
     const who = r && r.carrier != null ? (r.carrier.id ?? r.carrier) : cid;
     const C = who != null ? itemOf(F, who) : null;
     let dir = NaN, side = 0, far = false, fling = 0, as = r ? r.kind : "";
+    const B = M.by, again = !!r && M.t0 === t0 && M.of === s.misses && M.had;
+    let by = again && B.on, style = by ? B.style : "";
     // A quarterback's misses are recorded as the two meet, and his other
     // moves are the player's own cuts.
     const steered = !!r && body && !!s.qb && who === s.qb.id && !!s.free && !s.optionKeep;
@@ -321,8 +366,31 @@ export default function make() {
       if (!side) side = P.side || P.pref;
       // How much further than his own path he throws himself.
       if (r && !far && gap > 0) fling = clamp((gap / (m.frame.k || 1) - 0.75 - 0.04 * v) * 0.6, 0, early || steered ? 0.36 : 0.3);
+      // Marked down among solid bodies, he goes down beside the carrier.
+      if (solid && C && (r || len >= 0.5)) {
+        const k = m.frame.k || 1, z = sizeOf(m.sk);
+        let taped = !!F.tape && !!r;
+        for (let i = 0; taped && i < BY_N; i++) {
+          const at = t0 + i * BY_STEP;
+          if (pastOf(p, at, s, F.tape, W0) && pastOf(C.p, at, s, F.tape, H0)) setBy(B, i, H0[0] - W0[0], H0[1] - W0[1], k);
+          else if (i > 2) setBy(B, i, B.at[i * 2 - 2] * 2 - B.at[i * 2 - 4], B.at[i * 2 - 1] * 2 - B.at[i * 2 - 3], 1);
+          else taped = false;
+        }
+        if (!taped) {
+          if (back > 0.1) foreBy(B, C.x - I.x, C.y - I.y, I.vx, I.vy, C.v ? C.v[0] : C.p.vx || 0, C.v ? C.v[1] : C.p.vy || 0, k);
+          else foreBy(B, C.x - I.x, C.y - I.y, vx, vy, K1[2], K1[3], k);
+        }
+        const aim = to === to ? (v > 1.5 ? Math.atan2(vy, vx) + clamp(wrap(to - Math.atan2(vy, vx)), -1.1, 1.1) * 0.6 : to) : dir;
+        const most = clamp((gap / k - 0.9) * 0.5, 0, PASS.fling);
+        // He falls no further round than a body turns on the way down.
+        const face = !cut && ago < 0.1 && m.fk ? m.frame.face + yawOf(m.fk.gp, 12, 22) : v > 2.5 ? Math.atan2(vy, vx) : head;
+        aimBy(B, known === known ? known : aim, face, z.torso, z.leg, side, most);
+        style = B.style = downStyle(as, len, seed);
+        dir = B.dir; side = B.side; fling = B.fling; far = false; by = true;
+      }
     }
-    beginMiss(M, r ? styleOf(as, len, seed, far) : "stumble", len, wrap(dir), side, seed);
+    beginMiss(M, by ? style : r ? styleOf(as, len, seed, far) : "stumble", len, wrap(dir), side, seed);
+    if (by) { B.on = true; resetBy(B); timeMiss(M, len); }
     M.far = far; M.fling = M.style === "shove" ? 0 : fling; M.reach = fling; M.as = as;
     // What the carrier makes of a stiff arm is known once he is posed.
     M.ask = (early || steered) && r.kind === "stiff" && !far; M.move = q;
@@ -352,7 +420,7 @@ export default function make() {
         // Where no record is kept he is only said to be down. Down beside
         // the carrier, for about as long as a miss lasts, he missed.
         const kept = misses && !onQb;
-        const fresh = fell && !P.down && p.down < 3 && live && !loose && !kept;
+        const fresh = fell && !P.down && p.down < 3 && live && (solid ? onQb || !kept : !loose && !kept);
         P.down = fell;
         if (!fresh || (I.why && I.why !== "down")) return false;
         const ago = cut ? Math.max(0, 0.55 - p.down) : 0;
@@ -411,6 +479,7 @@ export default function make() {
     o.calm = calmOf(F);
     o.chop = o.gather * (1 - 0.7 * o.hit) * (1 - o.calm);
     o.to = wrap(P.to - m.frame.face); o.gap = P.gap / k; o.closing = P.closing / k;
+    if (P.spare > 0) o.gap = Math.max(0.1, o.gap - PASS.near * P.spare);
     o.lean = LEAN + 0.2 * P.vary + 0.26 * o.lunge - 0.3 * o.calm * (1 - 0.4 * o.lunge);
     o.low = 0.77 - 0.08 * o.lunge;
     const G = m.anim.gait;
@@ -429,7 +498,7 @@ export default function make() {
       live = loose = false;
       const s = F.play, H = F.holder;
       playing = s.phase === "yac" || s.phase === "live";
-      T = tackleAt(s); body = measured(s);
+      T = tackleAt(s); body = measured(s); solid = passing(s);
       // Whoever draws the fall may begin it as early as 0.8 s before the end.
       fallen = !!T && s.t >= Math.max(T.t0, Math.min(Number.isFinite(T.fallT) ? T.fallT : T.t1, T.t1 - 0.8) - 0.25);
       misses = Array.isArray(s.misses) ? s.misses : null;
@@ -512,7 +581,7 @@ export default function make() {
       }
       const snap = !P.on && cut;
       if (!P.on) {
-        P.on = true; P.room = 1; P.closing = 0; P.round = false; P.way = 0; P.over = false; P.held = 0; P.out = 0; P.spent = false; P.side = 0; P.to = Math.atan2(ry, rx); P.gap = Math.sqrt(r2);
+        P.on = true; P.room = 1; P.spare = 0; P.closing = 0; P.round = false; P.way = 0; P.over = false; P.held = 0; P.out = 0; P.spent = false; P.side = 0; P.to = Math.atan2(ry, rx); P.gap = Math.sqrt(r2);
         resetFeet(P.feet); clearEdit(P); P.kin.seen = false;
         for (let i = 0; i < KEYS.length; i++) { const k = P[KEYS[i]]; k.x = 0; k.v = 0; }
         P.urge.x = 0.5;
@@ -623,6 +692,8 @@ export default function make() {
         const to = Math.atan2(ry, rx);
         P.to = snap || was < 0.02 ? to : wrap(P.to + clamp(wrap(to - P.to) * damp(0.04, h), -9 * h, 9 * h));
         P.gap = gap; P.closing = clamp(goal.closing, 0, 12);
+        // About to miss him, he keeps his helmet out of the carrier.
+        if (solid) { const sp = E.on && E.who === m.id ? (E.q.kind === "stiff" ? 0.7 : 1) : 0; P.spare = snap ? sp : P.spare + (sp - P.spare) * damp(0.08, h); }
         // The arm nearer the carrier leads, and keeps the lead.
         const head = m.anim.started && !snap ? m.anim.heading : I.face;
         const rel = wrap(P.to - head), arel = Math.abs(rel);
@@ -790,7 +861,21 @@ export default function make() {
       if (M && M.on) {
         if (M.ask) { M.ask = false; const as = stiffBy(F, M.who, M.move, M.t < 0.2); if (as) settle(M, as); }
         const C = M.who != null ? itemOf(F, M.who) : null;
-        poseMiss(M, m, C ? Math.atan2(C.y - m.frame.y, C.x - m.frame.x) : NaN, dt > step ? dt : step, M.snap || m.cut);
+        let rel = null;
+        if (C && M.by.on) {
+          const k = m.frame.k || 1, o = F.man ? F.man(M.who) || (F.last && F.last(M.who)) : null;
+          let x = C.x, y = C.y;
+          // His hips, where the move has carried them.
+          if (o && o.fk && o.frame) {
+            const f = o.frame, g = o.fk.gp, c = Math.cos(f.face) * f.k, s = Math.sin(f.face) * f.k;
+            const hx = f.x + g[5] * c - g[3] * s, hy = f.y + g[5] * s + g[3] * c;
+            if (Math.hypot(hx - x, hy - y) < 0.8 * k) { x = hx; y = hy; }
+          }
+          REL[0] = (x - m.frame.x) / k; REL[1] = (y - m.frame.y) / k;
+          REL[2] = ((C.v ? C.v[0] : C.p.vx || 0) - m.intent.vx) / k; REL[3] = ((C.v ? C.v[1] : C.p.vy || 0) - m.intent.vy) / k;
+          rel = REL;
+        }
+        poseMiss(M, m, C ? Math.atan2(C.y - m.frame.y, C.x - m.frame.x) : NaN, dt > step ? dt : step, M.snap || m.cut, rel);
       }
       if (P.on) {
         const g = m.fk.gp;

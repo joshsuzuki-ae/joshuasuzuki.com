@@ -32,12 +32,14 @@ import { planRun, fitStep, dropFit } from "./run-block.js";
 import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
 import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from "./line-late.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
+import { drillSpot } from "./route-free.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
 import { pickWindow } from "./route-run.js";
+import { planClear, liftClear, layClear } from "./presnap-clear.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
@@ -1234,6 +1236,7 @@ function startMotion(state) {
   const path = motionPath(state, p, type);
   state.motion = { id: p.id, type, path, idx: 0, from: { x: p.x, y: p.y }, dir: p.x < state.ballX ? 1 : -1, t0: state.t, done: false };
   p.status = "motion";
+  if (onNewClock(state.dropKey, state.playDef || CONCEPTS[state.concept])) planClear(state, p, state.motion);
   // Lock: the man defender travels with him. Bump: they pass him off by the
   // numbers, which makes man look like zone. A shift resets everybody.
   const follower = type === "shift" ? null : state.defense.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === p.id);
@@ -2860,6 +2863,7 @@ function updateMotion(state, dt) {
     if (!left) finishMotion(state);
     return;
   }
+  if (m.clear) liftClear(p, m);
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
   const stopHere = last || (m.type === "return" && m.idx === 0);
@@ -4067,7 +4071,7 @@ function predictPath(r, T, state, thrown) {
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
     const drill = state.free ? freeDrillTarget(state, r, T) : null;
     if (drill && drill.at) return drill.at;
-    const tgt = drill || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const tgt = drill || (state.solid ? drillSpot(state, r) : scrambleTarget(r, state.qb, state.los, state.scramble.dir));
     const legs = oldLegs(r);
     const vmax = legs.speed * 0.9;
     let x = r.x;
@@ -4590,6 +4594,7 @@ function presnapStep(state, dt) {
       const m = state.motion;
       const pPrevFace = p.facing;
       integrate(p, dt);
+      if (m.clear) layClear(p, m, dt);
       const wp = m.path[m.idx];
       const last = m.idx === m.path.length - 1;
       const dEnd = hypot(wp.x - p.x, wp.y - p.y);
@@ -5247,7 +5252,7 @@ function receiverMove(state, r, dt) {
   if (!(run && !run.left) && keepInside(state, r, dt)) return;
   const route = r.route;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
-    const tgt = (state.free && freeDrillTarget(state, r)) || scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const tgt = (state.free && freeDrillTarget(state, r)) || (state.solid ? drillSpot(state, r, true) : scrambleTarget(r, state.qb, state.los, state.scramble.dir));
     r.faceTarget = null;
     steer(r, tgt.x, tgt.y, dt, { arrive: true, speedFrac: 0.9 });
     r.status = "route";
@@ -5282,7 +5287,7 @@ function receiverMove(state, r, dt) {
     const lo = Math.max(r.settleX - 2, Math.min(r.settleX, SIDELINE_OUTLET));
     const hi = Math.min(r.settleX + 2, Math.max(r.settleX, FIELD_WIDTH - SIDELINE_OUTLET));
     if (run && !run.left) {
-      if (near && nd < 3) settleSlide(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), dt);
+      if (near && nd < 3) settleSlide(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), dt, state);
       else brake(r, dt);
     } else if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), r.y, dt, { speedFrac: 0.4 });
     else brake(r, dt);

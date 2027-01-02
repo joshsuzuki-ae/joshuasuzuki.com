@@ -8,6 +8,7 @@ import { forwardBones, forwardBone, solveLeg, rotateGlobal } from "../../locomot
 import { newPose, makeFK, fkOf, blend, copy } from "../../skeleton.js";
 import { q4, v3, qypr, qframe, qmul, qaxis, qrot, qfromto, qmix, setG, getG, fk1, limb, solved, vnorm, vset, vmix, vperp, dice } from "../react/kin.js";
 import { sizeOf, leanOf, yawOf } from "./body.js";
+import { PASS, createBy, keepBy } from "../bump/pass.js";
 
 // ---- keys
 // Body: y hip height, z hips forward, x hips toward the carrier's side,
@@ -112,6 +113,11 @@ const RIGHT = key({ y: 0.84, z: 0.0, x: -0.08, pitch: 0.5, tilt: -0.06, curl: 0.
   foot(0.3, 0.0, 0.12, 0, 0.4, 0.2, 1), foot(0.38, 0.02, -0.22, 0.3, 0.4, 0.1, 1),
   hand(0.4, -0.6, 0.2, 0, 0.6), hand(0.25, -0.6, 0.35, 0, 0.6));
 
+// Knocked off balance, the chest turned away as the legs go.
+const KNOCK = key({ y: 0.7, z: 0.04, x: -0.04, pitch: 0.95, tilt: -0.15, curl: 0.08, roll: -0.1, twist: -0.3, nod: -0.5 },
+  foot(0.26, 0.12, -0.22, 0.7, 0.35, -0.2, 0.9), foot(0.3, 0.04, -0.55, 0.9, 0.4, -0.3, 0.8),
+  hand(0.45, -0.4, 0.75, 0, 0.4), hand(0.35, -0.55, 0.6, 0, 0.2));
+
 // `up`: played on his feet, start to end in one run.
 const SEQ = {
   dive: { fall: [[0, LAUNCH], [0.4, FLY], [1, LAND]], lie: LIE, rise: [[0, LIE], [0.18, PRESS], [0.4, FOURS], [0.51, SWING], [0.64, KNEE], [0.82, CROUCH], [1, UP]], tFall: 0.42, tRise: 0.9, least: 1.25 },
@@ -119,6 +125,8 @@ const SEQ = {
   trip: { fall: [[0, LAUNCH], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.3, tRise: 0.58, least: 1.0 },
   lunge: { up: [[0, STAB], [0.1, STAB], [0.34, SPLIT], [0.44, SPLIT], [0.66, STAGGER], [0.85, GATHER], [1, BACK]] },
   shove: { up: [[0, STAB], [0.3, SHOVED], [0.55, REEL], [0.8, RIGHT], [1, BACK]] },
+  // Knocked back off a stiff arm and down onto hands and knees.
+  drop: { fall: [[0, LAUNCH], [0.35, KNOCK], [1, CATCH]], lie: FOURS, rise: [[0, FOURS], [0.2, SWING], [0.42, KNEE], [0.72, CROUCH], [1, UP]], tFall: 0.4, tRise: 0.58, least: 1.0 },
 };
 const OVER = 0.35; // most seconds a climb off the turf may run past the time given
 
@@ -164,15 +172,23 @@ export function styleOf(kind, len, seed = 1, far = false) {
   return GROUND.test(k) || e < 0.6 ? "sprawl" : "trip";
 }
 
+// How a miss is played where the simulation has him on the ground and
+// lets others close in on him: he goes down every time.
+export function downStyle(kind, len, seed) {
+  if (kind === "stiff") return "drop";
+  if (len >= 1.5) return "dive";
+  return dice(seed, 4) < (len < 0.9 ? 0.3 : 0.55) ? "sprawl" : "trip";
+}
+
 export function createMiss(sk) {
   return { on: false, style: "", t: 0, len: 0, end: 0, t0: 0, of: null, had: false, done: NaN, who: null, snap: false, rec: false, dir: 0, side: 1, w: 0, out: 0, quit: false,
-    fall: 0, rise: 0, far: false, fling: 0, reach: 0, as: "", ask: false, move: null, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1 };
+    fall: 0, rise: 0, far: false, fling: 0, reach: 0, as: "", ask: false, move: null, open: false, old: false, deep: 1, look: 0, gait: 0, pace: 0, ch: new Float64Array(NCH), pose: newPose(sk), fk: makeFK(), seed: 1, by: createBy() };
 }
 
 // Begins a miss. `len` is how long he is kept out of the play.
 export function beginMiss(M, style, len, dir, side, seed) {
   M.on = true; M.style = style; M.t = 0; M.len = len; M.dir = dir; M.side = side; M.w = 0; M.quit = false; M.out = 0; M.seed = seed; M.look = 0;
-  M.gait = dice(seed, 6); M.pace = 0; M.fling = 0;
+  M.gait = dice(seed, 6); M.pace = 0; M.fling = 0; M.by.on = false;
   M.deep = 0.85 + 0.3 * dice(seed, 5);
   timeMiss(M, len);
 }
@@ -181,6 +197,15 @@ export function timeMiss(M, len) {
   const S = SEQ[M.style];
   if (!S || S.up) { M.fall = M.rise = 0; M.end = Math.max(0.5, len); return; }
   // Short of time the climb runs a little over, and both ends give.
+  if (M.by && M.by.on) {
+    // Down at once, and kept low for most of the time he is out.
+    M.fall = Math.min(S.tFall + 0.04, PASS.fall + (M.style === "drop" ? 0.06 : 0));
+    const want = Math.max(len + 0.15, Math.min(S.least + 0.1, len + OVER));
+    M.rise = clamp(want - M.fall - 0.2, Math.max(0.58, S.tRise * 0.85), S.tRise * 1.1);
+    // Even the shortest leaves time to settle from the landing.
+    M.end = Math.max(want, M.fall + M.rise + 0.14);
+    return;
+  }
   const end = (M.end = Math.max(len, Math.min(S.least, len + OVER)));
   const k = Math.min(1, end / (S.tFall + S.tRise + 0.12));
   M.fall = S.tFall * Math.max(k, 0.8);
@@ -362,7 +387,10 @@ function channels(M, t) {
 
 // Lays the miss over m.base. `to` is the world heading of the carrier, or
 // NaN when he is out of sight.
-export function poseMiss(M, m, to, dt, snap) {
+// `rel`: where the carrier is from his root and how fast he goes by, in
+// body yards, or null.
+export function poseMiss(M, m, to, dt, snap, rel = null) {
+  const B = M.by;
   const yaw = wrap(M.dir - m.frame.face);
   const want = to === to ? clamp(wrap(to - M.dir), -1.1, 1.1) * (1 - smooth(2.2, 3.0, Math.abs(wrap(to - M.dir)))) : 0;
   M.look = snap ? want : M.look + clamp((want - M.look) * damp(0.08, dt), -5 * dt, 5 * dt);
@@ -381,13 +409,37 @@ export function poseMiss(M, m, to, dt, snap) {
     const k = M.fling * (S.up ? smooth(0, 0.3, phaseOf(M, t)) * (1 - smooth(0.5, 1, phaseOf(M, t))) : smooth(0, M.fall, t) * (1 - smooth(end - M.rise * 0.8, end, t)));
     ch[1] += k; ch[F0 + 2] += k * 0.85; ch[F0 + NF + 2] += k * 0.7;
   }
+  let laid = yaw;
+  if (B.on && !S.up) {
+    const z = sizeOf(m.sk), L = z.leg, c = Math.cos(M.dir), s = Math.sin(M.dir);
+    const hz = ch[1] * L, hx = ch[7] * M.side * L, r = z.torso * Math.sin(Math.min(1.5, ch[2])) + 0.15;
+    const wx = c * hz - s * hx, wy = s * hz + c * hx, fade = 1 - smooth(end - M.rise * 0.7, end - 0.05, t);
+    if (rel) keepBy(B, M.dir, t, rel[0], rel[1], rel[2], rel[3], wx, wy, wx + c * r, wy + s * r, dt, snap, fade);
+    else keepBy(B, M.dir, t, 9, 9, 0, 0, wx, wy, wx, wy, dt, snap, 0);
+    laid = wrap(yaw + B.swing + B.from * (1 - smooth(0, M.fall, t)));
+    const c2 = Math.cos(M.dir + B.swing), s2 = Math.sin(M.dir + B.swing);
+    const oz = (B.ox * c2 + B.oy * s2) / L, ox = ((B.oy * c2 - B.ox * s2) / L) * M.side;
+    ch[1] += oz; ch[7] += ox;
+    for (let f = 0; f < 2; f++) {
+      const j = F0 + f * NF;
+      ch[j + 2] += oz; ch[j] += f ? -ox : ox;
+      // The legs on his side stay in under the hips.
+      if (!f) { ch[j] *= 1 - 0.35 * B.tuck; ch[j + 3] *= 1 - 0.4 * B.tuck; }
+    }
+    ch[4] *= 1 - 0.6 * B.tuck;
+  }
   const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, phaseOf(M, t)) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
-  lay(m.sk, M.pose, M.fk, ch, yaw, M.side, M.look, gaze);
-  const into = S.up ? 0.16 : Math.min(0.18, M.fall * 0.55);
+  lay(m.sk, M.pose, M.fk, ch, laid, M.side, B.on ? M.look - B.swing : M.look, gaze);
+  const into = S.up ? 0.16 : B.on ? B.into : Math.min(0.18, M.fall * 0.55);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
-  if (w <= 0) return;
   if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
-  carryOver(m, M, w);
+  if (w > 0) carryOver(m, M, w);
+  // The way he gives moves the body he leaves too, from the first frame.
+  if (B.on && !S.up && (B.ox || B.oy)) {
+    const c = Math.cos(m.frame.face), s = Math.sin(m.frame.face), k = (1 - w) * (1 - M.out);
+    m.base.p[0] += (B.oy * c - B.ox * s) * k; m.base.p[2] += (B.ox * c + B.oy * s) * k;
+    fkOf(m.sk, m.base, m.fk);
+  }
 }
 
 // Part way between two poses the joints' own arcs can swing a foot

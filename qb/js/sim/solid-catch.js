@@ -26,11 +26,14 @@ function foeOf(state, r) {
   const M = state.ball.meet;
   if (M && M.def) return M.def;
   let best = null;
-  let least = 2.5;
-  for (const d of state.defense) {
-    if (!free(state, d)) continue;
-    const g = Math.sqrt((d.x - r.x) * (d.x - r.x) + (d.y - r.y) * (d.y - r.y));
-    if (g < least) {
+  let least = 6.25;
+  const D = state.defense;
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    const dx = d.x - r.x;
+    const dy = d.y - r.y;
+    const g = dx * dx + dy * dy;
+    if (g < least && free(state, d)) {
       least = g;
       best = d.id;
     }
@@ -38,20 +41,17 @@ function foeOf(state, r) {
   return best;
 }
 
-// Once a step, before any pair is looked at.
-export function catchStep(state, dt, how) {
-  const b = state.ball;
-  if (!CATCH_RULES.on || state.phase !== "air" || !b || !b.targetId || b.throwaway) return;
-  const r = state.byId[b.targetId];
-  if (r) b.foe = foeOf(state, r);
-}
+// Once a step, before any pair is looked at. Nothing is kept between steps.
+export function catchStep(state, dt, how) {}
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function catchRule(state, a, b, how, out) {
+  const air = state.phase === "air";
+  if (!air && state.phase !== "yac") return false;
   const R = CATCH_RULES;
   const ball = state.ball;
   if (!R.on || !ball || !ball.targetId || ball.throwaway || how !== "play") return false;
-  if (state.phase === "yac") {
+  if (!air) {
     const M = ball.meet;
     if (!M || !M.def || state.tackle || state.t - M.at > R.hold) return false;
     if (!((a.id === M.def && b.id === M.rec) || (b.id === M.def && a.id === M.rec))) return false;
@@ -63,7 +63,6 @@ export function catchRule(state, a, b, how, out) {
     out.kind = "";
     return true;
   }
-  if (state.phase !== "air") return false;
   const id = ball.targetId;
   const first = a.id === id;
   if (!first && b.id !== id) {
@@ -81,7 +80,7 @@ export function catchRule(state, a, b, how, out) {
   const o = first ? b : a;
   if (o.screenBlock || o.pos === "OL" || o.pos === "QB" || o.status === "blocking") return false;
   if (o.side === "D" && !free(state, o)) return false;
-  if (o.side === "D" && o.id === ball.foe) {
+  if (o.side === "D" && o.id === foeOf(state, first ? a : b)) {
     out.gap = gapOf(a, b) * R.fight;
     out.give = first ? 0.1 : 0.9;
     out.avoid = false;

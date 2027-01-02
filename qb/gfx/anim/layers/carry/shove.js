@@ -5,8 +5,8 @@ import { clamp, damp, wrap, smooth } from "../../locomotion/math.js";
 // at: the spot in the carrier's rig space. far: from his shoulder to it.
 // low: how far below his shoulder it is. on: whether the hand has landed.
 // stretch: 0..1 how far his body has to give to keep it there.
-export const createShove = () => ({ at: [1, 1.4, 0.5], far: 9, low: 0, stretch: 0, on: false, seen: false, gone: 0, push: 0, id: null, it: null, F: null, jab: false, kept: 0, least: 9, way: NaN, up: 0, len: 1, posed: false });
-export function resetShove(H) { H.far = 9; H.low = H.stretch = 0; H.on = H.seen = false; H.gone = H.push = 0; H.id = H.it = H.F = null; H.jab = false; H.kept = 0; H.least = 9; H.way = NaN; H.posed = false; }
+export const createShove = () => ({ at: [1, 1.4, 0.5], far: 9, low: 0, stretch: 0, on: false, seen: false, gone: 0, push: 0, id: null, it: null, F: null, jab: false, kept: 0, least: 9, way: NaN, up: 0, len: 1, posed: false, fell: false });
+export function resetShove(H) { H.far = 9; H.low = H.stretch = 0; H.on = H.seen = false; H.gone = H.push = 0; H.id = H.it = H.F = null; H.jab = false; H.kept = 0; H.least = 9; H.way = NaN; H.posed = H.fell = false; }
 
 const W = [0, 0, 0], L = [0, 0, 0];
 function into(f, g, b, me, o) {
@@ -24,6 +24,9 @@ export function aimShove(H, m, F, it, dt, fresh) {
   const sx = g[24], sy = g[25], sz = g[26];
   const o = F.last ? F.last(it.p.id) : null;
   let r = 0.2 * sk.fit;
+  // A man going down beside him is let go of gently.
+  const X = o && o.pursuit && o.pursuit.miss;
+  if (X && X.on && X.by && X.by.on) H.fell = true;
   if (o && o.fk && o.frame && o.sk) {
     const q = o.fk.gp;
     into(o.frame, q, 5, me, C); into(o.frame, q, 4, me, L);
@@ -52,6 +55,8 @@ export function aimShove(H, m, F, it, dt, fresh) {
   const d = Math.hypot(dx, dy, dz) || 1;
   dx /= d; dy /= d; dz /= d;
   const far = Math.max(0, d - r);
+  const was = H.far, low = H.low, eased = H.fell && H.seen && !fresh && H.id === it.p.id;
+  const kf = eased ? damp(0.06, dt) : 1;
   T[0] = sx + dx * far; T[1] = sy + dy * far; T[2] = sz + dz * far;
   if (H.jab) {
     // Close in, the way to him swings wildly, so the arm is steered by a
@@ -62,20 +67,20 @@ export function aimShove(H, m, F, it, dt, fresh) {
     const up = clamp((T[1] - sy) / Math.max(far, 0.5 * A), -0.7, 0.4), len = clamp(far, 0.72 * A, 1.3 * A);
     if (fresh || !H.seen || H.way !== H.way) { H.way = way; H.up = up; H.len = len; H.posed = false; }
     else if (dt > 0) {
-      const k = damp(0.035, dt), most = 9 * dt;
+      const k = damp(H.fell ? 0.06 : 0.035, dt), most = (H.fell ? 6 : 9) * dt;
       H.way += clamp(wrap(way - H.way) * k, -most, most);
       H.up += clamp((up - H.up) * k, -5 * dt, 5 * dt); H.len += (len - H.len) * k;
     }
     const a = H.way - me.face, fl = Math.sqrt(1 - H.up * H.up) * H.len;
     H.at[0] = sx + Math.sin(a) * fl; H.at[1] = sy + H.up * H.len; H.at[2] = sz + Math.cos(a) * fl;
     H.seen = true; H.id = it.p.id; H.it = it; H.F = F;
-    H.far = far / A; H.low = (sy - T[1]) / A;
+    H.far = eased ? was + (far / A - was) * kf : far / A; H.low = eased ? low + ((sy - T[1]) / A - low) * kf : (sy - T[1]) / A;
     return H;
   }
-  const e = fresh || !H.seen ? 1 : damp(H.id !== it.p.id ? 0.05 : 0.012, dt);
+  const e = fresh || !H.seen ? 1 : damp(H.id !== it.p.id ? 0.05 : H.fell ? 0.05 : 0.012, dt);
   for (let i = 0; i < 3; i++) H.at[i] += (T[i] - H.at[i]) * e;
   H.seen = true; H.id = it.p.id; H.it = it; H.F = F;
-  H.far = far / A; H.low = (sy - T[1]) / A;
+  H.far = eased ? was + (far / A - was) * kf : far / A; H.low = eased ? low + ((sy - T[1]) / A - low) * kf : (sy - T[1]) / A;
   return H;
 }
 
