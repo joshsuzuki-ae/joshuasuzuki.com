@@ -8,6 +8,7 @@ import { flightAt, flightVel, closesIn, breaks, laneAt } from "./layers/catch/fl
 import { DT } from "../../js/sim/engine.js";
 import { deflects, ownsLane } from "./layers/deflect/read.js";
 import { createCatcher, resetCatcher, start, startLane, aimLane, stepCatcher, resume } from "./layers/catch/catcher.js";
+import { defendDuel } from "./layers/catch/contest-move.js";
 
 const OPEN = 0.8; // seconds before the ball arrives that he may commit
 const NEAR = 1.5; // yards he expects to be from where it comes down
@@ -27,7 +28,7 @@ function rest(R) { R.on = false; R.w = R.up = R.turned = 0; R.took = -1; }
 
 export function stepReach(R, m, f, size, dt, cut) {
   R.size = size;
-  if (cut) { rest(R); R.tried = NaN; if (R.C) resetCatcher(R.C); }
+  if (cut) { rest(R); R.tried = R.dueled = NaN; if (R.C) resetCatcher(R.C); }
 }
 
 // The frame the source figure is built in, so that it turns with him.
@@ -52,7 +53,9 @@ export function defend(R, m, F, f, dt, cut) {
   if (ownsLane(F.play, m.id)) { if (R.C && R.C.mode) resetCatcher(R.C); rest(R); return null; }
   let C = R.C;
   const I = m.intent, p = m.it.p;
-  if (C && C.mode) {
+  const duel = f.duel && f.duel.live ? defendDuel(R, m, F, f, dt, cut) : undefined;
+  if (duel) C = duel;
+  else if (C && C.mode) {
     if (C.key !== f.key || C.of !== f.of || !f.on) resetCatcher(C);
     else {
       // Called off when he can no longer get there.
@@ -68,7 +71,7 @@ export function defend(R, m, F, f, dt, cut) {
     if (f.air) {
       if (!I.why && !(p.rush && p.rush.phase !== "dropped") && R.tried !== f.key) {
         const dx = f.meet[0] - I.x, dy = f.meet[1] - I.y;
-        if (f.left < OPEN && Math.abs(dx) < 9 && Math.abs(dy) < 9 && f.now > Math.min(0.2, f.T * 0.3)) {
+        if (f.left < OPEN && !(f.duel && f.duel.live) && Math.abs(dx) < 9 && Math.abs(dy) < 9 && f.now > Math.min(0.2, f.T * 0.3)) {
           const far = closesIn(f, F.play, m.it);
           // Too late to start this close to the end of the flight.
           if (far < nearOf(F.play, p, f) && (f.left > 0.16 || cut)) {
@@ -98,7 +101,7 @@ export function defend(R, m, F, f, dt, cut) {
   }
   if (!C || !C.mode) { rest(R); return null; }
   R.w = C.w; R.up = C.hands * C.live; R.turned = C.turned;
-  R.on = C.mode === "go" && !C.lane && (R.up > 0.5 || (C.aims > 0.5 && C.left < 0.3)) && C.two > 0.5;
+  R.on = !duel && C.mode === "go" && !C.lane && (R.up > 0.5 || (C.aims > 0.5 && C.left < 0.3)) && C.two > 0.5;
   R.took = C.mode === "held" ? C.t : -1;
   return C;
 }
