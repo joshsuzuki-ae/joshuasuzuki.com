@@ -8,20 +8,20 @@ import { P, toWorld } from "../../skeleton.js";
 
 export const MOST = 0.36; // furthest the hold slides, in tangents across the view
 const STEP = 0.04;
-const SPARE = 0.3; // share of the ball's length kept between its middle and him
+const SPARE = 0.6; // share of the ball's length kept between its middle and him
 
 const KEEP = 0.7; // share of the reach toward him that is kept
 export const createRoom = () => ({ x: 0, v: 0, side: 0, out: { x: 0, v: 0 } });
 export const clearRoom = (R) => { R.x = R.v = R.side = R.out.x = R.out.v = 0; return R; };
 
-// Slides the ball at `c` across by `by`, about as far from the eye as it
-// was. Halfway between one distance and one depth keeps its size in the
-// picture.
+// Slides the ball at `c` across by `by` and a little up, about as far
+// from the eye as it was. Halfway between one distance and one depth
+// keeps its size in the picture.
 export function slide(c, by, o = c) {
   const L = Math.hypot(c[0], c[1], c[2]);
   if (!by || !(c[2] > 1e-3)) { o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; return o; }
-  const x = c[0] + by * c[2], n = Math.hypot(x, c[1], c[2]), k = (L / n) * clamp(Math.sqrt(n / L), 0.95, 1.05);
-  o[0] = x * k; o[1] = c[1] * k; o[2] = c[2] * k;
+  const x = c[0] + by * c[2], y = c[1] + 0.25 * Math.abs(by) * c[2], n = Math.hypot(x, y, c[2]), k = (L / n) * clamp(Math.sqrt(n / L), 0.95, 1.05);
+  o[0] = x * k; o[1] = y * k; o[2] = c[2] * k;
   return o;
 }
 
@@ -57,7 +57,7 @@ function partsOf(man, toView, k, scale) {
   const at = (i) => toView(toWorld(man.frame, P(man.fk, i))), W = [];
   const add = (a, b, r, n = 4) => { for (let i = 0; i <= n; i++) W.push([lerp(a[0], b[0], i / n), lerp(a[1], b[1], i / n), lerp(a[2], b[2], i / n), r * scale * k]); };
   const hips = at(1), l = at(8), r = at(18), chest = [0, 1, 2].map((i) => (l[i] + r[i]) / 2);
-  add(chest, hips, 0.18); add(l, r, 0.15); add(chest, at(6), 0.14, 3);
+  add(chest, hips, 0.18); add(l, r, 0.15); add(chest, at(6), 0.18, 3);
   for (const S of man.sk.sides) add(at(S.leg.a), at(S.leg.b), 0.1, 2);
   return W;
 }

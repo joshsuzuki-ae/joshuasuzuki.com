@@ -229,7 +229,7 @@ test("a back in front of the ball moves the hold aside at the same distance", ()
   for (const aside of [-0.4, 0.4]) {
     const l = lay({ ...hold, aside }, K), a = see(K, c), b = see(K, l.c);
     assert.ok(Math.abs(V.len(l.c) / V.len(c) - 1) < 0.08, "keeps its distance");
-    assert.ok(Math.abs(a[0] - b[0]) > 0.3 && Math.abs(a[1] - b[1]) < 0.03, "slides across");
+    assert.ok(Math.abs(a[0] - b[0]) > 0.3 && b[1] >= a[1] && b[1] - a[1] < 0.2, "slides across and a little up");
     assert.ok(solve(K, l) < 0.04, "in reach");
     assert.ok(V.dist(lay({ cock: 1, aside }, K).c, lay({ cock: 1 }, K).c) < 1e-6, "the cock stays put");
   }
