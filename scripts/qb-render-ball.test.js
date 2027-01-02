@@ -16,8 +16,8 @@ const axis = (f, a, b) => { const x = f.angleBetween(a, b) * DEG; return Math.mi
 let M;
 async function mods() {
   if (M) return M;
-  const [f, sp, h, l, B, game, motion] = await Promise.all(["gfx/football/flight.js", "gfx/football/spiral.js", "gfx/football/handling.js", "gfx/football/loose.js", "gfx/anim/ball.js", "js/gameday/ball.js", "js/gameday/motion.js"].map(load));
-  return (M = { f, sp, h, l, B, game, motion });
+  const [f, sp, h, l, B, game, motion, Z] = await Promise.all(["gfx/football/flight.js", "gfx/football/spiral.js", "gfx/football/handling.js", "gfx/football/loose.js", "gfx/anim/ball.js", "js/gameday/ball.js", "js/gameday/motion.js", "gfx/football/ball-size.js"].map(load));
+  return (M = { f, sp, h, l, B, game, motion, Z });
 }
 
 // A small staged play: a quarterback, a receiver and the frames the
@@ -29,11 +29,11 @@ function rig({ eyes = false, under = false, handsOff = [0.3, 0, 0.1], reach = tr
   const s = { phase: "presnap", t: 3, los: 30, ballX: 26, formation: under ? "iPro" : "gunTrips", qb, offense: [qb, wr], defense: [], byId: { o_QB: qb, o_X: wr }, ball: { state: "held", x: 26, y: 30, z: 0.1 }, carrier: null, result: null, throwInfo: null };
   const cb = rival && { id: "d_CB", side: "D", x: 32, y: 45.1, vx: 0, vy: 0, facing: 0 };
   if (cb) { s.defense.push(cb); s.byId.d_CB = cb; }
-  const motion = B.createBallMotion({ eyesBall: 0.78 });
+  const motion = B.createBallMotion();
   const at = cam || (eyes ? [qb.x, qb.y + 0.2, 1.8] : [10, 20, 6]);
   const fwd = eyes ? [0, 1, -0.1] : f.unit(f.sub([28, 35, 1], at));
   const view = { at, ...h.viewFrame(fwd), half: 0.6, perYard: 600, pxH: 720 };
-  const size = (id) => (eyes && id === qb.id ? 0.31 * 0.6 * 0.78 : 0.31 * ballScale * 0.72);
+  const size = (id) => (eyes && id === qb.id ? M.Z.eyesLength() : M.Z.heldLength(ballScale));
   const body = (p, c, kind = "idle") => ({ ball: c, hands: [[c[0] - 0.1, c[1], c[2]], [c[0] + 0.1, c[1], c[2]]], ballPose: f.pose([0.3, 0.5, 0.8], [0, -1, 0.5]), ballSize: size(p.id), kind });
   const R = { s, qb, wr, view, hide: new Set(), ctx: {}, deadFor: 0, frames: [], cut: true, tape: null };
   R.qbHand = () => (s.ball.state === "air" ? [qb.x + 0.3, qb.y, 2.2] : [qb.x + 0.15, qb.y + 0.4, 1.4]);
@@ -202,7 +202,7 @@ test("the snap flies from the center into the quarterback's hands on time", asyn
     o = R.run(0.4);
     assert.equal(o.stage, "hold:o_QB");
     assert.ok(dist(o.at, R.qbHand()) < 1e-9, "sits on the socket");
-    assert.ok(Math.abs(o.size - (eyes ? 0.31 * 0.6 * 0.78 : 0.31 * 1.1 * 0.72)) < 1e-9);
+    assert.ok(Math.abs(o.size - (eyes ? M.Z.eyesLength() : M.Z.heldLength(1.1))) < 1e-9);
   }
 });
 
@@ -247,7 +247,7 @@ test("a throw waits in the hand, flies its arc and settles into the catch", asyn
     while (R.s.t - b.releaseT < b.T - DT - 1e-9) o = R.step();
     const end = [32.3, 45, 1.6];
     assert.ok(dist(o.at, end) < 0.45, `near the hands: ${dist(o.at, end)}`);
-    if (!eyes) assert.ok(o.size < 0.31 * 1.1 * 0.8, "back down to held size");
+    if (!eyes) assert.ok(o.size < M.Z.heldLength(1.1) * 1.1, "back down to held size");
     R.catch();
     let prev = o;
     for (let i = 0; i < 30; i++) {
@@ -256,7 +256,7 @@ test("a throw waits in the hand, flies its arc and settles into the catch", asyn
       prev = o;
     }
     assert.equal(o.stage, "hold:o_X");
-    assert.ok(dist(o.at, end) < 1e-9 && Math.abs(o.size - 0.31 * 1.1 * 0.72) < 1e-9);
+    assert.ok(dist(o.at, end) < 1e-9 && Math.abs(o.size - M.Z.heldLength(1.1)) < 1e-9);
   }
 });
 
@@ -286,7 +286,7 @@ test("the flight bends toward reaching hands whatever the outcome", async () => 
   while (R.s.t - b.releaseT < b.T - 1e-9) out = R.step();
   assert.deepEqual(out.at, caught, "a defender out of sight changes nothing");
   // From far off it keeps more of its size into the hands.
-  assert.ok(last({ cam: [0, -20, 20] }, (R) => R.catch(), "size") > 0.31 * 1.1 * 0.85);
+  assert.ok(last({ cam: [0, -20, 20] }, (R) => R.catch(), "size") > M.Z.heldLength(1.1) * 1.1);
   // With nobody near where it comes down it stays at flying size.
   const W = rig();
   W.snap(); W.run(0.6);
