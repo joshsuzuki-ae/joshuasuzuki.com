@@ -11,14 +11,13 @@ import { hypot } from "./math.js";
 
 export const SCREENS_RULES = {
   on: true,
-  hold: 0.45, // yards two men in a block keep at least
+  hold: 0.45, // yards two men in a block the solver doesn't know of keep at least
   close: 0.6, // and while a blocker closes on his man
   shed: 0.85, // share of the free gap kept just after a missed block
   shedGive: 0.8, // and the blocker's share of getting by
   shedFor: 0.7,
   manGive: 0, // share of a correction the screen man takes before the catch
   heldGive: 0.5, // share the carrier takes from a held defender
-  round: true, // whether blockers steer round defenders they aren't taking
   roundGive: 0.7, // the blocker's share of that
   slow: 3, // yd/s under which the carrier and chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
@@ -41,16 +40,15 @@ export function screensStep(state, dt, how) {
   const sc = state.screen;
   if (!R.on || !sc || how !== "play" || !sc.space || state.phase !== "yac" || state.tackle) return;
   const c = state.byId[state.carrier];
-  if (!c || c.side !== "O") return;
+  if (!c || !c.carry || !c.carry.screen) return;
   // The carrier or a chaser just getting going, or working round a body,
   // isn't held to the pace he had when a swerve began.
-  if (c.solid && c.carry && c.carry.screen) c.solid.blind = c.vx * c.vx + c.vy * c.vy < R.slow * R.slow;
+  if (c.solid) c.solid.blind = c.vx * c.vx + c.vy * c.vy < R.slow * R.slow;
   const D = state.defense;
   for (let i = 0; i < D.length; i++) {
     const d = D[i];
     if (d.solid) d.solid.blind = d.slipUntil > state.t || d.vx * d.vx + d.vy * d.vy < R.slow * R.slow;
   }
-  if (!(R.idle > 0)) return;
   const O = state.offense;
   for (let i = 0; i < O.length; i++) {
     const b = O[i];
@@ -92,7 +90,7 @@ export function screensRule(state, a, b, how, out) {
     const plan = state.phase === "air" ? sc.late : state.throwQueue ? state.throwQueue.late : null;
     if (plan) for (const c of plan.blocks) if (c.by === o.id && c.on === d.id) return set(out, Math.min(free, R.hold), -1, false, "");
   }
-  if (held && sb && sb.engaged === d.id) return set(out, Math.min(free, R.hold), -1, false, "");
+  if (held && sb && sb.engaged === d.id) return false;
   if (d.down > 0 || o.down > 0 || o === state.qb) return false;
   if (post && o.id === state.carrier) {
     // Round a held defender he goes himself. One who runs into him may
@@ -118,7 +116,7 @@ export function screensRule(state, a, b, how, out) {
   }
   // A receiver working downfield on a late screen runs into defenders.
   if (!post && sc.rules && sc.rules.turned) return o.pos !== "OL" && !d.rush && !held ? set(out, free, -1, false, "") : false;
-  if (!R.round || !sc.space || !o.solid || !d.solid) return false;
+  if (!sc.space || !o.solid || !d.solid) return false;
   if (o.solid.was != null && o.solid.was === d.solid.was) return false;
   if (state.phase === "live" && d.rush && d.rush.phase === "free") return false;
   return set(out, free, share(a, o, R.roundGive), true, out.kind);

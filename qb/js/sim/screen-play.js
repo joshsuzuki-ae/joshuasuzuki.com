@@ -268,6 +268,14 @@ function heldFor(state) {
   return clamp((t - sc.cap.lastKey - K.held.from) / K.held.over, 0, 1);
 }
 
+// The same, and under setup.screenRules how far past the line a late throw went.
+function readOf(state) {
+  const sc = state.screen;
+  if (sc.cap || !sc.rules) return heldFor(state);
+  const call = sc.rules.call;
+  return call && !call.safe ? clamp(call.pass / 2, 0, 1) : 0;
+}
+
 // A defender coming down for a screen held too long. False when he isn't.
 export function sniffOut(state, d, dt) {
   const sc = state.screen;
@@ -547,18 +555,14 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
     const w = clamp((1 - when / span) * 1.7, 0, 1) * clamp((3 - miss) / 1.5, 0, 1) * clamp(front / 0.4, 0, 1);
     if (w > press) press = w;
   }
-  let more = 0;
-  if (spaced(state)) {
-    more = G.carry[state.screen.kind];
-    if (!k.out && G.way) {
-      const w = carryWay(state, c, ux, uy, chasers, dt, late);
-      ux = w.x;
-      uy = w.y;
-      press *= lerp(1, G.dodge[state.screen.kind], w.open);
-    }
+  if (!k.out && spaced(state)) {
+    const w = carryWay(state, c, ux, uy, chasers, dt, readOf(state));
+    ux = w.x;
+    uy = w.y;
+    press *= lerp(1, G.dodge[state.screen.kind], w.open);
   }
   k.gathered += clamp(press - k.gathered, -2.5 * dt, 6 * dt);
-  const cruise = a.speed * (K.carry[state.screen.kind] + more + K.carryOpen * clamp((near - 4) / 5, 0, 1));
+  const cruise = a.speed * (K.carry[state.screen.kind] + K.carryOpen * clamp((near - 4) / 5, 0, 1));
   let want = cruise;
   let dec = 0.7;
   if (k.gathered > 0.01 && want > k.meets) {
@@ -705,7 +709,7 @@ export function holdBlock(state, b, d, focus, dt) {
     d.vx -= ox * take;
     d.vy -= oy * take;
   }
-  ease(b, wx, wy, shut > room ? K.pair * 1.6 : K.pair * 1.25, dt);
+  ease(b, wx, wy, b.pos === "OL" && spaced(state) ? G.settle : shut > room ? K.pair * 1.6 : K.pair * 1.25, dt);
   b.faceTarget = { x: d.x, y: d.y };
 }
 
@@ -733,7 +737,7 @@ export function heldStep(state, d, carrier, dt) {
     wx = sb.lean.x * v;
     wy = sb.lean.y * v;
     if (spaced(state)) {
-      sealAim(state, b, d, carrier, wx, wy, SEAL, heldFor(state));
+      sealAim(state, b, d, carrier, wx, wy, SEAL, readOf(state));
       wx = SEAL.x;
       wy = SEAL.y;
     }
@@ -861,10 +865,10 @@ const SEAL = { x: 0, y: 0 };
 
 // With solid bodies: who takes whom (screen-space.js). False leaves it to
 // engine.js.
-export function shareMen(state, free, threats, taken, plan, focus, carrier) {
+export function shareMen(state, free, threats, taken, plan, carrier) {
   // (Once he has turned upfield the blockers go on as the foul expects.)
   if (!spaced(state) || (!carrier && isLate(state))) return false;
-  planBlocks(state, free, threats, taken, plan, focus, carrier);
+  planBlocks(state, free, threats, taken, plan, carrier);
   return true;
 }
 
@@ -882,7 +886,7 @@ export function closeOn(state, b, d, focus, carrier, dt) {
   const top = (ol ? (carrier ? K.convoyChase : K.convoy) : carrier ? K.chase : K.stalk) * vary;
   const g = hypot(d.x - b.x, d.y - b.y) || 1;
   if (spaced(state) && (carrier || !isLate(state))) {
-    const to = closeAim(state, b, d, focus, carrier, top);
+    const to = closeAim(state, b, d, carrier, top);
     if (to.wall) {
       b.faceTarget = null;
       return runTo(b, to.x, to.y, to.top, to.vEnd, dt);
@@ -938,7 +942,7 @@ export function escortTo(state, b, tx, ty, through, dt) {
   const c = state.carrier ? state.byId[state.carrier] : null;
   if (spaced(state) && ((c && state.phase === "yac") || !isLate(state))) {
     const on = c && c.side === "O" && state.phase === "yac" ? c : null;
-    const to = spareAim(state, b, on || state.byId[sc.targetId], on, top);
+    const to = spareAim(state, b, on, top);
     if (!to.follow) return runTo(b, to.x, to.y, to.top, to.vEnd, dt);
     if (hypot(to.x - b.x, to.y - b.y) > 4) return runTo(b, to.x, to.y + Math.max(0, c.vy) * 0.4, top, top, dt);
     let wx = c.vx + (to.x - b.x) * 1.5;
@@ -982,7 +986,7 @@ export function letBy(state, free, dt) {
   const G = K.room;
   const sc = state.screen;
   if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
-  if (spaced(state) && !SCREEN_SPACE.by) {
+  if (spaced(state)) {
     // The solver takes the two past each other.
     for (const b of free) if (b.pos === "OL" && !b.screenBlock.engaged && speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
     return;
