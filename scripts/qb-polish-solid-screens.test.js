@@ -283,6 +283,17 @@ test("a spare back picks up a rusher the line lets through", () => {
   assert.ok(n >= 3 && held >= n / 2, `${held} of ${n} picked up`);
 });
 
+test("a back left in protection keeps his own lane after the catch", () => {
+  let n = 0;
+  for (const { s, man } of CAUGHT) for (const b of s.offense) {
+    if (b === man || b.pos === "OL" || b.pos === "QB" || b.screenBlock || !man.carry || !man.carry.screen) continue;
+    n++;
+    assert.ok(b.escortT > s.yacStart, `${b.id} not steered`);
+    assert.ok(!b.afterCatch, `${b.id} also steered by after-catch.js`);
+  }
+  assert.ok(n > 0);
+});
+
 test("a shovel flip held past the line is lofted over a rusher under it", () => {
   const s = optionSnap(optionSetup(1).setup, { extra: { throwSeed: 201 } });
   const R = s.screen.rules;

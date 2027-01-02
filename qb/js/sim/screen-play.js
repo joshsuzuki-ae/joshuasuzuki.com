@@ -957,7 +957,7 @@ const JOG = { speedFrac: 0.45, arrive: true };
 // null when he has none, or undefined to leave him to engine.js.
 export function trailFor(state, b, c, dt) {
   if (!c.carry || !c.carry.screen || !spaced(state) || b.pos === "OL") return undefined;
-  if (b.route && b.route.run) b.route.run.escortT = state.t;
+  b.escortT = state.t; // (after-catch.js leaves him to this)
   let near = null;
   let nd = 9;
   const sc = state.screen;
