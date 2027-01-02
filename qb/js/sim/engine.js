@@ -20,7 +20,7 @@ import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from ".
 import { escortReturn } from "./carry-lanes.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
-import { shareMen, missedMan } from "./screen-play.js";
+import { shareMen, missedMan, trailFor } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -5758,6 +5758,12 @@ function escortBlocks(state, carrier) {
     if (state.rpoRun && rpoSells(state, b)) continue;
     let near = null;
     let nd = 9;
+    const own = state.screen && state.screen.space ? trailFor(state, b, carrier, DT) : undefined;
+    if (own !== undefined) {
+      if (!own) continue;
+      near = own;
+      nd = hypot(own.x - b.x, own.y - b.y);
+    } else {
     for (const d of state.defense) {
       if ((d.rush && d.rush.phase === "engaged") || d.ai.optionRead) continue;
       const toCarrier = hypot(d.x - carrier.x, d.y - carrier.y);
@@ -5771,6 +5777,7 @@ function escortBlocks(state, carrier) {
     if (!near) continue;
     b.escortT = state.t;
     if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
+    }
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
       if (state.rng.chance(b.pos === "WR" ? 0.3 : 0.45)) near.blockedUntil = state.t + 0.45;
