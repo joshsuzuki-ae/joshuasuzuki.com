@@ -6,6 +6,7 @@ import { tackleAt, meshOf, blockAt } from "../sim-read.js";
 import { inTackle } from "./pursuit/read.js";
 import { BUMP, kindOf, driven, createHit, beginHit, followHit, endOf, createAsk, clearAsk, askHit, createSwerve, resetSwerve, stepSwerve, askSwerve, createEase, resetEase, easeAsk } from "./bump/shape.js";
 import { createRoom, resetRoom, keepRoom } from "./bump/room.js";
+import { pileCovers } from "../pairs/drive/pile.js";
 import { createFeet, resetFeet, stepFeet, layBody, headingOf, createReach, resetReach } from "./bump/body.js";
 
 const LONGEST = 4; // seconds back a record may still matter
@@ -168,6 +169,8 @@ export default function createLayer() {
     if (age > endOf(H)) H.on = false;
     else if (freeOf(m, F, s, t, T, carrier) < 0.2 && !(carrier && age < 0.1)) H.on = false;
     else if (H.kind !== "shoved" && ownedBy(m) > 0.5) H.on = false;
+    // A run block jolts the man struck in it itself.
+    else if (H.kind === "shoved" && ownedBy(m) > 0 && pileCovers(s, r, m.took)) H.on = false;
   }
 
   return {
