@@ -2,8 +2,9 @@
 // while the ball is held past his own window. Over the stretch where only
 // that rule keeps a late throw to him from being a danger play, the engine
 // notes how open he is (engine.js readSnapshot, the lane's risk included) at
-// a fixed cadence, in `state.checkTrack`. The first time the picture says a
-// defender has him, the lighter charge ends for good: a press from then on
+// a fixed cadence, in `state.checkTrack`. The first time the picture, carried
+// ahead to about when the ball would leave, says a defender has him, the
+// lighter charge ends for good: a press from then on
 // is graded as any late throw is, also if he comes open again. Only looks
 // taken at or before the press count, and every press on one snap shares
 // them, so a later press never grades higher. Nothing in the play or the
@@ -14,10 +15,9 @@ import { unwatched } from "./unseen.js";
 export const CHECK_TRACK = {
   on: true, // off: nothing is noted and every safe checkdown keeps the lighter charge
   every: 0.1, // seconds between looks
-  cut: 0.8, // under this a defender is about as near the catch as the ball (a dead heat is 0.7, engine.js OPEN_AT_HEAT)
-  tight: 0.55, // under this the film room calls a short throw tight (grading.js FILM_BANDS)
-  ahead: 0.25, // seconds from a look to when the ball leaves: up to `every` before the press, then the windup
-  back: 0.1, // seconds over which the fall of the picture is measured
+  cut: 0.74, // under this, carried ahead, a defender is about as near the catch as the ball (a dead heat is 0.7, engine.js OPEN_AT_HEAT)
+  ahead: 0.15, // seconds the picture is carried along its trend, rising or falling: about the windup
+  back: 0.1, // seconds over which the trend is measured
   // While the key is still being made: seconds before and after the drop's
   // last beat over which any back on such a route is watched.
   waitFrom: 1.0,
@@ -37,16 +37,18 @@ export function checkSpan(state, rd, view) {
 // The first look that counts for a stretch: the last one at or before it.
 const firstLook = (from) => Math.floor(from / CHECK_TRACK.every + EPS);
 
+// The first look taken for a stretch: `back` earlier, for the trend alone.
+const leadLook = (from) => firstLook(from) - Math.round(CHECK_TRACK.back / CHECK_TRACK.every);
+
 // Whether look `i` of `seen` ([index, t, open] in turn) ends the lighter
-// charge, counting from look `start`.
-function shutAt(seen, i, start) {
+// charge. With no look before it the picture is taken as it stands.
+function shutAt(seen, i) {
   const K = CHECK_TRACK;
   const open = seen[i + 2];
-  if (open < K.cut) return true;
   let j = i;
-  while (j > start && seen[i + 1] - seen[j + 1] < K.back - EPS) j -= 3;
-  const fall = seen[j + 2] - open;
-  return fall > 0 && open - (fall / (seen[i + 1] - seen[j + 1])) * K.ahead < K.tight;
+  while (j > 0 && seen[i + 1] - seen[j + 1] < K.back - EPS) j -= 3;
+  const dt = seen[i + 1] - seen[j + 1];
+  return (dt > 0 ? open + ((open - seen[j + 2]) / dt) * K.ahead : open) < K.cut;
 }
 
 const startOf = (seen, from) => {
@@ -69,7 +71,7 @@ export function checkShut(state, rd, t, view) {
   const seen = man.seen;
   const start = startOf(seen, from);
   const to = Math.min(t + EPS, LATE_DANGER - dangerLateBy(state, rd, 0, view));
-  for (let i = start; i < seen.length && seen[i + 1] <= to; i += 3) if (shutAt(seen, i, start)) return seen[i + 1];
+  for (let i = start; i < seen.length && seen[i + 1] <= to; i += 3) if (shutAt(seen, i)) return seen[i + 1];
   return null;
 }
 
@@ -102,14 +104,14 @@ function plan(state, track, key) {
     men.push({ id, from, lo, to, seen, done: false });
   };
   if (key < 0) {
-    if (track.wait) for (const p of state.receivers) if (isBack(p)) add(p.id, null, firstLook(Math.max(0, beat - K.waitFrom)), beat + K.waitTo);
+    if (track.wait) for (const p of state.receivers) if (isBack(p)) add(p.id, null, leadLook(Math.max(0, beat - K.waitFrom)), beat + K.waitTo);
   } else {
     const an = state.analysis;
     // (The clock can make any read the last answer: clock-grade.js.)
     const view = state.clockCtx ? { last: { idealT: an.reads.reduce((m, rd) => Math.max(m, rd.idealT), 0) } } : keyView(state, an);
     for (const rd of an.reads) {
       const span = checkSpan(state, rd, view);
-      if (span) add(rd.id, span.from, firstLook(span.from), span.to);
+      if (span) add(rd.id, span.from, leadLook(span.from), span.to);
     }
   }
   track.key = key;
@@ -140,7 +142,7 @@ export function trackCheck(state, look) {
     const x = look(state, (r) => r.id === m.id)[0];
     if (!x) continue;
     seen.push(i, state.t, x.open);
-    if (m.from !== null && shutAt(seen, seen.length - 3, startOf(seen, m.from))) m.done = true;
+    if (m.from !== null && i >= firstLook(m.from) && shutAt(seen, seen.length - 3)) m.done = true;
   }
   track.next = more ? i + 1 : NEVER;
 }
