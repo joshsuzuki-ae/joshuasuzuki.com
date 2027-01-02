@@ -6,7 +6,7 @@ import { command, createSnap, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
-import { CLEARING, SETTLE, createClearing, startClearing, stepClearing, settleRise } from "../qb/fp/js/camera/watch-clear.js";
+import { CLEARING, SETTLE, QUICK, createClearing, startClearing, stepClearing, settleRise } from "../qb/fp/js/camera/watch-clear.js";
 import { createAhead, stepAhead, knows, knownTo, momentAt } from "../qb/fp/js/camera/watch-ahead.js";
 import { createTrack, trackPlan, trackTo } from "../qb/fp/js/camera/track.js";
 import { DT, camera, see, finite } from "./qb-camera-plays.js";
@@ -78,6 +78,39 @@ test("nothing moves on a held frame, and a runner who gets loose is followed aga
   assert.deepEqual([o.x, o.y, o.up, o.t], held);
   go(80, false);
   assert.ok(o.x < 19.7, `leans again (${o.x})`);
+});
+
+test("a tackle right after the catch lets one modest move carry on, one way only", () => {
+  const run = (others, wait, lead = 0) => {
+    const { s, o, go } = field(others);
+    const men = s.offense, c = men[1];
+    const f = Float32Array.from(men.flatMap((p) => [p.x, p.y, 0]));
+    Object.assign(o.ahead, { of: s, men, at: Array(40).fill(f), t0: s.t - wait, id: c.id, ci: 1, qi: 0, hit: s.t, over: true, tries: 1 });
+    o.t = wait;
+    go(lead, false);
+    const from = o.k.x, z = createTrack(1.8);
+    go(1, true);
+    if (o.brake) settleRise(o, z, 1.8 + o.up);
+    const dir = Math.sign(o.want - from), want = o.want;
+    let was = o.k.x, high = z.x;
+    go(90, true, DT, () => {
+      trackTo(z, 1.8 + o.up, 0, 3, DT);
+      assert.ok((o.k.x - was) * dir >= -1e-9 && z.x >= high - 1e-9, "one way only");
+      assert.equal(o.want, want, "nothing else begins");
+      was = o.k.x;
+      high = z.x;
+    });
+    assert.ok(Math.abs(o.k.v) < 1e-6 && Math.abs(z.x - 1.8 - o.up) < 1e-6, "at rest");
+    return { moved: Math.abs(o.k.x - from), up: o.up };
+  };
+  const one = [man("a", 20.25, 12.5)];
+  for (const lead of [0, 6]) {
+    const { moved } = run(one, 0, lead);
+    assert.ok(moved > 0.2 && moved <= QUICK.lean + 1e-6, `leans ${moved}`);
+  }
+  const wall = run([0, 1, 2, 3, 4].map((i) => man(`m${i}`, 18.2 + i * 0.9, 12.2)), 0);
+  assert.ok(wall.up > SETTLE.climb && wall.up <= QUICK.rise + 1e-6, `rises ${wall.up}`);
+  assert.ok(run(one, 1, 6).moved <= SETTLE.most + 1e-6, "a later tackle settles as before");
 });
 
 // A catch with some run after it. `each` sees every step.

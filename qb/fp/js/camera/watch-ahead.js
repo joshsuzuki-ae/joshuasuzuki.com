@@ -172,6 +172,13 @@ export function stepAhead(a, s, c, left, dt) {
   }
 }
 
+// Whether the copy of snap `s` has carrier `c` brought down where the
+// play does, for a tackle that comes with the catch.
+export function metAt(a, s, c) {
+  if (a.of !== s || a.off || a.id !== c.id || !(a.hit < Infinity)) return false;
+  return Math.abs(a.hit - s.t) < 0.1 && agrees(a, s, c) && a.sure;
+}
+
 // Lets go of the copy once it is no longer needed.
 export function endAhead(a) {
   if (a.of === null) return;
