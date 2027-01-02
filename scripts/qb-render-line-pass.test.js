@@ -11,7 +11,7 @@ const load = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "gf
 const DT = 1 / 60;
 const M = {};
 test.before(async () => {
-  [M.rep, M.rig, M.body, M.mate, M.set] = await Promise.all(["fight/rep/index.js", "rig.js", "body.js", "fight/rep/mate.js", "fight/set.js"].map(load));
+  [M.rep, M.rig, M.body, M.mate, M.set, M.show] = await Promise.all(["fight/rep/index.js", "rig.js", "body.js", "fight/rep/mate.js", "fight/set.js", "fight/rep/pass-show.js"].map(load));
 });
 
 const mid = (P) => [(P.p[1][0] + P.p[5][0]) / 2, (P.p[1][1] + P.p[5][1]) / 2];
@@ -125,4 +125,24 @@ test("a pair held on after the throw keeps fighting", () => {
   assert.ok(B.grip.some((h) => M.body.deepest([{ a: h, b: h, r: 0 }], caps).depth > -0.14), "still holding on");
   g.end("release"); g.run(0.6);
   assert.equal(g.c.move, "release");
+});
+
+test("a rusher drifts onto his side on the way in and is shown there", () => {
+  const g = stage({ vy: 0 });
+  const b = { id: "d2", pos: "DL", x: 21.7, y: 41.6, rush: { ...g.b.rush, phase: "approach" } };
+  g.s.defense = [b]; g.s.byId = { a: g.a, d2: b };
+  const moves = [];
+  M.show.leadIn(g.s, 1, () => false, (id, on, at, dx, dy) => moves.push([id, on, dx, dy]));
+  assert.equal(moves.length, 1);
+  assert.ok(Math.hypot(moves[0][2], moves[0][3]) > 0.1);
+  const side = M.show.sideOf(g.s, g.a, b);
+  b.rush.phase = "engaged"; b.x = 21.6; b.y = 40.9;
+  const B = { ...g.B, x: b.x, y: b.y };
+  const c = M.rep.rep({ kind: "block", builds: ["lineman", "lineman"], seed: 2, a: g.A, b: B, edge: false, out: -1, sim: { state: () => g.s, a: g.a, b, scale: 1 } });
+  for (let i = 0; i < 40; i++) { g.s.t += DT; c.step(g.A, B, null); }
+  const p = mid(c.poses[0]), q = mid(c.poses[1]);
+  assert.ok(wrap(Math.atan2(q[1] - p[1], q[0] - p[0]) - Math.atan2(p[1] - g.s.qb.y, p[0] - g.s.qb.x)) * side > 0.4);
+  moves.length = 0; b.rush.phase = "approach";
+  M.show.leadIn(g.s, 1, () => true, () => moves.push(1));
+  assert.equal(moves.length, 0);
 });
