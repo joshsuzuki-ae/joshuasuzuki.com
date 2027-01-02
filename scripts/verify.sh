@@ -19,14 +19,15 @@ fi
 #                           small suites (state dice, the simulation's math,
 #                           audio, first person), the ESPN connector
 #   QB_SUITES=sim           only the simulation suite, in its four shards,
-#                           and the concept keys' test (QB_SIM_SHARDS takes
-#                           some of the shards: CI runs each in a job of its
-#                           own, the concept keys with shard 0)
+#                           the concept keys' test and four suites moved
+#                           here from flow (QB_SIM_SHARDS takes some of the
+#                           shards: CI runs each in a job of its own, with
+#                           the other suites spread over them)
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow,
 #                           split into three shards via QB_FLOW_SHARDS, the
-#                           second also running playbook-ball and the third
-#                           the qb-polish tests) and
-#                           the Gameday and players suites (world); either
+#                           second also running the qb-render tests and the
+#                           third the qb-polish tests) and the Gameday and
+#                           players suites with playbook-sim (world); either
 #                           may be given alone
 QB_SUITES="${QB_SUITES:-}"
 for suite in ${QB_SUITES}; do
@@ -135,7 +136,6 @@ node scripts/qb-state-dice.test.js
 # recorded bits, and nothing in qb/js/sim using the engine's.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-sim.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-app.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-random-plays.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-page.test.js
@@ -147,9 +147,21 @@ if wants sim; then
 # (scripts/verify/plan.cjs places its tests).
 queue "@sim=$(echo ${QB_SIM_SHARDS} | tr ' ' ',')" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js
 # The concept keys' test (all simulation, so it goes with the simulation
-# suite, and with its shard 0).
+# suite, and with its shard 0). The other four moved here from flow's
+# second shard, which came near its ten-minute limit on slow runners.
+# BESIDE in scripts/verify/plan.cjs leaves room for each of them.
 if [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
   node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js
+fi
+if [[ " ${QB_SIM_SHARDS} " == *" 1 "* ]]; then
+  node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
+  node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
+fi
+if [[ " ${QB_SIM_SHARDS} " == *" 2 "* ]]; then
+  node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
+fi
+if [[ " ${QB_SIM_SHARDS} " == *" 3 "* ]]; then
+  node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-end-zone-scoring.test.js
 fi
 fi
 
@@ -170,13 +182,7 @@ run_flow_shard() {
       ;;
     1)
       node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-end-zone-scoring.test.js
-      # The Playbook designer's ball handling, moved here from the verify job,
-      # which was within a minute of its ten-minute limit on slow runners.
-      node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-ball.test.js
-      # Renderer tests for each part of qb/gfx run on this lighter shard.
+      # Renderer tests for each part of qb/gfx run on this shard.
       for t in scripts/qb-render-*.test.js; do
         [ -e "$t" ] || continue
         node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$t"
@@ -209,6 +215,9 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-player-loo
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gfx-weather.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-football.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-quarterback.test.js
+# The Playbook designer's simulation, moved here from the verify job to
+# even the two out.
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-sim.test.js
 # The deployed bundles of the games: built as deploy builds them, and loaded.
 queue ./scripts/game-bundle/install.sh @then node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/game-bundle.test.js
 fi
