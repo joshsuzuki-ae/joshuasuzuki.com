@@ -5,7 +5,7 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
-import { rulesStep, pairRule, createPair, clearPair, noteTies, firmness, isCarrier, bound, goalOf, homes, ownStep, ROLE } from "./solid-rules.js";
+import { rulesStep, settlePair, createPair, clearPair, noteTies, firmness, isCarrier, bound, goalOf, homes, ownStep, ROLE } from "./solid-rules.js";
 import { bulkOf } from "./solid-read.js";
 import { cos, sin } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
@@ -163,7 +163,7 @@ export function ruleFor(state, a, b, how, out = PAIR) {
   const A = a.solid;
   const B = b.solid;
   clearPair(out, (A ? A.r : bulkOf(a).r) + (B ? B.r : bulkOf(b).r));
-  return pairRule(state, a, b, how, out);
+  return settlePair(state, a, b, how, out);
 }
 
 // Scratch for one call only.
@@ -219,10 +219,10 @@ function collide(state, dt, how) {
     const i = L[k];
     const p = MEN[i];
     const s = p.solid;
-    s.touch = 0;
     if (s.shake > 0) shaken(p, s, dt);
     if (s.on) intent(p, s, dt);
     if (s.out > 0) workFree(state, p, s, dt, how);
+    s.touch = 0;
     WX[i] = 0;
     WY[i] = 0;
     WN[i] = 0;
@@ -511,8 +511,8 @@ function scan(state, N, n, how) {
       const dx = X[j0] - ax;
       if (dx > reach) break;
       const wx = IX[j0] - avx;
-      // Opening across the field, or too far to close.
-      if (wx * look < 1 - dx) continue;
+      // Too far across the field to close in time.
+      if (dx + wx * look > 1) continue;
       const dy = Y[j0] - ay;
       if (dy > reach || dy < -reach) continue;
       const wy = IY[j0] - avy;
@@ -657,7 +657,9 @@ function plan(state, N, i, j, how) {
   const w2 = wx * wx + wy * wy;
   const tc = -(rx * wx + ry * wy) / w2;
   const base = R.look >= 0 ? R.look : SOLID.look;
-  const look = Math.max(g0 > 0 ? (A.look >= 0 ? A.look : base) : 0, g0 < 1 ? (B.look >= 0 ? B.look : base) : 0);
+  // The pair's own reach caps what either man looks ahead.
+  const cap = R.look >= 0 ? R.look : 9;
+  const look = Math.max(g0 > 0 ? (A.look >= 0 ? Math.min(A.look, cap) : base) : 0, g0 < 1 ? (B.look >= 0 ? Math.min(B.look, cap) : base) : 0);
   if (look <= 0) return false;
   if (tc > look) return true;
   const mx = rx + wx * tc;
@@ -993,6 +995,7 @@ function ask(state, N, E, a, b, how) {
   E.soft = R.soft >= 0 ? R.soft : quiet ? 0 : 1;
   E.slip = R.slip === -1 || R.slip === undefined ? !quiet : !!R.slip;
   E.free = R.free === -1 || R.free === undefined ? !bound(state, a, b, how) : !!R.free;
+  E.squeeze = R.squeeze >= 0 ? R.squeeze : SOLID.squeeze;
 }
 
 function meet(state, N, n, dt, how) {
@@ -1033,7 +1036,7 @@ function meet(state, N, n, dt, how) {
       if (A.fixed && B.fixed) continue;
       let E = meetOf(N, i, j);
       if (!E) {
-        E = { i, j, at: -1, gap: 0, give: -1, kind: null, soft: 1, slip: true, free: true, last: -9, rec: -1, recT: -9, seen: t, held: 0, sq: 0, side: 0, fresh: true };
+        E = { i, j, at: -1, gap: 0, give: -1, kind: null, soft: 1, slip: true, free: true, squeeze: 1, last: -9, rec: -1, recT: -9, seen: t, held: 0, sq: 0, side: 0, fresh: true };
         N.meets.push(E);
       }
       if (E.at < N.era || E.at < N.moved[i] || E.at < N.moved[j] || N.n - E.at >= SOLID.ask) ask(state, N, E, a, b, how);
@@ -1042,7 +1045,7 @@ function meet(state, N, n, dt, how) {
       let gap = E.gap;
       const oa = E.free && A.out > 0;
       const ob = E.free && B.out > 0;
-      if (E.sq > 0) gap *= 1 - (1 - SOLID.squeeze) * E.sq;
+      if (E.sq > 0) gap *= 1 - (1 - E.squeeze) * E.sq;
       if (oa || ob) gap = Math.min(gap, Math.max(SOLID.outLeast, E.gap * (1 - (1 - SOLID.outGap) * Math.max(oa ? A.turn : 0, ob ? B.turn : 0))));
       const d = len(dx, dy);
       let nx;

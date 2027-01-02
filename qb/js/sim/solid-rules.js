@@ -3,14 +3,13 @@
 
 import { coverStep, coverRule } from "./solid-cover.js";
 import { backfieldStep, backfieldRule } from "./solid-backfield.js";
-import { screensStep, screensRule, SCREENS_RULES } from "./solid-screens.js";
+import { screensStep, screensRule } from "./solid-screens.js";
 import { scrambleStep, scrambleRule } from "./solid-scramble.js";
 import { carryStep, carryRule } from "./solid-carry.js";
 import { fightStep, fightRule } from "./solid-fight.js";
-import { catchStep, catchRule } from "./solid-catch.js";
-import { SPACE, atCatch, JOB } from "./cover-space.js";
 import { shaped } from "./pocket.js";
 import { GIVE } from "./route-run.js";
+import { catchStep, catchRule } from "./solid-catch.js";
 
 export const RULES = {
   on: true,
@@ -23,6 +22,8 @@ export const RULES = {
   shedGap: 0.85, // share of the free gap they keep then
   shedGive: 0.8, // share the beaten blocker takes
   down: 0.8, // share of the free gap kept off a man on the ground
+  fall: 0.2, // seconds after a miss that puts him down before he is low
+  rise: 0.3, // and before he is up again that he stands
   downGive: 0.85, // and the share the man on his feet takes
   missGive: 0.2, // and the carrier who just beat him
   snap: 0.5, // seconds the quarterback under center may stand close behind him
@@ -35,6 +36,8 @@ export const RULES = {
   qbGive: 0.15, // share the quarterback takes in the pocket
   tied: 2.5, // how much heavier a man in a block counts
   rushGive: 0.15, // share a rusher who has come free takes
+  rushBy: 1, // share of the free gap he keeps passing a man in another's block
+  rushByGive: 0.15, // and the share of that he takes
   held: 4, // and a man holding the carrier
   // The pocket.
   trench: 0.85, // share of the free gap two men of the line keep (pocket.js spaces them)
@@ -62,7 +65,8 @@ export const RULES = {
   packGive: 0.25, // share the chaser nearer the ball takes
   roundGive: 0.6, // share a chaser takes going round a pair in a block
   hunterGive: 0.1, // share the man due to make the tackle in a run's film takes
-  defer: true, // leave steering to parts that already do their own
+  hunterGap: 0.85, // and the share of the free gap he keeps
+  lend: true, // lend these detours to pairs an area rule settles without its own
 };
 
 // Fills `out` for the pair a, b and returns it.
@@ -78,73 +82,52 @@ export const RULES = {
 //   room   yards of daylight they aim for beyond `gap`
 //   long   seconds a detour lasts at most
 //   keep   0..1 share of his pace a man keeps while bending round
-export const createPair = () => ({ gap: 0, give: -1, avoid: true, kind: null, soft: -1, slip: -1, free: -1, look: -1, room: -1, long: -1, keep: -1 });
+//   squeeze  share of `gap` left when one is held up against the other (1 keeps it all)
+export const createPair = () => ({ gap: 0, give: -1, avoid: true, kind: null, soft: -1, slip: -1, free: -1, look: -1, room: -1, long: -1, keep: -1, squeeze: -1 });
 
 export function clearPair(out, gap) {
   out.gap = gap;
   out.give = -1;
   out.avoid = true;
   out.kind = null;
-  out.soft = out.slip = out.free = out.look = out.room = out.long = out.keep = -1;
+  out.soft = out.slip = out.free = out.look = out.room = out.long = out.keep = out.squeeze = -1;
   return out;
 }
 
 export function pairRule(state, a, b, how, out) {
   if (scrambleRule(state, a, b, how, out)) return out;
-  if (catchRule(state, a, b, how, out) || carryRule(state, a, b, how, out) || screensRule(state, a, b, how, out) ||
-    backfieldRule(state, a, b, how, out) || fightRule(state, a, b, how, out) || coverRule(state, a, b, how, out)) {
-    if (RULES.on && RULES.defer && out.avoid) defer(state, a, b, how, out);
-    return out;
-  }
-  if (RULES.on) {
-    defaultRule(state, a, b, how, out);
-    if (RULES.defer && out.avoid) defer(state, a, b, how, out);
-  }
+  if (catchRule(state, a, b, how, out)) return out;
+  if (carryRule(state, a, b, how, out)) return out;
+  if (screensRule(state, a, b, how, out)) return out;
+  if (backfieldRule(state, a, b, how, out)) return out;
+  if (fightRule(state, a, b, how, out)) return out;
+  if (coverRule(state, a, b, how, out)) return out;
+  if (RULES.on) defaultRule(state, a, b, how, out);
   return out;
 }
 
-// ------------------------------------------------------------ others' steering
+// Scratch for one call.
+let asked = false;
+const LENT = createPair();
 
-const running = (r) => r.status === "route" || r.status === "settled";
-
-// Whether cover-space.js is stepping `d` round bodies now.
-function spaced(state, d) {
-  const R = d.legs && d.legs.room;
-  if (!R || R.t !== state.t || d.rush || d.down > 0) return false;
-  if (!SPACE.on || !SPACE.room.on || state.drop.run || state.screen || state.scramble || state.qbRunner || state.tucked) return false;
-  if (state.phase !== "live" && state.phase !== "air") return false;
-  return R.job !== JOB.cut && !(state.phase === "air" && (!state.ball.target || atCatch(state, d)));
-}
-
-// Whether solid-screens.js is bending `p` round bodies now.
-function screenSteers(state, p, man) {
-  if (p === man || p === state.qb || p.down > 0) return false;
-  const post = state.phase === "yac";
-  if (p.side === "O") {
-    const sb = p.screenBlock;
-    if (sb) return !!sb.released && !sb.engaged && !(p.pos !== "OL" && state.t < 0.3);
-    return post;
+// pairRule, with what an area rule left open filled in from the defaults.
+export function settlePair(state, a, b, how, out) {
+  asked = false;
+  const free = out.gap;
+  pairRule(state, a, b, how, out);
+  if (!RULES.on || !(out.gap > 0)) return out;
+  if (!asked && RULES.lend && out.look === -1 && (out.avoid || out.kind !== "") && !(state.qbBody && state.qbBody.on && (a === state.qb || b === state.qb))) {
+    const D = clearPair(LENT, free);
+    if (defaultRule(state, a, b, how, D) && D.look >= 0) {
+      out.look = D.look;
+      if (out.room === -1) out.room = D.room;
+      if (out.long === -1) out.long = D.long;
+      if (out.keep === -1) out.keep = D.keep;
+      if (out.soft === -1 && out.kind !== "") out.soft = D.soft;
+      if (out.slip === -1 && out.kind !== "") out.slip = D.slip;
+    }
   }
-  if (!post || p.blockedUntil > state.t) return false;
-  const d2 = (p.x - man.x) * (p.x - man.x) + (p.y - man.y) * (p.y - man.y);
-  const from = SCREENS_RULES.chaseFrom || 3;
-  return d2 >= from * from && d2 <= 256;
-}
-
-// No second swerve where another part already steers one of them.
-function defer(state, a, b, how, out) {
-  if (how !== "play") return;
-  const sc = state.screen;
-  if (sc) {
-    if (!SCREENS_RULES.on || !SCREENS_RULES.steer || !sc.space || state.qbRunner || state.scramble) return;
-    const post = state.phase === "yac";
-    if (!post && sc.rules && sc.rules.turned) return;
-    const man = state.byId[post ? state.carrier : sc.targetId];
-    if (man && man.side === "O" && (screenSteers(state, a, man) || screenSteers(state, b, man))) out.avoid = false;
-    return;
-  }
-  if (a.side === "D" && spaced(state, a) && (b.side === "D" ? !b.rush && !!b.legs : running(b))) out.avoid = false;
-  else if (b.side === "D" && spaced(state, b) && (a.side === "D" ? !a.rush && !!a.legs : running(a))) out.avoid = false;
+  return out;
 }
 
 // ------------------------------------------------------------ who is who
@@ -397,13 +380,38 @@ export function homes(p) {
 export function ownStep(state, p, dvx, dvy) {
   const run = p.route && p.route.run;
   const m = run && !run.left ? run.seen : null;
-  if (!m || m.t !== state.t) return;
+  // (route-run.js tells a swerve from a shove itself once it has `carry`.)
+  if (!m || m.t !== state.t || GIVE.carry !== undefined) return;
   m.vx += dvx;
   m.vy += dvy;
 }
 
 // Defaults for pairs no area rule settles. True when one applied.
+// The missed tackle that has `p` out of the play, or null.
+function missOf(state, p) {
+  const L = state.misses;
+  if (!L) return null;
+  for (let i = L.length - 1; i >= 0; i--) {
+    const m = L[i];
+    if (m.id === p.id) return state.t <= m.t1 + 0.25 ? m : null;
+  }
+  return null;
+}
+// Misses that always end on the turf.
+const FALLS = { dive: true, fall: true, sprawl: true, trip: true };
+
+// Whether a man marked down is really going to the ground. A beaten
+// blocker only staggers, and after most misses it is left to the picture
+// whether he falls, so only a record that says so (`fall`) counts.
+export function grounded(state, p) {
+  if (!(p.down > 0)) return false;
+  const m = missOf(state, p);
+  if (m) return (m.fall === undefined ? !!FALLS[m.kind] : !!m.fall) && state.t - m.t0 >= RULES.fall && p.down > RULES.rise;
+  return p.side === "D" && !!state.runFit && !!state.misses;
+}
+
 export function defaultRule(state, a, b, how, out) {
+  asked = true;
   const A = a.solid;
   const B = b.solid;
   if (!A || !B) return false;
@@ -456,23 +464,30 @@ export function defaultRule(state, a, b, how, out) {
   const has = c === a || c === b;
   const o = c === a ? b : a;
 
-  // On the ground.
+  // Marked down.
   const da = a.down > 0;
   const db = b.down > 0;
   if (da || db) {
-    const gap = free * R.down;
-    if (da && db) return set(out, gap, -1, false, "");
+    if (da && db) return set(out, grounded(state, a) || grounded(state, b) ? free * R.down : free, -1, false, "");
     const up = da ? b : a;
     const low = da ? a : b;
-    if (up === c && opp) return set(out, Math.min(gap, R.chase), share(a, up, how === "carry" ? 0 : R.missGive), false, "");
+    const gap = grounded(state, low) ? free * R.down : free;
+    if (up === c && opp) {
+      // The carrier who beat him goes by close.
+      const miss = missOf(state, low);
+      const beat = miss ? miss.carrier === c.id : !grounded(state, low);
+      return set(out, Math.min(beat ? free * R.down : gap, R.chase), share(a, up, how === "carry" ? 0 : R.missGive), false, "");
+    }
     if (how === "carry" && up === c) return set(out, gap, share(a, up, 0), false, "");
     // A beaten blocker only staggers.
     if (low.side === "O" && opp && low.block) {
       out.slip = true;
-      return set(out, gap, share(a, up, 0.2), false, "");
+      const his = up.rush && up.rush.blockerId === low.id;
+      return set(out, his ? free * R.shedGap : gap, share(a, up, 0.2), false, "");
     }
-    set(out, gap, share(a, up, R.downGive), true, out.kind);
-    return style(out, 0.6, 0.05, 0.8, 0.4, 0.7);
+    if (gap === free) out.squeeze = 1;
+    style(out, 0.6, 0.05, 0.8, 0.4, 0.7);
+    return set(out, gap, share(a, up, RULES.downGive), true, out.kind);
   }
 
   // Closing on the man with the ball.
@@ -499,7 +514,7 @@ export function defaultRule(state, a, b, how, out) {
     if (A.role === B.role) return set(out, free, -1, false, out.kind);
     const q = A.role === ROLE.rail ? b : a;
     // A rusher on his way in keeps it.
-    if (rushing(q) && state.phase === "live") return set(out, free * R.trench, A.role === ROLE.rail ? 0 : 1, false, "");
+    if (rushing(q) && state.phase === "live") return set(out, free, A.role === ROLE.rail ? 0 : 1, false, "");
     set(out, free, A.role === ROLE.rail ? 0 : 1, true, out.kind);
     return style(out, R.releaseLook, R.releaseRoom, R.releaseLong, R.releaseSoft, 0.8);
   }
@@ -542,7 +557,7 @@ function inFilm(state, a, b, c, has, o, out) {
   if (ha || hb) {
     // The man due to make the tackle gets through.
     out.slip = true;
-    return set(out, free * R.shedGap, share(a, ha ? a : b, R.hunterGive), false, "");
+    return set(out, free * R.hunterGap, share(a, ha ? a : b, R.hunterGive), false, "");
   }
   const opp = a.side !== b.side;
   set(out, free, -1, !opp, out.kind);
@@ -595,9 +610,20 @@ function inPass(state, a, b, opp, out) {
     const fa = live && loose(a);
     const fb = live && loose(b);
     let give = -1;
-    if (fa !== fb) give = share(a, fa ? a : b, R.rushGive);
-    else if (live && (a.solid.seek !== null) !== (b.solid.seek !== null)) give = share(a, a.solid.seek !== null ? a : b, 0.25);
-    set(out, free * R.trench, give, false, R.trenchSoft > 0 ? out.kind : "");
+    let gap = free * R.trench;
+    if (fa !== fb) {
+      const r = fa ? a : b;
+      const q = fa ? b : a;
+      give = share(a, r, R.rushGive);
+      if (r.rush.blockerId === q.id) gap = free * R.shedGap;
+      else if (q.solid.tie !== null) {
+        // Past a man in somebody else's block.
+        gap = free * R.rushBy;
+        give = share(a, r, R.rushByGive);
+        out.squeeze = 1;
+      }
+    } else if (live && (a.solid.seek !== null) !== (b.solid.seek !== null)) give = share(a, a.solid.seek !== null ? a : b, 0.25);
+    set(out, gap, give, false, R.trenchSoft > 0 ? out.kind : "");
     out.soft = R.trenchSoft;
     out.slip = fa || fb || !shaped(state);
     return true;
@@ -607,7 +633,7 @@ function inPass(state, a, b, opp, out) {
   if (!live && (a === state.qb || b === state.qb)) {
     const q = a === state.qb ? b : a;
     const k = q.rush || (q.block && q.block.by !== undefined ? q.block : null);
-    const own = !!k && k.by !== undefined && state.phase === "air" && shaped(state) && q.solid.tie === null;
+    const own = !!k && !!k.by && state.phase === "air" && shaped(state) && q.solid.tie === null;
     set(out, free, share(a, state.qb, 0.1), !own, out.kind);
     return style(out, 0.6, 0.08, 0.8, 0.4, 0.5);
   }
@@ -624,7 +650,7 @@ function inPass(state, a, b, opp, out) {
   // A rusher through on the quarterback keeps coming; others make room.
   if (live && (loose(a) || loose(b))) {
     const r = loose(a) ? a : b;
-    set(out, free * R.shedGap, share(a, r, R.rushGive), true, out.kind);
+    set(out, free, share(a, r, R.rushGive), true, out.kind);
     return style(out, R.releaseLook, R.releaseRoom, R.releaseLong, R.releaseSoft, 0.8);
   }
 
