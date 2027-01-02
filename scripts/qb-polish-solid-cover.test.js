@@ -299,7 +299,6 @@ test("defenders breaking on the ball get round others as chasers do", () => {
   const far = ask(d, o);
   assert.ok(far.avoid && far.keep === 1 && far.look === CHASE.look);
   assert.ok(far.give < 0.5 && Math.abs(ask(o, d).give - (1 - far.give)) < 1e-9, "the nearer man has the right of way");
-  assert.ok(far.gap < gapOf(d, o));
   // In the last moments near the ball they don't swerve round each other.
   b.T = s.t - b.releaseT + 0.3;
   Object.assign(d, { x: 20, y: b.target.y + 2 });

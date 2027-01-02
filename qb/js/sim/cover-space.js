@@ -118,7 +118,6 @@ export const SPACE = {
 export const CHASE = {
   on: true,
   // Going round others, as chasers do after the catch (solid-rules.js).
-  gap: 0.9, // share of the free gap two of them keep
   give: 0.25, // share of a correction the one nearer the ball takes
   near: 4, // yards from the catch point inside which two don't steer round each other
   look: 0.45, // seconds ahead they see each other coming

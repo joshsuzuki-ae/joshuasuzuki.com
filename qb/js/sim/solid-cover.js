@@ -179,7 +179,6 @@ export function coverRule(state, a, b, how, out) {
   if (air && chasing(state, a, A, b, B)) {
     const P = state.ball.target;
     if (A && B) {
-      out.gap *= CHASE.gap;
       const ga = (a.x - P.x) * (a.x - P.x) + (a.y - P.y) * (a.y - P.y);
       const gb = (b.x - P.x) * (b.x - P.x) + (b.y - P.y) * (b.y - P.y);
       if (A.job === B.job) out.give = ga <= gb ? CHASE.give : 1 - CHASE.give;
