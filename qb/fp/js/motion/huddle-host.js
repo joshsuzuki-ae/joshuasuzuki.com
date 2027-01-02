@@ -2,7 +2,7 @@
 // The simulation keeps the real alignment; only the picture moves.
 import { HUDDLE_BREAK_ON, plainSpot, plainPlace, createBreak, breakClock, stepBreak } from "./huddle-break.js";
 
-// `before`: the element the dip goes under.
+// `before`: the element the dim over a cut goes under.
 export function createHuddleWalk({ app, view, before, led = HUDDLE_BREAK_ON }) {
   const saved = [];
   let B = null, of = null, on = null, dip = null, shown = 0;
@@ -15,7 +15,7 @@ export function createHuddleWalk({ app, view, before, led = HUDDLE_BREAK_ON }) {
       dip = document.createElement("div");
       dip.setAttribute("aria-hidden", "true");
       dip.dataset.huddleDip = "";
-      dip.style.cssText = "position:absolute;inset:0;background:#05070a;pointer-events:none;";
+      dip.style.cssText = "position:absolute;inset:0;background:radial-gradient(ellipse at center, rgba(8,10,14,0.8) 30%, #080a0e 100%);pointer-events:none;";
       before.before(dip);
     }
     dip.style.opacity = String(v);
@@ -36,8 +36,15 @@ export function createHuddleWalk({ app, view, before, led = HUDDLE_BREAK_ON }) {
         });
         return;
       }
-      if (!B || B.of !== s.offense || of !== flow) { B = createBreak(s, flow.plan.jog || 1, view.mode === "helmet"); of = flow; }
+      if (!B || B.of !== s.offense || of !== flow) {
+        const half = Math.atan(Math.tan((32 * Math.PI) / 180) * (window.innerWidth / Math.max(1, window.innerHeight)));
+        B = createBreak(s, flow.plan.jog0 || flow.plan.jog || 1, view.mode === "helmet", half);
+        of = flow;
+      }
+      if (B.laid < 0) B.yaw = view.yaw;
       const t = breakClock(flow, B);
+      // The walk's own length. The play clock still ends where it would.
+      if (t >= 0 && flow.plan.jog && flow.plan.jog !== B.walk) flow.plan = { ...flow.plan, jog0: B.jog, jog: B.walk };
       if (stepBreak(B, t)) {
         view.snapped = true;
         app.cut = true;
