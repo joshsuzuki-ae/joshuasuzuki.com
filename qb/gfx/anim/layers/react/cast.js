@@ -3,6 +3,7 @@
 import { MOVES } from "./moves.js";
 import { calledBack } from "../../../../js/gameday/screen-picture.js";
 import { dice, pick, clamp } from "./kin.js";
+import { FREE, fromLens, inForeground, signalCost } from "./foreground.js";
 
 const GAINING = new Set(["complete", "run", "scramble", "sack"]);
 const MISSED = new Set(["off target", "overthrown", "uncatchable", "out of bounds"]);
@@ -231,27 +232,39 @@ export function castScene(F) {
   // Who gives the first-down signal: the carrier if he stands, else the
   // nearest teammates, and one man back in the line.
   const signers = new Set();
-  if (o.kind === "first") {
+  if (o.kind === "first" && eye) {
+    // From the helmet only men whose bodies are in the picture signal.
+    const mine = up.filter((c) => c.side === "O" && !c.qb), cost = new Map();
+    for (const c of mine) {
+      let v = signalCost(F, c.x, c.y, x, y);
+      if (v === Infinity) continue;
+      const dx = c.x - eye[0], dy = c.y - eye[1], d = Math.hypot(dx, dy) || 1;
+      for (const q of all) {
+        if (q === c || q.eyes || q.fell) continue;
+        const along = ((q.x - eye[0]) * dx + (q.y - eye[1]) * dy) / d, off = Math.abs((q.x - eye[0]) * dy - (q.y - eye[1]) * dx) / d;
+        if (along > 0 && along < d && off < 1) v += 20 * (1 - off);
+      }
+      cost.set(c, v);
+    }
+    let n = o.heat > 0.75 ? 2 : 1;
+    for (const c of mine) if (n > 0 && cost.has(c) && (c.far < 25 || signers.size === 0)) { signers.add(c); n--; }
+    let back = null, best = Infinity;
+    for (const [c, v] of cost) if (c.big && !signers.has(c) && c.far > 6 && v < best) { best = v; back = c; }
+    if (!back && !signers.size) for (const [c, v] of cost) if (v < best) { best = v; back = c; }
+    // Nobody framed yet: the camera is still coming round to the spot.
+    if (!back && !signers.size) back = mine.find((c) => fromLens(F, c.x, c.y) >= FREE) || null;
+    if (back) signers.add(back);
+  } else if (o.kind === "first") {
     const mine = up.filter((c) => c.side === "O");
     let n = o.heat > 0.75 ? 2 : 1;
     for (const c of mine) if (n > 0 && !c.qb && (c.far < 25 || signers.size === 0)) { signers.add(c); n--; }
     let back = null, best = Infinity;
     for (const c of mine) {
       if (!c.big || signers.has(c) || c.far <= 6) continue;
-      // From the quarterback's eye, the one nobody stands in front of.
-      let cost = c.far;
-      if (eye) {
-        const dx = c.x - eye[0], dy = c.y - eye[1], d = Math.hypot(dx, dy) || 1;
-        cost = d;
-        for (const q of all) {
-          if (q === c || q.eyes) continue;
-          const along = ((q.x - eye[0]) * dx + (q.y - eye[1]) * dy) / d, off = Math.abs((q.x - eye[0]) * dy - (q.y - eye[1]) * dx) / d;
-          if (along > 0 && along < d && off < 1) cost += 20 * (1 - off);
-        }
-      }
+      const cost = c.far;
       if (cost < best) { best = cost; back = c; }
     }
-    if (back && (eye || dice(seed, 91) < 0.8)) signers.add(back);
+    if (back && dice(seed, 91) < 0.8) signers.add(back);
     if (qb && !qb.eyes && !qb.fell && dice(seed, 92) < 0.5) signers.add(qb);
   }
 
@@ -343,6 +356,7 @@ export function castScene(F) {
         else if (joins(0.1 + 0.5 * o.heat)) { c.mood = "mild"; take(mild); }
       } else if (lost && c.rank === 0 && o.yards >= 7 && u(5) < 0.5) { c.mood = "glum"; c.face = "keep"; c.look = "none"; take(glum); }
     }
+    if (eye && c.side === "O" && o.kind !== "score" && (c.mood === "glad" || c.mood === "mild") && inForeground(F, c.x, c.y)) c.move = null;
     if (!c.move) { c.mood = "calm"; c.turns = 0; c.more = null; c.face = "spot"; c.look = "spot"; c.delay = 0.08 + 0.25 * u(2); }
   }
   return { o, seed, x, y, hero: hero ? hero.id : null, qb: qb ? qb.id : null, by, all, follow: o.kind !== "miss" && !!hero };

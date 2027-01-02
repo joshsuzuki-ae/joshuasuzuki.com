@@ -18,6 +18,7 @@ import { GROW } from "./eyes/poses.js";
 import { createSteps, resetSteps, stepSteps, stepsAt, seedOf } from "./eyes/steps.js";
 import { createFrame, frameFor, carry, throwing, resting, throwLength, sink, pushing, pushLength } from "./eyes/motion.js";
 import { strokeOf } from "./eyes/stroke.js";
+import { followThrough } from "./eyes/follow.js";
 import { createDrop, readDrop, droppingAt, dropGain, slowGain, createHitch, hitchAt, beatsAt, swingOf, hurryOf, PART, QUICKEST, HELD, PULL, throwDist, depthOf, runOf, motionOf, thrownRun, queuedAt, knownCock, liveCock, heldUntil, createMesh, readMesh, meshRide, meshFeed, meshDrive, foldFor, fakeSide } from "./eyes/timing.js";
 import { createGive, aimGive, startGive, stepGive, passBall } from "./eyes/give.js";
 import { createTrack } from "../turn/track.js";
@@ -574,6 +575,7 @@ export default function create() {
     if (push) lay.pad += 0.3 * smooth(0, 0.15, since);
     const O = toLocal(m.frame, V.at);
     solve(R, lay, size0, O, wrap(V.face - m.frame.face), wrap(V.trunk - V.face), m.pose, m.fk, on);
+    if (mode === "throw" || mode === "flip") followThrough(R, lay, K, V, s, mode, since, lag, O, wrap(V.face - m.frame.face), on, w, T, from, cock0);
     if (!gone) { const w0 = toWorld(m.frame, R.c); let0[0] = w0[0]; let0[1] = w0[1]; let0[2] = w0[2]; }
     for (let i = 0; i < 2; i++) { own.on[i] = lay.hands[i].on; own.fit[i] = lay.hands[i].fit; }
     own.on[0] = Math.max(own.on[0], lay.close);
