@@ -10,6 +10,7 @@ import { gapOf } from "./solid-read.js";
 import { ROOM, roomy } from "./backfield-room.js";
 import { keepStep } from "./backfield-keep.js";
 import { watchStep } from "./backfield-watch.js";
+import { jetStep } from "./jet-lane.js";
 import { releasers, releaseStep, releaseRule } from "./backfield-release.js";
 
 export const BACKFIELD_RULES = {
@@ -81,6 +82,7 @@ export function backfieldStep(state, dt, how) {
   if (how !== "play" || state.tackle) return;
   keepStep(state, B, dt);
   watchStep(state, B, dt);
+  if (state.snapInMotion) jetStep(state, dt);
   if (B.out) releaseStep(state, B.out);
 }
 
