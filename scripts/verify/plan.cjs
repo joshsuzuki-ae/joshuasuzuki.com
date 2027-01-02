@@ -6,8 +6,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 // Rough seconds a file and a test take on a fast CI runner: read from CI's
-// logs and scaled by how much slower each kind of test ran on the solid
-// bodies engine. Only the balance depends on them.
+// logs on the rebuilt solid bodies engine, each job divided by how slow its
+// runner was. Only the balance depends on them.
 const TIMES = JSON.parse(fs.readFileSync(path.join(__dirname, "times.json"), "utf8"));
 
 // Long files whose tests stand alone, and how many parts each runs in.
@@ -26,10 +26,10 @@ const PARTS = {
 // qb-sim's shards. A long file that runs whole takes one part's place.
 const BESIDE = {
   "qb-sim": [
-    115, 55, 30, 30, // shard 0: qb-concept-keys and qb-calls
-    0, 0, 0, 0,
-    57, 57, 57, 57, // shard 2: playbook-ball
-    160, 0, 0, 0, // shard 3: qb-end-zone-scoring
+    50, 50, 47, 0, // shard 0: qb-concept-keys
+    60, 45, 0, 0, // shard 1: qb-calls and qb-clock-grading
+    56, 56, 56, 56, // shard 2: playbook-ball
+    180, 0, 0, 0, // shard 3: qb-end-zone-scoring
   ],
 };
 
