@@ -22,10 +22,12 @@ export const RUN_ON = {
   brake: 9, // yards a second each second he sheds downfield
   hardest: 24, // and at most, to stay near the mark
   clear: 0.35, // yards of room left beside a man standing in his way out
-  bends: [0.5, -0.5, 1, -1, 1.5, -1.5], // yards along the sideline he may bend to pass him
+  bends: [0, 0.5, -0.5, 1, -1, 1.5, -1.5], // yards along the sideline he may bend to pass him
+  waits: [0, 0.2, 0.4], // and seconds he may hold in first
 };
 
 const KINDS = new Set(["complete", "run", "scramble", "sack"]);
+const COASTS = 7; // yards a second each second the others shed (EASE.slows in motion.js)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 const carrierOf = (s, r) => (r.kind === "sack" || r.kind === "scramble" ? s.qb : downedWith(s));
@@ -42,9 +44,18 @@ export function runsOn(s) {
 }
 
 // One axis of a way that leaves at speed `v` and comes to rest `far` on
-// after `T` seconds, without turning back at its end.
+// after `T` seconds. It does not turn back while `far` is a third of
+// `v * T` or more.
 const way = (v, far, T) => ({ v, far, T });
 function along(w, t, o, i) {
+  if (w.wait) {
+    // Sheds what pace he had across, then turns out.
+    const k = clamp(t / w.wait, 0, 1), gone = (w.v * w.wait) / 2;
+    if (k < 1) { o[i] = w.v * w.wait * (k - (k * k) / 2); o[i + 2] = w.v * (1 - k); return; }
+    const u = clamp((t - w.wait) / w.T, 0, 1), rest = w.far - gone;
+    o[i] = gone + rest * u * u * (3 - 2 * u); o[i + 2] = (rest * 6 * u * (1 - u)) / w.T;
+    return;
+  }
   const u = clamp(t / w.T, 0, 1), a = w.v * w.T;
   o[i] = a * u * (1 - u) * (1 - u) + w.far * u * u * (3 - 2 * u);
   o[i + 2] = (a * (1 - u) * (1 - 3 * u) + w.far * 6 * u * (1 - u)) / w.T;
@@ -77,7 +88,7 @@ function crowding(c, x, y, edge, near) {
   for (let t = 0.1; t <= RUN_ON.slow + 1e-6; t += 0.1) {
     along(x, t, o, 0); along(y, t, o, 1);
     for (const n of near) {
-      const u = Math.min(t, n.sp / 7), k = n.sp > 0 ? (u - (3.5 * u * u) / n.sp) : 0;
+      const u = Math.min(t, n.sp / COASTS), k = n.sp > 0 ? u - (COASTS * u * u) / (2 * n.sp) : 0;
       const gap = Math.hypot(c.x + o[0] * edge - n.p.x - n.vx * k, c.y + o[1] - n.p.y - n.vy * k);
       worst = Math.max(worst, n.room - gap);
     }
@@ -85,7 +96,8 @@ function crowding(c, x, y, edge, near) {
   return worst;
 }
 
-// Bends the carrier's way along the sideline round a man in it.
+// Takes the carrier round a man in his way out: bent along the sideline,
+// or held in a moment before he turns out. Returns [x, y].
 function clearWay(s, c, d, x, y, edge) {
   const R = RUN_ON, near = [];
   for (const list of [s.offense, s.defense]) for (const p of list) {
@@ -96,13 +108,16 @@ function clearWay(s, c, d, x, y, edge) {
     const vx = p.vx || 0, vy = p.vy || 0;
     near.push({ p, vx, vy, sp: Math.hypot(vx, vy), room: Math.min(gap, gapOf(c, p) + R.clear) });
   }
-  if (!near.length) return y;
-  let best = y, least = crowding(c, x, y, edge, near);
-  if (least <= 0) return y;
-  for (const b of R.bends) {
-    const w = way(y.v, y.far + b, Math.max(y.T, x.T));
-    const cost = crowding(c, x, w, edge, near) + 0.05 * Math.abs(b);
-    if (cost < least) { least = cost; best = w; }
+  let least = near.length ? crowding(c, x, y, edge, near) : 0, best = [x, y];
+  if (least <= 0) return best;
+  for (const wait of R.waits) {
+    if (wait && x.v > 2) break;
+    const w = wait ? { ...x, T: Math.min(x.T, R.slow + 0.1 - wait), wait } : x;
+    for (const b of R.bends) {
+      const v = b ? way(y.v, y.far + b, Math.max(y.T, x.T)) : y;
+      const cost = crowding(c, w, v, edge, near) + 0.05 * Math.abs(b) + 0.2 * wait;
+      if (cost < least) { least = cost; best = [w, v]; }
+    }
   }
   return best;
 }
@@ -119,8 +134,8 @@ function runOut(s) {
   const inside = (line - c.x) * edge;
   const far = Math.max(0, inside + R.over);
   const T = clamp((1.5 * far) / R.pace, R.quick, R.slow);
-  const cx = across((c.vx || 0) * edge, far, Math.max(0, inside + R.furthest), T);
-  const cy = clearWay(s, c, d, cx, braking(c.vy || 0, R.along), edge);
+  const [cx, cy] = clearWay(s, c, d, across((c.vx || 0) * edge, far, Math.max(0, inside + R.furthest), T),
+    braking(c.vy || 0, R.along), edge);
   const men = [{ id: c.id, x: cx, y: cy }];
   if (d) {
     const gap = (c.x - d.x) * edge;

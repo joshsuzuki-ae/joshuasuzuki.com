@@ -670,8 +670,8 @@ const CARRY_T = { back: 0.56, front: 0.45 };
 // far)`, the share kept of the `far` yards downfield a man run out of
 // bounds goes; `coast(man, vy, dt)`, the speed downfield left to one who
 // pulls up; `runOut(state, deadFor)`, a way out of bounds of its own in
-// place of shoveEase's; `ids`, the men who stay down; `stays`, those who remain where
-// they stop. Without one, nothing here changes.
+// place of shoveEase's; `ids`, the men who stay down; `stays`, those who
+// remain where they stop. Without one, nothing here changes.
 const spots = new WeakMap();
 let staying = null; // the men of the play being posed who stay down
 export function holdSpot(result, ask) {
