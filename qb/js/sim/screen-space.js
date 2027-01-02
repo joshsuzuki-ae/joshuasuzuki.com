@@ -5,8 +5,8 @@
 
 import { clamp, lerp } from "./geom.js";
 import { sin, cos, atan2 } from "./math.js";
-import { FIELD_WIDTH } from "./field.js";
-import { gapOf } from "./solid-read.js";
+import { FIELD_WIDTH, GRAVITY } from "./field.js";
+import { gapOf, bulkOf } from "./solid-read.js";
 
 export const SCREEN_SPACE = {
   on: true,
@@ -152,8 +152,8 @@ export const SCREEN_SPACE = {
 
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
-  odds: { rb: 1.25, te: 1.3, bubble: 1, other: 1 },
-  pursue: { rb: -0.03, te: -0.02, bubble: 0.11, other: 0 },
+  odds: { rb: 1.25, te: 1, bubble: 1, other: 1 },
+  pursue: { rb: -0.03, te: 0.06, bubble: 0.11, other: 0 },
   sooner: { rb: 0.1, te: 0.12 }, // seconds earlier the line releases
   // A spare back picks up the first rusher let through and holds him up.
   // Without solid bodies he stood in that rusher and chipped him all the way.
@@ -161,6 +161,20 @@ export const SCREEN_SPACE = {
     on: true,
     see: 6, // yards within which he takes one
     most: 1.2, // seconds he holds him
+  },
+  // More of their top speed for the pursuit of a screen held past its
+  // moment, in full `heldOver` seconds after `heldFrom` past it.
+  held: { te: 0.15 },
+  heldFrom: 0.2,
+  heldOver: 0.3,
+  // A shovel held until its man is past the line: the passer lofts the
+  // flip over a rusher in its way.
+  loft: {
+    on: true,
+    most: 1.8, // most times its usual flight time
+    wide: 0.6, // yards off a rusher's middle inside which he minds him
+    over: -0.02, // yards over the top of his standing helmet it passes at
+    left: 1.5, // yards short of the catch inside which he doesn't
   },
 };
 
@@ -1335,4 +1349,52 @@ export function carryWay(state, c, ux, uy, chasers, dt, read) {
   WAY.y = cos(k.way);
   WAY.open = k.open * (1 - read);
   return WAY;
+}
+
+// ------------------------------------------------------------ held screens
+
+// How far past its moment this screen was thrown, 0 to 1.
+export function heldPast(state) {
+  const sc = state.screen;
+  const at = sc.cap || sc.rules;
+  const ti = state.throwInfo;
+  if (!at || !ti) return 0;
+  return clamp(((ti.commandT ?? ti.t) - at.lastKey - G.heldFrom) / G.heldOver, 0, 1);
+}
+
+// ------------------------------------------------------------ a late flip
+
+// As a flip leaves the hand (ball-body.js): one to a shovel man who has
+// worked upfield gets the least arc that clears the rushers under it.
+// (ball-body.js lifts only throws, never flips, over rushers.)
+export function loftFlip(state, b) {
+  const L = G.loft;
+  const R = state.screen && state.screen.rules;
+  if (!G.on || !L.on || !R || R.safe || R.id !== b.targetId || b.target.y <= state.los) return;
+  const gx = b.target.x - b.from.x;
+  const gy = b.target.y - b.from.y;
+  const d = len(gx, gy);
+  if (d < 1) return;
+  const ux = gx / d;
+  const uy = gy / d;
+  const T = b.T;
+  let need = T;
+  for (const o of state.defense) {
+    if (!o.rush || o.rush.phase === "dropped" || o.down > 0) continue;
+    const rx = o.x - b.from.x;
+    const ry = o.y - b.from.y;
+    const t = clamp((rx * ux + ry * uy) / d, 0, 1) * T;
+    const px = rx + o.vx * t;
+    const py = ry + o.vy * t;
+    const al = px * ux + py * uy;
+    if (al < 1 || al > d - L.left || Math.abs(py * ux - px * uy) > L.wide) continue;
+    const u = al / d;
+    // Height there is the straight line plus half g T^2 u (1 - u).
+    const lift = bulkOf(o).tall + L.over - lerp(b.releaseZ, b.catchZ, u);
+    if (lift > 0) need = Math.max(need, Math.sqrt((2 * lift) / (GRAVITY * u * (1 - u))));
+  }
+  if (need <= T) return;
+  b.T = Math.min(need, T * L.most);
+  b.vz0 = (b.catchZ - b.releaseZ + 0.5 * GRAVITY * b.T * b.T) / b.T;
+  b.apex = b.vz0 > 0 ? b.releaseZ + (b.vz0 * b.vz0) / (2 * GRAVITY) : b.releaseZ;
 }

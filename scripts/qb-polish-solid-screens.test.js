@@ -1,11 +1,12 @@
 // Screens on solid bodies (qb/js/sim/screen-space.js, solid-screens.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { step } from "../qb/js/sim/engine.js";
+import { step, command } from "../qb/js/sim/engine.js";
+import { ballHeightAt } from "../qb/js/sim/ball.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
-import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine } from "../qb/js/sim/screen-space.js";
+import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine, loftFlip, heldPast } from "../qb/js/sim/screen-space.js";
 import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
@@ -280,4 +281,50 @@ test("a spare back picks up a rusher the line lets through", () => {
     }
   }
   assert.ok(n >= 3 && held >= n / 2, `${held} of ${n} picked up`);
+});
+
+test("a shovel flip held past the line is lofted over a rusher under it", () => {
+  const s = optionSnap(optionSetup(1).setup, { extra: { throwSeed: 201 } });
+  const R = s.screen.rules;
+  let pressed = false;
+  while (s.phase === "live" && s.t < 5) {
+    if (!pressed && s.t >= R.turnAt + 0.6) pressed = command(s, { type: "throw", id: R.id, throwType: "bullet" });
+    step(s);
+  }
+  assert.equal(s.phase, "air");
+  assert.ok(s.ball.lane.flip && !s.ball.lane.screen, "a flip, which lane clearance for called screens leaves alone");
+  assert.ok(!R.safe && s.ball.target.y > s.los);
+  const r = s.defense.find((d) => d.rush && d.rush.phase !== "dropped");
+  s.defense.forEach((d, i) => Object.assign(d, { x: 3 + i * 4, y: s.los + 30, vx: 0, vy: 0, down: 0 }));
+  const ball = () => ({ targetId: R.id, from: { x: 26, y: s.los - 6 }, target: { x: 26, y: s.los + 3 }, T: 0.5, releaseZ: 1, catchZ: 1.3, vz0: 0, apex: 0 });
+  const clear = ball();
+  loftFlip(s, clear);
+  assert.equal(clear.T, 0.5, "nobody under it");
+  Object.assign(r, { x: 26.2, y: s.los - 2 });
+  const b = ball();
+  loftFlip(s, b);
+  assert.ok(b.T > 0.5 && b.T <= 0.5 * SCREEN_SPACE.loft.most + 1e-9, `flight ${b.T} s`);
+  assert.ok(Math.abs(ballHeightAt(b, b.T) - b.catchZ) < 1e-6, "comes down where it was going");
+  R.safe = true;
+  const safe = ball();
+  loftFlip(s, safe);
+  assert.equal(safe.T, 0.5, "an on-time flip keeps its flight");
+});
+
+test("the defense closes faster on a tight end screen held too long", () => {
+  const s = screenSnap(screenSetup(1).setup);
+  const last = s.screen.rules.lastKey;
+  s.throwInfo = { t: last, commandT: last };
+  assert.equal(heldPast(s), 0);
+  s.throwInfo = { t: last + 1, commandT: last + 1 };
+  assert.equal(heldPast(s), 1);
+  const on = CAUGHT.filter((r) => r.kind === "te");
+  assert.ok(on.length && on.every((r) => !r.man.carry.held));
+  let late = 0;
+  for (let i = 1; i < 40 && !late; i += 3) {
+    const q = playScreen(screenSnap(screenSetup(i).setup, { calm: true, extra: { throwSeed: 900 + i } }), (x) => x.screen.rules.turnAt + 0.1);
+    const k = q.byId[q.screen.targetId].carry;
+    if (k && k.screen) late = k.held;
+  }
+  assert.equal(late, SCREEN_SPACE.held.te);
 });

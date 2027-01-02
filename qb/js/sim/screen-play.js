@@ -21,7 +21,7 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { moveDir, steer, brake, speedOf, accelAt } from "./players.js";
 import { createRng } from "./rng.js";
-import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay, chaseAim, pairRoom, roundAim } from "./screen-space.js";
+import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay, chaseAim, pairRoom, roundAim, heldPast } from "./screen-space.js";
 
 // Seconds a won screen block holds, by the blocker's position. The timer
 // runs only on won blocks, so it takes the looser figures.
@@ -548,6 +548,7 @@ export function takeScreen(state, r) {
   r.carry.screen = true;
   r.carry.meets = K.gather + createRng(`${state.setup.seed ?? 1}:screen-meet`).range(-1, 1) * K.gatherSpread;
   r.carry.gathered = 0;
+  if (spaced(state) && G.held[sc.kind]) r.carry.held = G.held[sc.kind] * heldPast(state);
   return true;
 }
 
@@ -1313,6 +1314,7 @@ export function screenChase(state, d, c, dt) {
   const g = hypot(dx, dy) || 1e-6;
   let want = pursuit(state, d, g);
   if (spaced(state) && (d.pos === "DL" || d.pos === "EDGE")) want -= d.attrs.speed * G.front[state.screen.kind];
+  if (c.carry.held) want = Math.min(d.attrs.speed * 0.97, want + d.attrs.speed * c.carry.held);
   const into = -(c.vx * dx + c.vy * dy) / g;
   // Where the two meet.
   const A = c.vx * c.vx + c.vy * c.vy - want * want;
