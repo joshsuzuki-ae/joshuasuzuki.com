@@ -11,6 +11,7 @@ import { hypot, sin, cos } from "./math.js";
 import { createRng } from "./rng.js";
 import { bulkOf } from "./solid-read.js";
 import { flightTime, feelArm, feelZ } from "./ball.js";
+import { loftFlip } from "./screen-space.js";
 
 export const FLIGHT_BODY = {
   on: true,
@@ -137,6 +138,22 @@ export const FLIGHT_BODY = {
   skimTo: 2.0,
   skimRound: 0.4, // most yards he moves the aim sideways for it
   skimRisk: 0.5, // share of such a body hit left when reading ahead
+  // On a called screen the rush is let through and turns after the ball,
+  // which comes down low over it. There the passer clears a helmet by more,
+  // and a free rusher takes a ball that would still graze his.
+  screenChase: 5.5, // yd/s/s a rusher turns after the catch with
+  screenPace: 7, // yd/s he chases it at
+  screenClear: 0.18, // yards of daylight wanted over his helmet
+  screenWide: 0.1, // yards beside it inside which he is minded
+  screenMore: 0.5, // and more for each second of flight
+  screenLate: 0.03, // share of that flight later that it may pass him
+  screenLast: 0.6, // yards short of the catch that he still lifts over one
+  screenLift: 0.45, // most the catch height is raised for it
+  screenLag: 0.1, // seconds the ball is drawn staying in the hand (motion.js RELEASE)
+  screenFore: 1.2, // share of `foreAcross` his helmet is drawn ahead
+  screenGraze: 0.07, // yards more over his helmet that a free rusher takes
+  screenGrazeWide: 0.22, // within this many yards of its middle
+  screenGrazeLead: 0.12, // when he has this many seconds to see it coming
 
   // Reading a lane ahead of time.
   carry: 0.25, // seconds past his reaction that he runs on as he was
@@ -244,6 +261,11 @@ function batShare(state, id) {
   const D = state.drop;
   return D && (D.rpo || D.option || D.run || D.shovel) ? F.batRun : 1;
 }
+// A screen called as one, with no run faked.
+const calledScreen = (state) => {
+  const D = state.drop;
+  return !!state.screen && !state.screen.option && !(D && (D.rpo || D.option || D.run || D.shovel));
+};
 const isFlip = (state, id) => !!(state.drop && state.drop.shovel && id && state.byId && state.byId[id] && state.byId[id].routeKey === "shovel");
 
 // Chance a rusher puts his hands up for a ball passing `off` wide at `t`.
@@ -594,6 +616,74 @@ function expected(d, rush, rx, ry, gx0, gy0, t) {
   return AHEAD;
 }
 
+// How far left of a throw a rusher's helmet is seen when the ball passes
+// `off` from his middle at `t`, he running across it at `vw`.
+function seenHead(d, ux, uy, T, t, off, vw) {
+  const lag = Math.min(F.screenLag, 0.25 * T) * clamp(1 - t / T, 0, 1);
+  return off + vw * lag + foreAcross(d, ux, uy) * F.screenFore;
+}
+
+// On a called screen: how much higher the release and the catch must be
+// for the ball to clear every rusher under it. Fills RAISE.
+const RAISE = { ds: 0, dz: 0 };
+function raiseOver(state, b, ux, uy, len, end) {
+  RAISE.ds = RAISE.dz = 0;
+  const D = state.defense || [];
+  const T = b.T;
+  const vh = len / T;
+  const most = Math.max(0, Math.min(F.screenLift, F.skimTo - b.catchZ));
+  const r = b.targetId && state.byId ? state.byId[b.targetId] : null;
+  const gx = b.target.x + (r ? (r.vx || 0) * 0.4 : 0);
+  const gy = b.target.y + (r ? (r.vy || 0) * 0.4 : 0);
+  for (let i = 0; i < D.length; i++) {
+    const d = D[i];
+    if (!rushing(d) || down(d)) continue;
+    const rx = d.x - b.from.x;
+    const ry = d.y - b.from.y;
+    const al = rx * ux + ry * uy;
+    const off0 = ry * ux - rx * uy;
+    if (al < 0.5 || al > len + 2 || off0 > 4 || off0 < -4) continue;
+    const vx = d.vx || 0;
+    const vy = d.vy || 0;
+    let ax = 0;
+    let ay = 0;
+    if (!heldUp(state, d)) {
+      const cx = gx - d.x;
+      const cy = gy - d.y;
+      const c = Math.sqrt(cx * cx + cy * cy) || 1;
+      const ex = (cx / c) * F.screenPace - vx;
+      const ey = (cy / c) * F.screenPace - vy;
+      const e = Math.sqrt(ex * ex + ey * ey) || 1;
+      ax = (ex / e) * F.screenChase;
+      ay = (ey / e) * F.screenChase;
+    }
+    const va = vx * ux + vy * uy;
+    const aa = ax * ux + ay * uy;
+    let t = al / Math.max(4, vh - va);
+    for (let n = 0; n < 3; n++) t = clamp((al + va * t + 0.5 * aa * t * t) / vh, 0, T);
+    if (t < F.first || t > Math.max(end, T - F.screenLast / Math.max(1, vh))) continue;
+    const at = Math.min(T, t * (1 + F.screenLate));
+    const z = Math.min(zAt(b.releaseZ, b.vz0, t), zAt(b.releaseZ, b.vz0, at));
+    const want = topOf(d) + F.ball + F.crown + F.screenClear - z;
+    if (want <= 0.02) continue;
+    const vw = vy * ux - vx * uy;
+    const aw = ay * ux - ax * uy;
+    const off = off0 + vw * t + 0.5 * aw * t * t;
+    // Over his middle, his helmet, or anywhere between.
+    const head = seenHead(d, ux, uy, T, t, off, vw + aw * t);
+    const near = off * head <= 0 ? 0 : Math.min(Math.abs(off), Math.abs(head));
+    if (near > F.helmet + F.ball + F.screenWide + F.screenMore * t) continue;
+    const u = at / T;
+    const ds = Math.min(F.slot, want / Math.max(0.05, 1 - u));
+    const dz = Math.max(0, Math.min(most, (want - ds * (1 - u)) / u));
+    // One it can't get clear of at all is left to him.
+    if (ds * (1 - u) + dz * u < want - F.screenClear) continue;
+    RAISE.ds = Math.max(RAISE.ds, ds);
+    RAISE.dz = Math.max(RAISE.dz, dz);
+  }
+  return RAISE;
+}
+
 // The passer lifts a ball over the helmet of a rusher, or of a defender
 // with his back turned, where a little lift clears it, or bends it a
 // little round him. One thrown well into him stays as it is.
@@ -611,6 +701,7 @@ function liftOver(state, b, opts, shaped) {
   const end = T - Math.min(F.last, F.bodyYd / Math.max(1, vh));
   if (end <= F.first) return shaped;
   const D = state.defense || [];
+  const screen = calledScreen(state);
   let need = 0;
   let u = 0;
   let aside = 0;
@@ -622,6 +713,7 @@ function liftOver(state, b, opts, shaped) {
     let off = ry * ux - rx * uy;
     if (al < 0.5 || al > len + 1) continue;
     const rush = rushing(d);
+    if (rush && screen) continue;
     const lim = rush ? 2.5 : 1 + 5 * T;
     if (off > lim || off < -lim || down(d)) continue;
     if (!rush && sightOf(d, fx, fy) > F.guard) continue;
@@ -643,6 +735,20 @@ function liftOver(state, b, opts, shaped) {
       u = t / T;
       aside = (off > 0 ? -1 : 1) * ((wide - w) / u);
     }
+  }
+  if (screen) {
+    let { ds, dz } = raiseOver(state, b, ux, uy, len, end);
+    if (need > 0) {
+      const s1 = Math.min(F.slot, need / Math.max(0.05, 1 - u));
+      const z1 = Math.max(0, Math.min(F.skimLift, F.skimTo - b.catchZ, (need - s1 * (1 - u)) / u));
+      if (s1 * (1 - u) + z1 * u >= need - F.skimClear - 0.02) { ds = Math.max(ds, s1); dz = Math.max(dz, z1); }
+    }
+    if (ds <= 0 && dz <= 0) return shaped;
+    b.releaseZ = b.z = b.releaseZ + ds;
+    b.catchZ = b.target.z = b.catchZ + dz;
+    b.vz0 = vzFor(b.releaseZ, b.catchZ, T);
+    b.apex = b.vz0 > 0 ? b.releaseZ + (b.vz0 * b.vz0) / (2 * GRAVITY) : b.releaseZ;
+    return { lift: (shaped ? shaped.lift : 0) + dz + ds, round: shaped ? shaped.round : 0 };
   }
   if (need <= 0) return shaped;
   const fixed = !!state.screen || opts.maxY != null || opts.minY != null;
@@ -684,6 +790,7 @@ export function launchBody(state, b, opts = {}) {
     for (const r of state.reaches || []) if (r.hit === null) r.hit = false;
     return;
   }
+  if (opts.flip) loftFlip(state, b);
   const shaped = liftOver(state, b, opts, shapeThrow(state, b, opts));
   const len = hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
   const I = state.throwInfo;
@@ -713,6 +820,7 @@ export function launchBody(state, b, opts = {}) {
   const end = b.T - tailOf(vh);
   const bodyEnd = Math.max(end, b.T - Math.min(F.last, F.bodyYd / Math.max(1, vh)));
   b.lane = { ux: (b.target.x - b.from.x) / len, uy: (b.target.y - b.from.y) / len, vh, len, end, bodyEnd, at: 0, flip: !!opts.flip, share, men, watch: [], own: [], look: 0 };
+  if (calledScreen(state)) b.lane.screen = true;
   if (shaped && state.throwInfo) {
     const ln = state.throwInfo.lane || (state.throwInfo.lane = { by: null, risk: 0, over: false });
     ln.lift = shaped.lift;
@@ -824,13 +932,19 @@ function strikes(b, m, d, o, pad = 0) {
   }
   const top = topOf(d);
   const z = zAt(b.releaseZ, b.vz0, clamp(o.t, 0, b.T));
+  if (L.screen && m.rush && z > top - F.neck && z <= top + F.ball + F.crown + F.screenGraze && (m.guard || o.t - L.at >= F.screenGrazeLead)) {
+    const head = seenHead(d, L.ux, L.uy, b.T, o.t, o.off, (d.vy || 0) * L.ux - (d.vx || 0) * L.uy);
+    if (Math.abs(head) < F.screenGrazeWide + Math.min(pad, 0.08)) return true;
+  }
   if (z > top + F.ball + F.crown + pad || z < F.low) return false;
   const hr = F.helmet + F.ball + F.crown * 0.5 + pad;
   const dz = z - (top - F.helmet + F.crown * 0.5);
   const r = bulkOf(d).r * F.torso + F.ball + pad;
   const w = Math.abs(o.off);
   if ((w < r && z <= top - F.neck) || w * w + dz * dz < hr * hr) return true;
-  const across = foreAcross(d, L.ux, L.uy);
+  // (The helmet is `off + across` off the line. Only called screens have
+  // that right so far.)
+  const across = L.screen ? -foreAcross(d, L.ux, L.uy) : foreAcross(d, L.ux, L.uy);
   if (!across) return false;
   const drop = m.rush ? 0 : F.foreDrop;
   const w2 = o.off - across;

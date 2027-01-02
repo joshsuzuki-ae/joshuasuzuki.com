@@ -400,9 +400,10 @@ test("a late throw on the move leads him no farther than one from the pocket", (
 
 test("a risky screen that is picked keeps no excuse and names no blocker as open", () => {
   const picks = RISKY.filter((p) => p.s.result.kind === "int");
-  for (let i = 0; i < 160 && picks.length < 6; i++) {
+  // Past 160, look further on the move, where nearly every pick comes.
+  for (let i = 0; (i < 160 && picks.length < 6) || (i < 480 && picks.length < 3); i++) {
     const s = screenSnap(screenSetup(i).setup, { calm: true, extra: { throwSeed: 900 + i } });
-    playScreen(s, after(0.3 + (i % 5) * 0.2), { move: i % 2 ? 0.8 : null });
+    playScreen(s, after(0.3 + (i % 5) * 0.2), { move: i % 2 || i >= 160 ? 0.8 : null });
     const call = callOf(s);
     if (s.result.kind === "int" && call && call.zone !== "legal") picks.push({ s, call, g: gradeSnap(s) });
   }
