@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step, predictRoute, readyToSnap } from "../qb/js/sim/engine.js";
-import { GIVE, settleSlide, runStep, relayRoute } from "../qb/js/sim/route-run.js";
+import { GIVE, settleSlide, runStep, relayRoute, feelPush } from "../qb/js/sim/route-run.js";
 import { ORDER, firstOf } from "../qb/js/sim/route-order.js";
 import { ROUTES_RULE } from "../qb/js/sim/solid-routes.js";
 import { FREE, drillSpot } from "../qb/js/sim/route-free.js";
@@ -162,6 +162,49 @@ test("run into a body he didn't see, he steps round it", () => {
   });
   assert.ok(past != null && past < 1.8, `past him after ${past} s`);
   assert.ok(worst < 0.4, `held up ${worst} s`);
+});
+
+test("thrown back off his heading he plants and runs on, without looping round", () => {
+  const run = () => {
+    const { s, r } = solo("go");
+    until(s, 1.2);
+    const v = speed(r);
+    const ux = r.vx / v;
+    const uy = r.vy / v;
+    r.vx = -ux * 1.5 - uy * 3.5;
+    r.vy = -uy * 1.5 + ux * 3.5;
+    const o0 = across(r);
+    const at = predictRoute(r, 0.5, s);
+    let wide = 0;
+    until(s, 1.7, () => (wide = Math.max(wide, Math.abs(across(r) - o0))));
+    const err = gap(at, r);
+    until(s, 3.2, () => (wide = Math.max(wide, Math.abs(across(r) - o0))));
+    return { wide, err, on: r.vx * ux + r.vy * uy };
+  };
+  const now = run();
+  GIVE.gather = false;
+  let was;
+  try {
+    was = run();
+  } finally {
+    GIVE.gather = true;
+  }
+  assert.ok(now.wide < 1.5 && now.wide < was.wide * 0.6, `carried ${now.wide} yd aside (was ${was.wide})`);
+  assert.ok(now.on > 5, `runs on at ${now.on}`);
+  assert.ok(now.err < 0.3, `predicted ${now.err} yd off`);
+});
+
+test("past a man he swerved round, he is free to come back to his route", () => {
+  const { s, r } = solo("go");
+  until(s, 1.5);
+  const S = r.solid;
+  Object.assign(S, { on: true, still: false, of: null, rest: 0.1, sx: 1, sy: 0 });
+  feelPush(r, s.t, 1 / 60);
+  assert.equal(S.on, false);
+  assert.equal(S.sx, 0);
+  Object.assign(S, { on: true, of: "d_X", rest: 0 });
+  feelPush(r, s.t, 1 / 60);
+  assert.equal(S.on, true, "a swerve under way goes on");
 });
 
 test("teammates cross in a set order and finish apart", () => {
