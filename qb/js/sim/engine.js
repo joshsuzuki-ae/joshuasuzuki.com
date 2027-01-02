@@ -29,6 +29,7 @@ import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
+import { fakeLanes } from "./fake-lane.js";
 import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
@@ -3274,7 +3275,7 @@ function planBodies(state) {
   if (!state.playAction) spaceRoutes(state);
   for (const d of state.defense) startCover(state, d);
   planMesh(state, runCall(state).side || 1);
-  if (state.playAction) planPlayAction(state);
+  if (state.playAction) planPlayAction(state, state.solid ? fakeLanes(state) : null);
 }
 
 function snap(state) {
