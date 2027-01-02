@@ -119,7 +119,7 @@ export const forceOf = (force) => DRIVE.force[0] + (DRIVE.force[1] - DRIVE.force
 // that, so it is read off the way the pair travels.
 export function drivenBack(s, f, t) {
   const P = DRIVE.pile;
-  if (!P.on || !P.back || !f || f.kind !== "run" || s.phase !== "yac" || !s.carryLanes || !s.runFit || !s.runFit.live || !s.byId) return 0;
+  if (!P.on || !P.back || !f || (f.kind !== "run" && f.kind !== "double" && f.kind !== "pull") || s.phase !== "yac" || !s.carryLanes || !s.runFit || !s.runFit.live || !s.byId) return 0;
   const c = s.byId[s.carrier], a = s.byId[f.by], b = s.byId[f.on];
   if (!c || !a || !b || c === a) return 0;
   const vy = ((a.vy || 0) + (b.vy || 0)) / 2;
