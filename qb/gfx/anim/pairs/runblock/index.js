@@ -636,7 +636,7 @@ export function runBlock(spec) {
       let pg = V[o5] * KB * own, kg = V[o5 + 1] * KB * own, tg = V[o5 + 2] * K * solo * own, rg = V[o5 + 3] * K * m.s * (1 - 0.4 * two) * own;
       // Shoulders tip against the trade, so that the hips travel with it.
       const tr1 = (trade / (STAGE.trade * unit)) * (out ? 0 : 1);
-      rg += (k ? lv * 0.08 : -lv * 0.1) * tr1 * m.s; if (!k && !line) pg += 0.04 * Math.abs(tr1); tg += (k ? -0.2 : 0.12) * lv * tr1;
+      rg += (k ? lv * 0.08 : -lv * 0.1) * tr1 * m.s; if (!k && !line) pg += 0.03 + 0.04 * Math.abs(tr1); tg += (k ? -0.2 : 0.12) * lv * tr1;
       if (tan > 0.001) {
         if (!k) { pg += 0.26 * dl - 0.12 * dm - 0.06 * dk; kg += 8 * dl - 3 * dm; tg += -lv * 0.3 * alt; rg += -lv * 0.22 * alt; }
         else { pg += -0.14 * dl - 0.04 * dm - 0.1 * db + 0.22 * dk; kg += -4 * dl + 6 * dk; tg += lv * 0.22 * alt; rg += -lv * 0.28 * alt * m.s; }
