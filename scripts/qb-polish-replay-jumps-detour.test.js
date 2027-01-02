@@ -8,6 +8,7 @@ import { DT, PHASES, played, record } from "./qb-camera-plays.js";
 import { command, step } from "../qb/js/sim/engine.js";
 import { startSnap } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import { PLAYBOOKS } from "../qb/js/sim/playbooks.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
@@ -20,6 +21,14 @@ const b = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.me
 const clips = parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 const theme = resolveTheme({ playbook: "shanahan", seedKey: "detour", kickoff: "day", weather: { kind: "clear" } });
 const far = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1]);
+
+// Runs `fn` on snaps without solid bodies, where teammates are drawn
+// detouring round the quarterback.
+function unsolid(fn) {
+  const was = SOLID.on;
+  SOLID.on = false;
+  try { return fn(); } finally { SOLID.on = was; }
+}
 
 // A play of `book` built here and held until the whistle, for when no
 // fixture's snap has a detour to follow.
@@ -48,22 +57,23 @@ function crossing(G) {
 // A play in which a teammate goes round the quarterback: ["fixture", date,
 // book] or ["built", formation, concept, book, seed].
 const PLAY = ["built", "ucDoubles", "dagger", "mcvay", 1];
-const G = crossing({ fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1)));
-const all = [...G.s.offense, ...G.s.defense];
+const play = () => crossing({ fixture: (date, book) => played(date, book, "best"), built }[PLAY[0]](...PLAY.slice(1)));
+const G = unsolid(play);
 
-function rig(more = { steadyEye: true }) {
-  const D = createDriver(clips, theme), ov = createStateOverlay();
+function rig(more = { steadyEye: true }, P = G) {
+  const D = createDriver(clips, theme), ov = createStateOverlay(), all = [...P.s.offense, ...P.s.defense];
   let now = 1;
   const R = {};
   R.show = (i, { cut = false, held = false } = {}) => {
-    const f = G.frames[i];
+    const f = P.frames[i];
     all.forEach((p, k) => ([p.x, p.y, p.facing, p.vx, p.vy, p.down] = f.subarray(k * 7, k * 7 + 6)));
     const tape = { t: (i + 1) * DT, step: i, fraction: 0, phase: PHASES[f.at(-1)], holding: held, paused: held };
-    const d = D.update({ state: replayViewState(G.s, tape, ov), theme, now: (now += DT), lead: 0, replay: true, tape, cut, ...more });
+    const d = D.update({ state: replayViewState(P.s, tape, ov), theme, now: (now += DT), lead: 0, replay: true, tape, cut, ...more });
     const m = new Map(d.list.map((it) => [it.p.id, it.avoid ? it.avoid.slice(0, 2) : [0, 0]]));
     // Where each man stands against the quarterback, spacing included.
-    const q = d.list.find((it) => it.p.id === G.s.qb.id);
+    const q = d.list.find((it) => it.p.id === P.s.qb.id);
     m.at = new Map(d.list.map((it) => [it.p.id, [it.x - q.x, it.y - q.y]]));
+    m.off = new Map(d.list.map((it) => [it.p.id, Math.hypot(it.x - it.p.x, it.y - it.p.y)]));
     return m;
   };
   R.play = (from, to, into = [], cut = true) => { for (let i = from; i <= to; i++) into[i] = R.show(i, { cut: cut && i === from }); return into; };
@@ -171,6 +181,25 @@ test("games other than First Person work the detour out afresh as before", () =>
   let worst = 0;
   for (let i = 0; i <= LAST; i += 7) worst = Math.max(worst, gap(R.seek(i), run[i]));
   assert.ok(worst > 0.3, `${worst}`);
+});
+
+test("with solid bodies nobody detours round the quarterback, however the moment is reached", () => {
+  const P = play(), id = P.s.offense.find((p) => p.pos === "WR").id, end = Math.min(MEET + 60, P.frames.length - 2);
+  assert.equal(P.s.solid, 1);
+  assert.ok(end > MEET + 20 && PHASES[P.frames[MEET].at(-1)] !== "dead", "he crosses before the whistle");
+  const R = rig(undefined, P), run = R.play(0, end);
+  assert.equal(most(run), 0, "nobody detours");
+  for (let i = MEET - 20; i <= MEET + 20; i++) assert.ok(run[i].off.get(id) < 0.2, `he keeps to his own line at ${i} (${run[i].off.get(id)})`);
+  for (let i = end; i >= 0; i -= 7) {
+    const m = R.seek(i);
+    assert.equal(most([m]), 0, `scrubbed to ${i}`);
+    assert.ok(far(m.at.get(id), run[i].at.get(id)) < 0.2, `he stands elsewhere at ${i}`);
+  }
+  R.seek(MEET - 30);
+  for (let i = MEET - 27; i <= MEET + 20; i += 3) assert.equal(most([R.show(i, { held: true })]), 0, `dragged to ${i}`);
+  R.seek(MEET - 10);
+  assert.equal(most(R.play(MEET - 9, end, [], false)), 0, "resumed");
+  assert.equal(most(rig({}, P).play(0, end)), 0, "in other games");
 });
 
 test("what was recorded live still comes first", () => {

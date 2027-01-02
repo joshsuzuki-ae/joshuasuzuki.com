@@ -10,7 +10,6 @@ import { socketQ, NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, 
 import { within, add, sub, mul, mad, len, mix, norm, perp, put3, put4, get4, ID, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "./vec.js";
 import { ballInHands } from "../../js/gameday/rig.js";
 import { createDriver } from "./driver.js";
-import { createTrunks } from "./solid-drawn.js";
 import { holdFall } from "../camera/hold-fall.js";
 import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
 import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
@@ -20,6 +19,7 @@ import { routeBreak, createBreakHint } from "./route.js";
 import { createSoften, soften } from "./soften.js";
 import { seatChest, settleHips } from "./twist.js";
 import { createDrawnGuard, createSeat } from "./guard.js";
+import { aroundEye } from "./solid-drawn.js";
 import { carry, createCarry } from "./lanes.js";
 import { createReach, stepReach, applyReach, bringDown, sourceFrame } from "./reach.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
@@ -95,10 +95,8 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   // that shows its aftermath over.
   let field = null, again = null, watcher = null;
   const ground = new Map();
-  const keepOut = createDrawnGuard(), seat = createSeat();
+  const keepOut = aroundEye(createDrawnGuard()), seat = createSeat();
   let guardT = 0;
-  const trunks = createTrunks();
-  driver.watch(trunks.seen);
   const over = createLayers(locomotion ? layers : false, { builds, theme, eyes: { ...EYES, ...eyes } }), hooks = over.on;
   let lens = null, pace = null;
   Object.assign(F, { frame: null, tape: null, rewound: false, shift: 0, items: [], eye: null, lens: null, windup: null, contact: null,
@@ -696,7 +694,6 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
     if (f.handover) (handover ||= createHandover())(list, F, dt);
     const from = eyeMan ? eyeMan.p : seenFrom !== null && f.state.byId ? f.state.byId[seenFrom] : null;
     guardT += view.dt;
-    trunks.note(list, d, view.dt);
     keepOut(list, seenFrom, guardT, seat(seenFrom, from, old ? old.eye : null, F.lens, scale), d.cut, view, F.lens);
     for (const m of list) info.set(m.id, pace !== null ? pace.report(m, report) : report(m, m.size));
     if (eyeMan && !info.has(f.eyes)) {
