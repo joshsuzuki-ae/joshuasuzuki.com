@@ -151,7 +151,7 @@ test("after the throw the helmet camera keeps the ball and the catch in view", (
   }
 });
 
-test("a throw outside the picture comes into view quickly", () => {
+test("a throw outside the picture comes into view well before the catch", () => {
   const s = snap();
   // Well away from him: a man right beside him is watched upfield.
   const read = [...reads.get(s)].sort((a, b) => (b.air || 0) - (a.air || 0))[0];
@@ -172,7 +172,7 @@ test("a throw outside the picture comes into view quickly", () => {
     v.updateView(c.view, thrown, c.ctx, DT);
     if (seen === Infinity && Math.abs(v.angleDiff(c.view.yaw, to)) < half) seen = i * DT;
   }
-  assert.ok(seen <= 0.2, `in view after ${seen} s`);
+  assert.ok(seen <= 0.35, `in view after ${seen} s`);
 });
 
 test("the view rises over men in the way, within its limit, and not with the rise off", () => {
@@ -256,7 +256,7 @@ test("the page asks for it, and leaves replays to their own cameras", () => {
   play(s, [a, b], { each: () => assert.deepEqual([b.view.x, b.view.y, b.view.fov], [a.view.x, a.view.y, a.view.fov]) });
 });
 
-test("a handoff is followed without a whip or a rise", () => {
+test("a handoff is followed without a whip, from a modest height", () => {
   const s = createSnap({ seed: 7, knobs: KNOBS, auto: false, ballX: 26.67, dir: 1, formation: "iPro", concept: "zoneRun", runType: "wideZone", kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, ...SNAP_OPTIONS, playerEyes: true });
   command(s, { type: "set" });
   const c = camera();
@@ -268,7 +268,7 @@ test("a handoff is followed without a whip or a rise", () => {
     if (!film && s.phase === "dead") film = createRunFilm(s);
     v.cameraOf(v.updateView(c.view, s, see(c.ctx, s), DT), i * DT, c.cam, c.ctx.aspect);
     if (film) {
-      assert.ok(Math.abs(c.view.z - 1.8) < 0.02);
+      assert.ok(c.view.z > 1.8 - 0.02 && c.view.z < 1.8 + 1.05);
       if (was !== null) turn = Math.max(turn, Math.abs(v.angleDiff(was, c.cam.yaw)) / DT);
       was = c.cam.yaw;
       const rb = s.byId[s.carrier];
@@ -304,10 +304,10 @@ test("cut in before his eyes are known, the view takes them at once; a blocked c
   }
 });
 
-test("the rise sets off with the throw, over his eyes, and clears his follow-through", () => {
+test("the rise on a deep throw sets off gently, from about his eyes", () => {
   const s = snap("2026-12-31", "reid");
   const c = camera();
-  let early = 0, off = 0;
+  let early = 0, off = 0, top = 0;
   play(s, [c], {
     after: 5,
     drift: 0.03,
@@ -315,10 +315,12 @@ test("the rise sets off with the throw, over his eyes, and clears his follow-thr
       if (st.phase !== "air") return;
       off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
       if (st.t - st.throwInfo.t < 0.25) early = Math.max(early, c.view.z - 1.8);
+      top = Math.max(top, c.view.z - 1.8);
     },
   });
-  assert.ok(early > 0.1, `up ${early} yd a quarter second after the release`);
-  assert.ok(off < 1e-6, "the camera stays over his eyes, also while they move");
+  assert.ok(early > 0 && early < 0.15, `up ${early} yd a quarter second after the release`);
+  assert.ok(top > 0.5, `rises ${top} by the catch`);
+  assert.ok(off <= 0.56, `the camera stays within a lean of his eyes, also while they move (${off})`);
 });
 
 test("the film camera pulls up at the whistle and draws back into a replay held on that moment", () => {

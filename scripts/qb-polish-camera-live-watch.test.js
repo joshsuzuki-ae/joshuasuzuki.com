@@ -5,7 +5,9 @@ import { command } from "../qb/js/sim/engine.js";
 import * as v from "../qb/fp/js/view.js";
 import * as feel from "../qb/fp/js/camera/feel.js";
 import { watch, OVER, overLimit } from "../qb/fp/js/camera/watch.js";
-import { FOLLOW, HOLD, createFollow, slackFor, followOn, holdOf, restYaw, holdLens, holdPitch } from "../qb/fp/js/camera/watch-follow.js";
+import { TURN, leaveFor } from "../qb/fp/js/camera/watch-turn.js";
+import { LEAN } from "../qb/fp/js/camera/watch-sight.js";
+import { HOLD, createFollow, followOn, holdOf, restYaw, holdLens, holdPitch } from "../qb/fp/js/camera/watch-follow.js";
 import { createTrack, trackTo } from "../qb/fp/js/camera/track.js";
 import { bannerHold } from "../qb/fp/js/hud/live-words.js";
 import { DT, snap, reads, play, camera, see, onScreen, finite } from "./qb-camera-plays.js";
@@ -32,10 +34,10 @@ function thrower(s, how, cams) {
 }
 const KIT = { aim: false, keep: false, wider: 1, may: true, riseFull: 0, hold: 2.5, down: 0.7, yawRate: 0, base: null };
 
-test("a short or middling catch may be seen from higher, within the limit", () => {
+test("a short catch is seen from his eyes and a middling one from a little higher", () => {
   assert.equal(overLimit(5), 0);
-  assert.ok(overLimit(10) >= 0.9);
-  assert.ok(overLimit(15) > 1.1 && overLimit(15) <= 1.2);
+  assert.equal(overLimit(12), 0);
+  assert.ok(overLimit(20) > 0 && overLimit(20) <= 0.5);
   assert.ok(OVER.most <= 1.2);
   const s = snap("2027-01-07", "mcvay");
   const c = camera();
@@ -49,15 +51,15 @@ test("a short or middling catch may be seen from higher, within the limit", () =
       off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
     },
   });
-  assert.ok(early > 0.03, `the rise sets off at once (${early})`);
-  assert.ok(top > 0.7 && top <= 1.2 + 1e-6, `rises ${top}`);
-  assert.ok(off < 1e-6);
+  assert.ok(early < 0.1, `no quick rise (${early})`);
+  assert.ok(top <= OVER.most + 1e-6, `rises ${top}`);
+  assert.ok(off <= LEAN.most + 0.01, `leans ${off}`);
 });
 
 test("the follow takes up a runner's pace gradually and keeps him in the picture", () => {
   const room = 0.8;
-  assert.ok(Math.abs(slackFor(1, 0.5, room)) <= FOLLOW.slack * room + 1e-9);
-  assert.equal(slackFor(1, 2, room), 0);
+  assert.ok(Math.abs(leaveFor(1, 0.5, 0.5, room)) <= TURN.far * room + 1e-9);
+  assert.equal(leaveFor(1, 2, 2, room), 0);
   const o = createFollow();
   let yaw = 0, early = 0, worst = 0;
   for (let i = 0; i < 240; i++) {

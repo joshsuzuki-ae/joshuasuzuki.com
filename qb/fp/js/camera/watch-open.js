@@ -1,0 +1,217 @@
+// Where the drawn helmet camera looks before the ball is gone (see
+// watch.js). All of it is an offset on the drawn camera: the view itself,
+// and so where the simulation is told he looks, is never touched.
+//
+// - Once a throw is pressed the head sets off toward where it will be
+//   caught, so the wait for the release is part of the turn.
+// - A run-pass option with a bubble opens toward that side, and a shovel
+//   option keeps the defender he reads in the picture. Both only when the
+//   page asks (`ctx.opens`, the player's setting for turning at the snap).
+//
+// At the release watch() takes the offset over, so nothing jumps.
+import { DOWNFIELD, DEG, clamp, ease, wrap, tanOf, fovOf } from "./track.js";
+import { manAhead } from "./measured.js";
+import { TURN, leaveFor, farFor, topFor, swing } from "./watch-turn.js";
+
+// `seat` is how far off the middle the bubble man is held, as a share of
+// the half width; `most` the furthest the head opens; `widen` the share
+// added to the lens. On a shovel the defender read is held `read` off the
+// middle at most, by leaning up to `lean` his way. `home` is the fastest
+// an offset is given back.
+export const OPEN = Object.freeze({ from: 0.1, seat: 0.7, most: 42 * DEG, widen: 0.1, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, own: 0.2, speed: 24 });
+
+const AT = { x: 0, y: 0 };
+
+export function createOpen() {
+  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, held: 0 };
+}
+
+function clear(o) {
+  o.of = null;
+  o.kind = "";
+  o.man = null;
+  o.k.x = o.k.v = o.k.a = o.wide = 0;
+  o.own = o.live = false;
+  o.queued = null;
+}
+
+// Half the width of the picture through lens `fov`, as view.js widens it
+// on an upright screen.
+export function roomOf(fov, aspect) {
+  const a = aspect > 0 ? aspect : 16 / 9;
+  let t = tanOf(fov);
+  if (a < 1) {
+    const wider = tanOf(54) / (tanOf(66) * a);
+    if (wider > 1) t = Math.max(t, Math.min(tanOf(98), t * wider));
+  }
+  return Math.atan(t * a);
+}
+
+const offOf = (x, y, fx, fy) => wrap(Math.atan2(y - fy, x - fx) - DOWNFIELD);
+
+// Which way this snap opens, from the play's own reads.
+function begin(o, s, ctx, look) {
+  clear(o);
+  o.of = s.offense || s;
+  o.look = look;
+  o.page = ctx.look ? ctx.look.yaw : look;
+  o.back = o.held = 0;
+  const d = s.drop;
+  if (!ctx.opens || !d || !d.rpo || d.run || s.noPass || !s.reads || !s.byId || s.t > 0.3) return;
+  if (Math.abs(look) > OPEN.own) return;
+  if (d.shovel) {
+    const key = s.conflictId && s.byId[s.conflictId];
+    if (key) {
+      o.kind = "shovel";
+      o.man = key;
+      o.side = Math.sign(offOf(key.x, key.y, s.qb.x, s.qb.y));
+    }
+    return;
+  }
+  for (let i = 0; i < s.reads.length; i++) {
+    const p = s.byId[s.reads[i].id];
+    if (!p || p.routeKey !== "bubble" || p.status === "blocking") continue;
+    o.kind = "bubble";
+    o.man = p;
+    o.side = Math.sign(offOf(p.x, p.y, s.qb.x, s.qb.y));
+    return;
+  }
+}
+
+// Where a queued throw to `p` will come down, about.
+function catchAt(s, p, wait) {
+  const far = Math.hypot(p.x - s.qb.x, p.y - s.qb.y);
+  const flight = clamp(0.15 + far / OPEN.speed, 0.25, 2.5);
+  const T = wait + flight;
+  if (!manAhead(s, p, T, AT)) {
+    AT.x = p.x + (p.vx || 0) * T;
+    AT.y = p.y + (p.vy || 0) * T;
+  }
+  return flight;
+}
+
+// Whether he has left the throw behind.
+function gone(s, ctx) {
+  if (s.qbRunner || s.scramble || s.tucked || s.escapeDir || s.tackle) return true;
+  if (ctx.asked && ctx.asked !== "steer") return true;
+  const f = s.free;
+  if (f && (f.broke != null || Number.isFinite(f.firstBroke))) return true;
+  const mv = s.moveInput;
+  return ctx.asked === "steer" && !!mv && !!mv.manual && !!(mv.x || mv.y);
+}
+
+// Once a frame, after the view has moved. `f` is feel.js's state.
+export function stepOpen(f, view, s, ctx, dt, kit) {
+  const o = (f.open ||= createOpen());
+  if (view.mode === "sky" || !s.qb || kit.keep || s.phase === "presnap") return clear(o);
+  if (f.jumped) clear(o);
+  if (!(dt > 0)) return;
+  const look = wrap(view.yaw - DOWNFIELD);
+  if (o.of !== (s.offense || s)) begin(o, s, ctx, look);
+  const k = o.k;
+  let want = 0;
+  let wide = 0;
+  let top = OPEN.home;
+  let push = OPEN.push;
+  const q = kit.aim && s.phase === "live" && s.throwQueue && s.byId ? s.byId[s.throwQueue.id] : null;
+  // A play fake's own turn has the head.
+  const faking = !!(f.turn && f.turn.live);
+  if (kit.aim && s.phase === "live" && !faking && s.ball && s.ball.state === "held") {
+    const room = roomOf(view.fov, ctx.aspect);
+    if (q) {
+      const wait = Math.max(0, (Number.isFinite(s.throwQueue.releaseT) ? s.throwQueue.releaseT : s.t + 0.15) - s.t);
+      const flight = catchAt(s, q, wait);
+      // (As watch() does, a man right beside him is watched up the field.)
+      const near = Math.hypot(AT.x - view.x, AT.y - view.y);
+      const up = Math.max(0, 5 - near);
+      const to = offOf(AT.x, AT.y + (up * up) / 5, view.x, view.y);
+      if (o.queued !== q.id) {
+        o.queued = q.id;
+        const off = wrap(look + k.x - to);
+        o.leave = leaveFor(off, wait + flight, flight, room, ctx.calm);
+        o.top = topFor(Math.abs(off) - farFor(room), wait + flight * TURN.due, ctx.calm, room);
+      }
+      want = wrap(to + o.leave - look);
+      // Never back away from him when he is already inside the slack.
+      if (want * wrap(to - look) < 0 && Math.abs(wrap(to - look - k.x)) <= Math.abs(o.leave) + 0.02) want = k.x;
+      top = o.top;
+      push = TURN.push;
+      wide = o.wide;
+    } else {
+      o.queued = null;
+      if (o.kind && o.own && o.held && !gone(s, ctx)) {
+        // Taken over by the player: turning the same way uses the offset
+        // up, so the picture holds while his own look catches it, and
+        // turning away gives it back sooner.
+        const by = o.side * (look - o.page);
+        want = o.side * clamp(Math.abs(o.held) - Math.abs(by) * (by < 0 ? 2 : 1), 0, Math.abs(o.held));
+        if (Math.abs(want) < 0.01) o.held = want = 0;
+        else wide = (OPEN.widen * want) / o.held;
+        top = OPEN.pace;
+      }
+      if (o.kind && !o.own) {
+        // The player has taken the look himself. (On a shovel the page
+        // turns the look away from the defender read in the first moments;
+        // that much is the page's.)
+        const asked = ctx.look ? ctx.look.yaw : look;
+        if (o.kind === "shovel" && s.t < 0.6 && Math.abs(asked) <= 0.46 && Math.abs(asked) >= Math.abs(o.page) - 1e-6) o.page = asked;
+        if (Math.abs(asked - o.page) > 0.06 || gone(s, ctx)) {
+          o.own = true;
+          o.held = o.kind === "bubble" && !gone(s, ctx) ? k.x : 0;
+        }
+      }
+      if (o.kind === "shovel" && !o.own) {
+        // What the page has turned is taken straight back off.
+        const back = -clamp(look - o.look, -0.5, 0.5);
+        const held = back - o.back;
+        o.back = back;
+        k.x += held;
+      }
+      if (o.kind && !o.own && s.t >= OPEN.from) {
+        const p = o.man;
+        const at = offOf(p.x + (p.vx || 0) * 0.3, p.y + (p.vy || 0) * 0.3, view.x, view.y);
+        if (o.kind === "bubble") {
+          wide = OPEN.widen;
+          const r = roomOf(fovOf(tanOf(view.fov) * (1 + wide)), ctx.aspect);
+          const seat = Math.atan(OPEN.seat * Math.tan(r));
+          want = o.side * clamp(o.side * at - seat, 0, OPEN.most) - look;
+        } else {
+          // Only as far toward him as keeps him well inside the picture.
+          const seat = Math.atan(OPEN.read * Math.tan(room));
+          want = o.side * clamp(o.side * at - seat, 0, OPEN.lean) - look;
+        }
+        top = OPEN.pace * (ctx.calm ? 0.7 : 1);
+      }
+    }
+  } else o.queued = null;
+  if (want === 0 && k.x === 0 && k.v === 0 && o.wide === 0 && wide === 0) {
+    o.live = false;
+    return;
+  }
+  swing(k, want, 0, dt, Math.max(top, Math.min(Math.abs(k.v), TURN.narrow)), push);
+  if (want === 0 && Math.abs(k.x) < 1e-3 && Math.abs(k.v) < 0.02) k.x = k.v = 0;
+  o.wide += (wide - o.wide) * ease(dt, 3.5);
+  if (wide === 0 && o.wide < 1e-3) o.wide = 0;
+  o.live = k.x !== 0 || o.wide !== 0;
+}
+
+export function openOn(o, view, out) {
+  if (!o || !o.live || view.mode === "sky") return out;
+  out.yaw += o.k.x;
+  if (o.wide) out.fov = fovOf(tanOf(out.fov) * (1 + o.wide));
+  return out;
+}
+
+// Hands the offset to the view as watch() takes over. Returns the speed it
+// was turning at.
+export function takeOpen(o, view, s) {
+  if (!o || o.of !== (s.offense || s) || (!o.live && !o.k.v)) return 0;
+  view.yaw += o.k.x;
+  if (o.wide) view.fov = fovOf(tanOf(view.fov) * (1 + o.wide));
+  const v = o.k.v;
+  o.k.x = o.k.v = o.k.a = o.wide = 0;
+  o.live = false;
+  o.own = true;
+  o.held = 0;
+  return v;
+}
