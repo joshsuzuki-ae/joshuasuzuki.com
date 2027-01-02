@@ -336,7 +336,7 @@ function joinRush(state, U) {
 }
 
 // Before the release a lineman steps off the lane of the rusher coming at
-// him, most often toward the screen.
+// him, most often inside it.
 function offLane(state, b, r, dt, setOf) {
   const U = G.rush;
   const qb = state.qb;

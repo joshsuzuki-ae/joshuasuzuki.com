@@ -6,7 +6,7 @@ import { ballHeightAt } from "../qb/js/sim/ball.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
-import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine, loftFlip, heldPast } from "../qb/js/sim/screen-space.js";
+import { SCREEN_SPACE, spaced, roundAim, carryWay, easeLine, byMan, loftFlip, heldPast } from "../qb/js/sim/screen-space.js";
 import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
@@ -34,6 +34,8 @@ function play(i, fp) {
   const cuts = { at: null, way: 0, t: -9, back: 0, walk: 0, slow: 0 };
   row.cuts = cuts;
   row.lurch = 0;
+  row.knock = 0;
+  const rush = s.defense.filter((p) => p.rush).map((p) => ({ p, vx: 0, vy: 0 }));
   const paces = sc.ol.map((id) => ({ p: s.byId[id], v: [] }));
   playScreen(s, onTime, {
     each: (q) => {
@@ -44,6 +46,12 @@ function play(i, fp) {
         if (v.length > 12) row.lurch = Math.max(row.lurch, Math.abs(v.at(-1) - v.at(-13)) / 0.2);
       }
       if (!post) row.qb = Math.min(row.qb, apart(man, q.qb));
+      if (!post && sc.kind !== "bubble") for (const w of rush) {
+        const p = w.p;
+        if (q.t > 0.1 && apart(p, man) < 1.1 && p.rush && p.rush.phase !== "engaged") row.knock = Math.max(row.knock, Math.hypot(p.vx - w.vx, p.vy - w.vy));
+        w.vx = p.vx;
+        w.vy = p.vy;
+      }
       if (backs.length === 2 && q.t > 1 && q.t < 1.5) row.split = Math.max(row.split, Math.abs(backs[0].x - backs[1].x));
       if (q.phase === "live" || post) {
         const after = men.filter((b) => b.screenBlock.released && !b.screenBlock.engaged && b.screenBlock.after).map((b) => b.screenBlock.after);
@@ -398,4 +406,38 @@ test("rushers let through on a running back screen run past the quarterback and 
   const c = copySnap(s, s.setup);
   for (const q of [s, c]) while (q.phase === "live" && !q.tackle && q.t < 4) step(q);
   assert.equal(c.t, s.t, "a copy goes on the same");
+});
+
+test("a rusher bends round the screen man without being knocked back", () => {
+  atMost(2, (r) => r.knock > 4, "with a rusher knocked back by the screen man");
+  let s;
+  for (let i = 0; !s || s.screen.kind !== "rb"; i++) s = screenSnap(screenSetup(i).setup);
+  while (s.t < 1) step(s);
+  [...s.offense, ...s.defense].forEach((p, i) => {
+    Object.assign(p, { x: 3 + i * 2, y: 100, vx: 0, vy: 0 });
+    Object.assign(p.solid, { tie: null, was: null });
+  });
+  const man = s.byId[s.screen.targetId];
+  const r = s.defense.find((p) => p.rush);
+  Object.assign(r.rush, { phase: "free", byAt: null });
+  r.blockedUntil = 0;
+  man.status = "settled";
+  Object.assign(man, { x: 20.2, y: 50, vx: 0, vy: 3 });
+  Object.assign(r, { x: 20, y: 55, vx: 0, vy: -5 });
+  const dt = 1 / 60;
+  let near = 99;
+  for (let i = 0; i < 60; i++) {
+    s.t += dt;
+    const vx = r.vx, vy = r.vy;
+    byMan(s, dt);
+    assert.ok(Math.hypot(r.vx - vx, r.vy - vy) / dt <= SCREEN_SPACE.byMan.acc * 1.5, "bends a little at a time");
+    assert.ok(man.vx === 0 && man.vy === 3, "the screen man keeps his line");
+    for (const p of [r, man]) { p.x += p.vx * dt; p.y += p.vy * dt; }
+    near = Math.min(near, apart(r, man));
+  }
+  assert.ok(near > r.solid.r + man.solid.r, `passed ${near} yd apart`);
+  const out = clearPair(createPair(), gapOf(r, man));
+  assert.ok(screensRule(s, r, man, "play", out));
+  assert.equal(out.give, 1 - SCREENS_RULES.manGive);
+  assert.equal(out.soft, 0);
 });
