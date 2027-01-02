@@ -29,14 +29,6 @@ export function jetMan(s) {
   if (!JET.on || !s || !s.snapInMotion || !s.motion || !s.qb || !s.clock || s.clock.kind !== "center") return null;
   const id = s.motion.id, M = s.mesh;
   if (id == null || (M && typeof M === "object" && M.rb === id)) return null;
-  // On a read out of the I the fullback fills the room behind him.
-  if (M && (M.kind === "rpo" || M.kind === "option") && s.qbStart && s.offense) {
-    for (const o of s.offense) {
-      if (o === s.qb || o.id === id || o.id === M.rb || !o.home) continue;
-      const back = s.qbStart.y - o.home.y;
-      if (back > 1.5 && back < 5 && Math.abs(o.home.x - s.qbStart.x) < 1.5) return null;
-    }
-  }
   return id;
 }
 
