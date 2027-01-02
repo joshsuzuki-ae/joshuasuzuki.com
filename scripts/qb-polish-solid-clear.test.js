@@ -97,11 +97,18 @@ function carry(seed, each = () => {}) {
   }
   return { s, run: s.tackle && t0 !== null && s.result.kind === "complete" ? s.tackle.t0 - t0 : 0 };
 }
-const print = (s) => JSON.stringify([s.result, s.tackle && s.tackle.spot, [...s.offense, ...s.defense].map((p) => [p.x, p.y])]);
+const print = (s) => JSON.stringify([s.result, s.events, s.tackle && s.tackle.spot, [...s.offense, ...s.defense].map((p) => [p.x, p.y])]);
 
-test("the way ahead is known before contact and leaves the play as it was", () => {
+let found = null;
+function pick() {
+  if (found) return found;
   let seed = 11, plain = carry(seed);
   while (plain.run < 0.5 && seed < 30) plain = carry(++seed);
+  return (found = { seed, plain });
+}
+
+test("the way ahead is known before contact and leaves the play as it was", () => {
+  const { seed, plain } = pick();
   assert.ok(plain.run >= 0.5, "a catch with a run");
   const a = createAhead(), cam = camera();
   let early = false, z = null, climb = 0;
@@ -128,4 +135,31 @@ test("the way ahead is known before contact and leaves the play as it was", () =
   assert.ok(Math.abs(a.hit - s.tackle.t0) < 0.05);
   assert.equal(print(s), print(plain.s));
   assert.ok(climb < 0.6, `climbs ${climb} after contact`);
+});
+
+test("what a page hangs on a snap is left off the copy, and without a copy the view still chooses", () => {
+  const { seed, plain } = pick();
+  const a = createAhead(), b = createAhead(), o = createClearing();
+  let knew = false, chose = false;
+  const { s } = carry(seed, (s) => {
+    const c = s.phase === "yac" ? s.byId[s.carrier] : null;
+    if (s.phase !== "air" && !(c && !s.tackle)) return;
+    const left = c ? 0 : s.ball.T - (s.t - s.ball.releaseT);
+    s.callsAnalysisPromise ||= new Promise(() => {});
+    s.hung = () => {};
+    stepAhead(a, s, c, left, DT);
+    if (c && knows(a, c)) knew = true;
+    // (Nothing inside a man can be left off.)
+    s.qb.hung = () => {};
+    stepAhead(b, s, c, left, DT);
+    if (c) {
+      if (!o.on) startClearing(o, s.qb.x, s.qb.y, s.qb.x, s.qb.y, c, 0);
+      stepClearing(o, s, c, null, false, s.qb.x, s.qb.y, 1.8, DT, false);
+      if (o.ahead.off && o.wait > 0 && Number.isFinite(o.x + o.y + o.up)) chose = true;
+    }
+    delete s.qb.hung;
+  });
+  assert.ok(knew && !a.off);
+  assert.ok(b.off && !b.sure && chose);
+  assert.equal(print(s), print(plain.s));
 });

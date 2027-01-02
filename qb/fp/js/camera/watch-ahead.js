@@ -5,12 +5,15 @@
 
 import { step, DT } from "../../../js/sim/engine.js";
 import { copySnap } from "../../../js/sim/oracle-replay.js";
+import { markUnwatched } from "../../../js/sim/unseen.js";
 
 // It begins `early` seconds before the ball comes down and works out
-// `pace` seconds of play for each second watched, `most` steps a frame at
-// the outside and up to `reach` ahead of now. When the play goes another
-// way it starts over, `tries` times in all.
-export const AHEAD = Object.freeze({ early: 0.6, pace: 6, most: 18, reach: 3, tries: 2 });
+// `pace` seconds of play for each second watched (`hurry` while less than
+// `need` is known), `most` steps a frame at the outside and up to `reach`
+// ahead of now. Steps after contact cost about half as much and count
+// for `cheap`; it stops `past` seconds after contact. When the play goes
+// another way it starts over, `tries` times in all.
+export const AHEAD = Object.freeze({ early: 1, pace: 2, hurry: 4, need: 1.5, most: 6, reach: 1.8, cheap: 0.5, past: 1.4, tries: 2 });
 
 const EVERY = 3; // steps between the moments kept
 const GAP = EVERY * DT;
@@ -27,20 +30,37 @@ function drop(a) {
   a.tick = a.owed = 0;
 }
 
-const playable = (s) => s.physics === 2 && !!s.setup && !!s.byId && Array.isArray(s.offense) && Array.isArray(s.defense) && Array.isArray(s.events);
+// (A replay's moment is no state to play on from.)
+const playable = (s) => s.physics === 2 && !!s.setup && !!s.byId && !s.result && !s.scrubbable && Array.isArray(s.offense) && Array.isArray(s.defense) && Array.isArray(s.events);
+
+const plain = (v) => typeof v !== "function" && (v === null || typeof v !== "object" || Array.isArray(v) || v instanceof Map || v instanceof Set || ArrayBuffer.isView(v) || Object.getPrototypeOf(v) === Object.prototype);
+
+// A copy without what the page may hang on a snap beside the engine's own
+// state, such as the promise of a key still being worked out.
+function copyOf(s) {
+  const pending = s.callsAnalysisPromise || null;
+  let sim = copySnap(s, s.setup, pending ? new Set([pending]) : null);
+  if (!sim) {
+    const bare = { ...s };
+    for (const k in bare) if (!plain(bare[k])) bare[k] = null;
+    sim = copySnap(bare, s.setup);
+  }
+  if (sim && pending) sim.callsAnalysisPromise = null;
+  return sim;
+}
 
 function begin(a, s) {
   a.tries++;
-  // (A key still being worked out hangs on the snap as a promise.)
-  const pending = s.callsAnalysisPromise || null;
-  const sim = copySnap(s, s.setup, pending ? new Set([pending]) : null);
+  const sim = copyOf(s);
   if (!sim) {
     a.off = true;
     return false;
   }
-  if (pending) sim.callsAnalysisPromise = null;
+  // (What only the picture reads of it is left out.)
+  markUnwatched(sim);
   a.sim = sim;
   a.men = sim.offense.concat(sim.defense);
+  for (const p of a.men) if (p.kin) p.kin = null;
   a.qi = a.men.indexOf(sim.qb);
   a.at = [];
   return true;
@@ -60,7 +80,7 @@ function keep(a) {
 
 function work(a, steps) {
   const sim = a.sim;
-  for (let i = 0; i <= steps; i++) {
+  for (let i = 0; ; i += a.hit < Infinity ? AHEAD.cheap : 1) {
     const done = sim.phase === "dead";
     if (a.id === null && sim.phase === "yac") {
       a.id = sim.carrier;
@@ -68,15 +88,17 @@ function work(a, steps) {
       a.t0 = sim.t;
       a.tick = 0;
       keep(a);
+      // (The catch is the dearest step, so it ends the frame's work.)
+      if (i > 0) i = steps;
     }
     if (a.id !== null && a.hit === Infinity && (done || (sim.tackle && sim.tackle.carrier === a.id))) a.hit = sim.t;
-    if (done || (a.id !== null && (sim.carrier !== a.id || a.ci < 0))) {
+    if (done || (a.id !== null && (sim.carrier !== a.id || a.ci < 0 || sim.t >= a.hit + AHEAD.past))) {
       if (a.id !== null && a.tick % EVERY) keep(a);
       a.over = true;
       a.sim = null;
       return;
     }
-    if (i === steps) return;
+    if (i >= steps) return;
     step(sim, DT);
     if (a.id !== null && ++a.tick % EVERY === 0) keep(a);
   }
@@ -130,12 +152,16 @@ export function stepAhead(a, s, c, left, dt) {
         return;
       }
       if (c ? !c.carry || s.phase !== "yac" || !!s.tackle : !(left < AHEAD.early && s.phase === "air")) return;
-      if (!begin(a, s)) return;
+      // (The copy has a frame to itself.)
+      begin(a, s);
+      return;
     }
     if (!a.sim) return;
-    a.owed += (dt * AHEAD.pace) / DT;
+    const from = Math.max(s.t, a.t0);
+    const short = a.id === null || a.sim.t - from < AHEAD.need;
+    a.owed += (dt * (short ? AHEAD.hurry : AHEAD.pace)) / DT;
     let n = Math.min(Math.floor(a.owed), AHEAD.most);
-    if (a.id !== null) n = Math.min(n, Math.ceil((s.t + AHEAD.reach - a.sim.t) / DT));
+    if (a.id !== null) n = Math.min(n, Math.ceil((from + AHEAD.reach - a.sim.t) / DT));
     if (n > 0) work(a, n);
     a.owed = n > 0 ? Math.min(a.owed - n, 1) : 0;
     if (c && !a.sure && !agrees(a, s, c)) drop(a);

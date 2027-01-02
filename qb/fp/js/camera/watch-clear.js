@@ -29,7 +29,13 @@ export const CLEARING = Object.freeze({
 export const SETTLE = Object.freeze({
   lean: 0.45, most: 0.4, back: 0.25, backMost: 0.15, rise: 0.5, climb: 0.28,
   soon: 2, full: 1, weight: 2, stir: 0.1, lost: 0.18, cost: 0.06, gain: 0.05, need: 0.07, more: 0.04, first: 0.6, last: 0.4,
-  fade: 0.2, wait: 0.25,
+  fade: 0.2, wait: 0.25, least: 0.6, seen: 0.6,
+});
+
+// Without that knowledge: the same, more cautiously, for contact guessed
+// from the nearest chaser.
+export const GUESS = Object.freeze({
+  soon: 1.6, full: 0.8, weight: 2.5, stir: 0.1, lost: 0.2, cost: 0.08, gain: 0.07, need: 0.08, more: 0.05, first: 0.6, last: 0.5,
 });
 
 // A man between, standing up after the catch, and the heights on the
@@ -57,8 +63,10 @@ const scene = new Float64Array(LATER.length * 3);
 const there = new Float64Array(LATER.length * 32 * 3); // x, y, big
 const then = new Float64Array(N * 32 * 3);
 let known = 0;
+let guessed = 0;
 let meet = 9; // seconds to contact
 let soon = 0;
+let K = SETTLE; // SETTLE, or GUESS when the way ahead is only guessed
 
 export function createClearing() {
   return { on: false, x: 0, y: 0, ax: 0, ay: 0, rx: 1, ry: 0, k: createTrack(0), want: 0, way: 0, up: 0, base: 0, wait: 0, t: 0, moved: -9, still: 0, grip: 0, ox: 0, oy: 0, turns: 0, doubt: 0, turned: false, rose: false, rest: false, brake: false, ahead: createAhead() };
@@ -158,7 +166,7 @@ function lay(a, f, out, from) {
 // The known way ahead, and the tackle when it is near.
 function foreseeKnown(a, s) {
   meet = Math.max(0, a.hit - s.t);
-  soon = knownTo(a) >= a.hit + 0.6 ? 1 - smooth((meet - SETTLE.full) / (SETTLE.soon - SETTLE.full)) : 0;
+  soon = knownTo(a) >= a.hit + SETTLE.seen ? 1 - smooth((meet - SETTLE.full) / (SETTLE.soon - SETTLE.full)) : 0;
   for (let i = 0; i < N; i++) {
     const t = s.t + WHEN[i];
     const f = momentAt(a, t);
@@ -175,6 +183,151 @@ function foreseeKnown(a, s) {
     scene[q * 3 + 2] = lowered(LATER[q]);
     lay(a, f, there, q * 32);
   }
+}
+
+const held = (p, t) => p.blockedUntil > t || (!!p.rush && p.rush.phase === "engaged");
+
+// About how long until a chaser reaches him.
+function meetIn(s, c) {
+  const k = c.carry;
+  if (k && k.own && !k.screen && Number.isFinite(k.ttc)) return k.ttc + 0.08;
+  const list = c.side === "D" ? s.offense : s.defense;
+  const vx = c.vx || 0;
+  const vy = c.vy || 0;
+  const v = Math.hypot(vx, vy);
+  let best = 9;
+  for (let i = 0; list && i < list.length; i++) {
+    const d = list[i];
+    if (d.down > 0 || held(d, s.t) || d === s.qb) continue;
+    const dx = d.x - c.x;
+    const dy = d.y - c.y;
+    const g = Math.hypot(dx, dy) || 1e-6;
+    if (g > 12) continue;
+    const closing = -(dx * ((d.vx || 0) - vx) + dy * ((d.vy || 0) - vy)) / g;
+    const front = v > 1 ? (dx * vx + dy * vy) / (g * v) : 0;
+    const rate = Math.max(closing, front > 0.4 ? Math.max(v, 3) * front + 1 : 0);
+    if (rate > 0.3) best = Math.min(best, Math.max(0, g - 1.2) / Math.max(rate, 1.5));
+  }
+  return best + 0.08;
+}
+
+const B = new Float64Array(4); // x, y, vx, vy
+const STEP = 0.1;
+const run = new Float64Array(32 * 4);
+function shift(wx, wy, acc) {
+  const ex = wx - B[2];
+  const ey = wy - B[3];
+  const e = Math.hypot(ex, ey);
+  const m = e > acc * STEP ? (acc * STEP) / e : 1;
+  B[2] += ex * m;
+  B[3] += ey * m;
+  B[0] += B[2] * STEP;
+  B[1] += B[3] * STEP;
+}
+const put = (p) => {
+  B[0] = p.x;
+  B[1] = p.y;
+  B[2] = p.vx || 0;
+  B[3] = p.vy || 0;
+};
+const FALL = 9; // steps he takes to go down
+const fallen = (t) => {
+  const u = Math.min(1, t / (FALL * STEP));
+  return 1 - (1 - u) * (1 - u);
+};
+
+// A guess at the tackle: he carries on half a second's worth, chasers
+// close and pull up round him, and everyone else brakes.
+function foreseeGuess(s, o, c) {
+  K = GUESS;
+  meet = meetIn(s, c);
+  soon = 1 - smooth((meet - GUESS.full) / (GUESS.soon - GUESS.full));
+  if (soon <= 0) {
+    meet = 9;
+    return;
+  }
+  const k = c.carry;
+  const dir = c.side === "D" ? -1 : 1;
+  const since = k && Number.isFinite(k.t0) ? s.t - k.t0 : 1;
+  const lane = k && k.own && !k.screen && Number.isFinite(k.lane) ? clamp(k.lane, -0.85, 0.85) : 0;
+  const hx = Math.sin(lane);
+  const hy = Math.cos(lane) * dir;
+  const n = clamp(Math.round(meet / STEP), 0, 30);
+  put(c);
+  for (let i = 0; i < n; i++) {
+    const v = Math.hypot(B[2], B[3]);
+    const want = Math.max(v, 4);
+    shift(hx * want, hy * want, since + i * STEP < 0.5 && v > 3 ? 2.5 : 5);
+    run.set(B, i * 4);
+  }
+  const cx = B[0];
+  const cy = B[1];
+  const gx = B[2] * 0.48;
+  const gy = B[3] * 0.48;
+  for (let q = 0; q < LATER.length; q++) {
+    const f = fallen(LATER[q]);
+    scene[q * 3] = cx + gx * f;
+    scene[q * 3 + 1] = cy + gy * f;
+    scene[q * 3 + 2] = lowered(LATER[q]);
+  }
+  const fx = cx + gx - o.ax;
+  const fy = cy + gy - o.ay;
+  const d = Math.hypot(fx, fy) || 1;
+  let seen = 0;
+  for (let side = 0; side < 2; side++) {
+    const list = side ? s.defense : s.offense;
+    const chases = (c.side === "D") !== !!side;
+    for (let i = 0; list && i < list.length && seen < 32; i++) {
+      const p = list[i];
+      if (p === s.qb || p.id === c.id || p.down > 0) continue;
+      const px = p.x - o.ax;
+      const py = p.y - o.ay;
+      const along = (px * fx + py * fy) / d;
+      if (along < -6 || along > d + 6 || Math.abs(px * fy - py * fx) / d > 12) continue;
+      const big = isBig(p);
+      const free = chases && !held(p, s.t);
+      const ch = p.chase;
+      const cruise = ((p.attrs && p.attrs.speed) || 8.5) * (ch && ch.eased ? 0.47 : ch && ch.rank < 3 ? 0.82 : 0.64);
+      const slow = Math.exp(-STEP / (big && !side && !s.runBlocking ? 0.3 : 1.5));
+      put(p);
+      for (let j = 0; j < n; j++) {
+        if (free) {
+          const rx = run[j * 4] - B[0];
+          const ry = run[j * 4 + 1] - B[1];
+          const ti = Math.min(3, Math.hypot(rx, ry) / Math.max(cruise, 4)) * 0.8;
+          const tx = rx + run[j * 4 + 2] * ti;
+          const ty = ry + run[j * 4 + 3] * ti;
+          const l = Math.hypot(tx, ty) || 1;
+          shift((tx / l) * cruise, (ty / l) * cruise, 6);
+        } else {
+          B[2] *= slow;
+          B[3] *= slow;
+          B[0] += B[2] * STEP;
+          B[1] += B[3] * STEP;
+        }
+      }
+      const dec = ((p.attrs && p.attrs.decel) || 5.5) * (big ? 1 : 0.6);
+      let q = 0;
+      for (let j = 1; j <= FALL; j++) {
+        const f = fallen(j * STEP);
+        const rx = cx + gx * f - B[0];
+        const ry = cy + gy * f - B[1];
+        const g = Math.hypot(rx, ry) || 1;
+        if (free && g <= 14) {
+          const sp = Math.min(4.5, Math.sqrt(6.6 * Math.max(0, g - 2.8)));
+          shift((rx / g) * sp, (ry / g) * sp, 6.6);
+        } else shift(0, 0, dec);
+        for (; q < LATER.length && (j * STEP >= LATER[q] - 1e-6 || j === FALL); q++) {
+          const at = (q * 32 + seen) * 3;
+          there[at] = B[0];
+          there[at + 1] = B[1];
+          there[at + 2] = big ? 1 : 0;
+        }
+      }
+      seen++;
+    }
+  }
+  guessed = seen;
 }
 
 function gather(s, o, c, still) {
@@ -224,7 +377,7 @@ function coverOf(way, i, at, dim, ex, ey, ez) {
   const ux = dx / d;
   const uy = dy / d;
   const t = WHEN[i];
-  const many = at ? known : count;
+  const many = at ? known || guessed : count;
   let worst = 0;
   let sum = 0;
   for (let m = 0; m < many; m++) {
@@ -293,7 +446,7 @@ function cover(o, l, ez) {
     if (c * share > worst) worst = c * share;
   }
   if (soon > 0) {
-    const wt = SETTLE.weight * soon;
+    const wt = K.weight * soon;
     const ex = o.ax + o.ox + o.rx * l;
     const ey = o.ay + o.oy + o.ry * l;
     for (let q = 0; q < LATER.length; q++) {
@@ -331,8 +484,8 @@ const PICK = { l: 0, c: 0, cost: 0 };
 // The best lean at eye height ez.
 function bestLean(o, ez, most, here) {
   const C = CLEARING;
-  const per = lerp(C.cost, SETTLE.cost, soon);
-  const gain = lerp(C.gain, SETTLE.gain, soon);
+  const per = lerp(C.cost, K.cost, soon);
+  const gain = lerp(C.gain, K.gain, soon);
   const now = o.k.x;
   const free = Math.min(C.room, roomOn(o, now, now));
   PICK.l = o.want;
@@ -344,7 +497,7 @@ function bestLean(o, ez, most, here) {
     // Once it has set off one way it turns back once at most, only for a
     // look that is badly hidden and never just before contact.
     const against = o.way * by < 0;
-    if (against && (o.turns >= turns || here < C.lost || o.t - o.moved < C.hold || meet < SETTLE.last)) continue;
+    if (against && (o.turns >= turns || here < C.lost || o.t - o.moved < C.hold || meet < K.last)) continue;
     if (roomOn(o, now, l) < free - 0.02) continue;
     const c = cover(o, l, ez);
     const turn = against ? C.back : 0;
@@ -378,10 +531,14 @@ function go(o, l) {
 
 function choose(o, s, c, spot, still, ez, calm) {
   const C = CLEARING;
-  const S = SETTLE;
   foresee(s, c, spot, still);
   gather(s, o, c, still);
-  if (!still && knows(o.ahead, c) && knownTo(o.ahead) >= s.t + 0.6) foreseeKnown(o.ahead, s);
+  K = SETTLE;
+  if (!still) {
+    if (knows(o.ahead, c) && knownTo(o.ahead) >= s.t + SETTLE.least) foreseeKnown(o.ahead, s);
+    else if (o.ahead.off && GUESS.soon > 0) foreseeGuess(s, o, c);
+  }
+  const S = K;
   const most = C.lean * (calm ? 0.5 : 1);
   // Someone has stepped into the way: pull up.
   const now = o.k.x;
@@ -498,15 +655,15 @@ export function stepClearing(o, s, c, spot, still, ex, ey, ez, dt, calm) {
   }
   o.wait -= dt;
   const a = o.ahead;
-  if (still) endAhead(a);
-  else stepAhead(a, s, c, 0, dt);
+  if (!still) stepAhead(a, s, c, 0, dt);
   if (still && o.still > CLEARING.late) {
     if (!o.rest) settle(o);
+    endAhead(a);
   } else if (o.wait <= 0 && !(working(a) && o.t < SETTLE.wait && a.hit === Infinity && (!knows(a, c) || knownTo(a) < s.t + 1.2))) {
     // (A moment's wait at the catch for the way ahead to be known.)
     o.wait = CLEARING.every;
     choose(o, s, c, spot, still, ez, calm);
-    known = soon = 0;
+    known = guessed = soon = 0;
     meet = 9;
   }
   const l = trackTo(o.k, o.want, 0, 10, dt);
