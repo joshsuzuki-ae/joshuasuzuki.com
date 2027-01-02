@@ -673,7 +673,7 @@ export function createCarry(state, run) {
   const film = { t: 0, idx: 0, done: false, tackler: hunter ? hunter.id : null, arrivedT: null };
   const view = { rb, t: 0, end: tEnd, left: tEnd, at, tackler: film.tackler, misser: misser ? misser.id : null, spot };
   // He may leave that track for a gap, or be knocked off it (carry-lanes.js).
-  const W = state.solid ? startWay(state, rb, { sEnd: K.ss[N], yards, side, td, read: R.lane.read }) : null;
+  const W = state.solid ? startWay(state, rb, { side, td, read: R.lane.read }) : null;
   const goal = { x: 0, y: 0 };
   const seenAt = { x: 0, y: 0, hx: 0, hy: 1 };
   if (W) {

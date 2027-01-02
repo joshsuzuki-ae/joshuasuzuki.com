@@ -39,7 +39,7 @@ function carry(i, yards, each) {
       if (gap === null) gap = apart(rb, s.byId[s.tackle.by]);
       continue;
     }
-    track.push({ t: s.t, x: rb.x, y: rb.y, v: speed(rb) });
+    track.push({ t: s.t, x: rb.x, y: rb.y, v: speed(rb), off: s.runWay ? s.runWay.off : 0 });
     if (each) each(s, film, track.length);
   }
   assert.ok(film.done);
@@ -71,6 +71,7 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
       const low = Math.min(...track.slice(k, k + 25).map((p) => p.v));
       assert.ok(low < track[Math.max(0, k - 1)].v * 0.9, "the hit slows him");
       assert.ok(low > 1, "without stopping him");
+      assert.ok(Math.abs(track[k].off - track[Math.max(0, k - 30)].off) < 0.5, "the hole shut on him; he did not veer into it");
     }
   });
   assert.ok(piles >= 3, `${piles} piles`);

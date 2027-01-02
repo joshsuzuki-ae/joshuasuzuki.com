@@ -688,6 +688,7 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   if (run) {
     let c = clearOf(q, run, 1.5);
     if (run.part) c = run.part(d, q, c);
+    if (c.own) { vx *= 1 - c.own; vy *= 1 - c.own; }
     vx += c.x * 3;
     vy += c.y * 3;
   }
