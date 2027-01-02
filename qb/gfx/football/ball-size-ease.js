@@ -138,9 +138,9 @@ function lesser(a, b, k = 0.1) {
 
 // How far (0..1) a ball thrown from the eye has gone from its held size
 // to the size in the hands that wait for it. A long throw waits until it
-// is clear of the hand. A shovel or short throw spends most of the change
-// early, in step with how fast it recedes, which softens how abruptly it
-// shrinks on screen, and is done by the catch.
+// is clear of the hand. A short throw spends most of the change early, in
+// step with how fast it recedes, which softens how abruptly it shrinks on
+// screen, and is done by the catch.
 function settleShare(tt, span, grows, long) {
   const over = Math.max(span, 0.25), late = even((tt - EYES_CLEAR) / over);
   if (long >= 1) return late;
@@ -149,6 +149,15 @@ function settleShare(tt, span, grows, long) {
   // out to three and a half times its distance at release.
   const early = grows ? Math.log(1 + 2.5 * u) / Math.log(3.5) : even(u);
   return early + (late - early) * long;
+}
+
+// The same for a shovel, which stays close to the eye all the way. It
+// keeps the size it was let go at, takes up part of the change late in
+// the flight and leaves the rest to the catch.
+const SHOVEL_HOLD = 0.35, SHOVEL_FLOWN = 0.5;
+function shovelShare(tt, span) {
+  const u = clamp((tt / Math.max(span, 0.2) - SHOVEL_HOLD) / (1 - SHOVEL_HOLD));
+  return SHOVEL_FLOWN * u * u * (2 - u);
 }
 
 // Seconds a throw from the eye waits before it grows: until its path has
@@ -170,6 +179,7 @@ export function eyesFlight(c, shot, F, at, s1, taken) {
   const grows = s1 > shot.s0;
   // What a delayed start leaves over goes to the catch.
   const wait = grows && long < 1 && !flip ? waitOf(c, shot, span) : 0;
+  if (flip && grows) return between(shot.s0, s1, shovelShare(tt, span));
   const base = between(shot.s0, s1, settleShare(tt - wait * (1 - long), span - wait * (1 - long), grows, long));
   if (long <= 0) return base;
   const full = TRUE_LENGTH * scale * peak, by = Math.log(Math.max(1, full / base)) * long;
@@ -212,5 +222,28 @@ export function outward(c, path) {
       const k = 1 + (Math.min(r0 - r, most) * (1 - smooth((u - 0.6) / 0.4))) / r;
       return [E[0] + (p[0] - E[0]) * k, E[1] + (p[1] - E[1]) * k, E[2] + (p[2] - E[2]) * k];
     },
+  };
+}
+
+// A shovel from a hand held out ahead of where the arc starts would hang
+// near the eye while that lead melts away. The lead along the flight is
+// given up evenly over the whole flight instead, so the ball travels at
+// one pace from hand to hand. It leaves and arrives at the same points.
+// `path` as drawnPath() gives, with `offset` melting over `over` seconds.
+export function leadOn(path, arc, offset, over) {
+  const { lag, span } = path, v = arc.vel(0), speed = Math.hypot(v[0], v[1]);
+  if (speed < 1e-3 || span < 1e-3) return path;
+  const dx = v[0] / speed, dy = v[1] / speed;
+  const lead = Math.min(offset[0] * dx + offset[1] * dy, 0.5 * speed * arc.T);
+  if (lead <= 0) return path;
+  const melt = Math.max(1e-6, Math.min(span, over));
+  // What is added to the lead drawnPath() leaves, and its rate.
+  const more = (f) => { const w = 1 - clamp(f / melt); return lead * (1 - clamp(f / span) - w * w); };
+  const rate = (f) => { const w = 1 - clamp(f / melt); return f >= span ? 0 : lead * ((2 * w) / melt - 1 / span); };
+  const flown = (t) => clamp(t - lag, 0, span);
+  return {
+    ...path,
+    at(t) { const p = path.at(t), f = flown(t); if (f > 0 && f < span) { const m = more(f); p[0] += dx * m; p[1] += dy * m; } return p; },
+    vel(t) { const q = path.vel(t), r = rate(flown(t)); return [q[0] + dx * r, q[1] + dy * r, q[2]]; },
   };
 }
