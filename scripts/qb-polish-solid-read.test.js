@@ -11,12 +11,12 @@ import { LANE_READ, throughLane, forgetLanes, steadyLanes, clearAnswer } from ".
 const REAL = LANE_READ.risk;
 const ID = "o_X";
 
-function snap() {
+function snap(until = 2) {
   const s = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "flood", kill: "flood", coverage: "cover3", auto: true });
   command(s, { type: "snap" });
   for (const d of s.defense) d.down = 99;
   s.rushers = [];
-  for (let i = 0; i < 600 && s.phase === "live" && s.t < 2; i++) step(s);
+  for (let i = 0; i < 600 && s.phase === "live" && s.t < until; i++) step(s);
   assert.equal(s.solid, 1);
   return s;
 }
@@ -81,7 +81,7 @@ test("he takes the ball that clears a body, and a forced bullet stays a bullet",
 });
 
 test("he moves the aim a little round a body, never toward the sideline's edge", () => {
-  const s = snap();
+  const s = snap(2.7);
   const r = s.byId[ID];
   lane(() => 0);
   const P = leadPoint(s, r, "bullet");
@@ -89,7 +89,7 @@ test("he moves the aim a little round a body, never toward the sideline's edge",
   lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - P.x, to.y - P.y)));
   const Q = leadPoint(s, r, "bullet");
   const moved = Math.hypot(Q.x - P.x, Q.y - P.y);
-  assert.ok(moved > 0.2 && moved <= 0.71, `${moved}`);
+  assert.ok(moved > 0.2 && moved <= 0.61, `${moved}`);
   assert.ok(catchContest(s, r, "bullet").risk < 0.4);
   const edge = LANE_READ.edge;
   try {
@@ -101,24 +101,41 @@ test("he moves the aim a little round a body, never toward the sideline's edge",
   }
   // The same at the release, round the spot it would have gone to.
   lane(() => 0);
-  const A = release(snap(), "bullet").aim;
+  const plain = snap(2.7);
+  const A = release(plain, "bullet").aim;
   lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y)));
   const ti = release(s, "bullet");
   assert.ok(ti.lane && ti.lane.shift && ti.lane.risk < ti.lane.was);
+  // The flight is timed so he meets it in stride.
+  assert.ok(ti.lane.pace > 0.85 && ti.lane.pace < 1.15, `${ti.lane.pace}`);
+  const on = ((ti.lane.shift.x * r.vx + ti.lane.shift.y * r.vy) / Math.hypot(r.vx, r.vy));
+  assert.ok((s.ball.T - plain.ball.T) * on > 0, `${s.ball.T} ${plain.ball.T} ${on}`);
+  for (const q of [plain, s]) for (let i = 0; i < 200 && q.phase === "air"; i++) step(q);
+  assert.ok(s.catchInfo.dr < plain.catchInfo.dr + 0.2, `${s.catchInfo.dr} ${plain.catchInfo.dr}`);
 });
 
-test("a throw into a plainly covered window goes in as it is", () => {
+test("the aim stays put for a throw made before his break", () => {
   const s = snap();
   const r = s.byId[ID];
   lane(() => 0);
   const P = leadPoint(s, r, "bullet");
-  const A = release(snap(), "bullet").aim;
+  lane((to) => Math.max(0, 0.4 - 0.6 * Math.hypot(to.x - P.x, to.y - P.y)));
+  assert.deepEqual(leadPoint(s, r, "bullet"), P);
+});
+
+test("a throw into a plainly covered window goes in as it is", () => {
+  const s = snap(2.7);
+  const r = s.byId[ID];
+  lane(() => 0);
+  const kind = autoThrowType(s, r);
+  const P = leadPoint(s, r, kind);
+  const A = release(snap(2.7), kind).aim;
   const at = s.t;
   // Shut as he presses, half open by the time it leaves.
-  lane((to, type, q) => (type !== "bullet" ? 0 : q.t === at ? 0.8 : Math.max(0.1, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y))));
-  assert.equal(autoThrowType(s, r), "bullet");
-  assert.deepEqual(leadPoint(s, r, "bullet"), P);
-  const ti = release(s, "bullet");
+  lane((to, type, q) => (type !== kind ? 0 : q.t === at ? 0.8 : Math.max(0.1, 0.4 - 0.6 * Math.hypot(to.x - A.x, to.y - A.y))));
+  assert.equal(autoThrowType(s, r), kind);
+  assert.deepEqual(leadPoint(s, r, kind), P);
+  const ti = release(s, kind);
   assert.equal(ti.lane.shift, null);
   assert.equal(s.laneShut, undefined);
 });

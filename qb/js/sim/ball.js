@@ -319,7 +319,7 @@ export function launch(state, aim, typeKey, opts, rng) {
   };
   hold();
   const feel = throwFeel(state, opts.targetId);
-  const armScale = (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit, state.physics) : setArm(state.knobs, opts.platform, opts.hit, state.physics)) * feelArm(feel, typeKey, dist);
+  const armScale = (opts.pace ? 1 / opts.pace : 1) * (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit, state.physics) : setArm(state.knobs, opts.platform, opts.hit, state.physics)) * feelArm(feel, typeKey, dist);
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
   const catchZ = feelZ(feel, typeKey);

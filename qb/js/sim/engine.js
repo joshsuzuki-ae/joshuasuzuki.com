@@ -3898,7 +3898,7 @@ function throwTo(state, cmd) {
   const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
   const run = state.free && !flip && !ridesRoll(state) ? freeThrow(state, aim, typeKey) : null;
   if (run) state.throwInfo.run = run.info || {};
-  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip, run, ...(state.throwInfo.lane && state.throwInfo.lane.pace ? { pace: state.throwInfo.lane.pace } : null), ...(maxY != null ? { maxY } : cmd.id ? screenBand(state, cmd.id, aim) : null) }, state.rng);
   if (state.physics === 2) {
     state.throwInfo.windT = cmd.windT ?? state.t;
     state.throwInfo.dist = hypot(aim.x - qb.x, aim.y - qb.y);
@@ -4024,7 +4024,7 @@ export function leadPoint(state, r, typeKey) {
 // watching, tick after tick, where one defender will be.
 export const routeThrow = (state, r) => (state.physics === 2 ? pickThrow(state, r, 1.2 + SHIFT) : autoThrowType(state, r));
 export const routeLead = (state, r, typeKey) => plainLead(state, r, typeKey);
-const LANE_HOW = { lead: plainLead, arm: leadArm, moving: (state, r, type) => !!runFor(state, r, r, type) };
+const LANE_HOW = { lead: plainLead, arm: leadArm, ahead: (state, r, T) => predictRoute(r, T, state, { thrown: true }), moving: (state, r, type) => !!runFor(state, r, r, type) };
 function plainLead(state, r, typeKey) {
   if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
   const qb = state.qb;
