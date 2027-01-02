@@ -7,17 +7,27 @@ import { P, fkOf, toLocal, toWorld, handQ } from "../../skeleton.js";
 import { add, sub, mul, mad, mix, len, dist, norm, perp, qi, qm, qv, qa, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, lerp, wrap, smooth, damp } from "../../locomotion/math.js";
 import { STYLES } from "./styles.js";
-import { midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, layArm, clearBody } from "./body.js";
+import { midOf, hipYaw, chestYaw, sizeOf, lookAt, layHead, layClav, handOn, layArm, clearBody } from "./body.js";
 import { missDt } from "./follow.js";
 import { stepApart, apartOn } from "./apart.js";
+import { keepStep, layClear, trims } from "./apart-solid.js";
 import { createCatcher, start, apply, takeHeld, resetCatcher } from "./catcher.js";
 import { CONTEST, duelOn, foeOf, contestReach, joinDuel, partOf, closePart, joltAt, struck } from "./contest.js";
 
 const toward = (v, g, up, down = up) => clamp(g, v - down, v + up);
+const toward3 = (v, g, most) => { const d = dist(v, g); return d > most ? mix(v, g, most / d) : g; };
 const free = (I) => !I.eyes && !I.down && (!I.why || (I.why === "catch" && I.legs && !I.hands.press));
 const bez = (a, b, c, t) => { const u = 1 - t; return [0, 1, 2].map((i) => u * u * a[i] + 2 * u * t * b[i] + t * t * c[i]); };
 const dirLocal = (f, x, y, z = 0) => { const c = Math.cos(f.face), s = Math.sin(f.face); return [-x * s + y * c, z, x * c + y * s]; };
 const mirror = (v, i) => (i ? [-v[0], v[1], v[2]] : v);
+// A hand no nearer its shoulder than an arm can fold to. `or`: which way
+// out when it sits right on it.
+function unfolded(v, least, or) {
+  const n = len(v);
+  if (n >= least) return v;
+  const d = norm(mad(v, or, (least - n) * 0.8), or);
+  return mul(d, least);
+}
 
 // Whether this defender should go up for the pass now.
 export function wantsDuel(m, F, f) {
@@ -91,7 +101,7 @@ function plan(C, J, m, f, snap) {
   C.g.up = up; C.g.true = f.own; C.g.T = f.T; C.g.speed = I.speed;
   // Square up between the ball and the passer, nearer the ball the
   // further off it is.
-  const pull = lerp(0.45, 0.85, smooth(0.25, 0.8, far / k));
+  const pull = J.other ? lerp(0.7, 0.9, smooth(0.25, 0.8, far / k)) : lerp(0.45, 0.85, smooth(0.25, 0.8, far / k));
   const want = src + clamp(wrap(to - src), -2.6, 2.6) * pull * smooth(0.08, 0.3, far / k);
   let off = wrap(want - I.face);
   if (!snap && Math.abs(J.off) > 2.2 && Math.abs(off) > 1.8) off = J.off + wrap(off - J.off);
@@ -106,6 +116,8 @@ function plan(C, J, m, f, snap) {
   const hand = J.r ? J.r.hand : "";
   let two = hand === "both" || (!hand && far < 0.6 * k);
   if (two && far > (J.play === "pick" ? 1.6 : 1.3) * A + CONTEST.step * k) two = false;
+  // Round behind him at a run, only one hand gets there.
+  if (two && J.play !== "pick" && far > 0.2 * k && Math.abs(off) - most > 1.1) two = false;
   if (!snap && C.hands > 0.1) two = J.one < 0;
   const slack = two ? 0.35 : 0.7;
   const need = off - clamp(off, -slack * 0.6, slack * 0.6);
@@ -113,7 +125,9 @@ function plan(C, J, m, f, snap) {
   J.twist = clamp(need - J.turn, -0.95, 0.95);
   const chest = I.face + J.turn + J.twist;
   J.chest = chest;
-  const lat = -dx * Math.sin(chest) + dy * Math.cos(chest);
+  // The hips may lag the heading he was given.
+  const seen = chest - clamp(J.lag, -1.2, 1.2) * 0.6;
+  const lat = -dx * Math.sin(seen) + dy * Math.cos(seen);
   if (snap || C.hands <= 0.1) {
     if (two) J.one = -1;
     else {
@@ -139,8 +153,10 @@ function plan(C, J, m, f, snap) {
   const reach = A * (J.one < 0 ? 0.95 : 1.15) - 0.3 * A * Math.min(1, Math.max(0, Math.abs(up) - 0.5));
   const lack = clamp(far - reach, 0, CONTEST.step * Math.max(1, k)) * (1 - smooth(1.6, 2.4, far / k));
   let gx = far > 1e-3 ? (dx / far) * lack : 0, gy = far > 1e-3 ? (dy / far) * lack : 0;
+  // A second defender reaches from where he is.
+  if (J.D && J.D.n > 1 && J.D.foes[0].id !== m.id) gx = gy = 0;
   // Close enough to lay a hand on the other man, he leans in to him.
-  if (J.other && J.gap < 1.1 * k) {
+  if (J.other && J.gap < 1.4 * k) {
     const into = gx * J.nx + gy * J.ny, room = Math.max(0, J.gap - 0.6 * k) * 0.7;
     if (into > room) { gx -= J.nx * (into - room); gy -= J.ny * (into - room); }
   }
@@ -157,6 +173,7 @@ export function stepDueler(C, m, F, f, dt, cut) {
   if (C.mode) { stepApart(C, m, F, f, dt, cut); apply(C, m); }
 }
 
+const step = [0, 0];
 function going(C, J, m, F, f, dt, cut) {
   const D = J.D, I = m.intent, q = foeOf(D, m.id), snap = cut || J.fresh;
   J.r = q.r; J.play = q.r.play || D.play;
@@ -173,6 +190,7 @@ function going(C, J, m, F, f, dt, cut) {
   } else { J.other = ""; J.gap = 9; }
   J.age += dt;
   plan(C, J, m, f, snap);
+  if (trims(f)) { step[0] = J.gx; step[1] = J.gy; keepStep(C, m, F, f, step, q.x, q.y, left); J.gx = step[0]; J.gy = step[1]; }
   const k = Math.max(1, m.frame.k);
   const L = Math.min(CONTEST.lead, Math.max(0.14, J.span + 0.02));
   const quick = 1 - smooth(0.2, 0.4, L);
@@ -252,10 +270,16 @@ function finish(C, J, m, F, f, dt) {
   let tx = J.at[0] - I.x, ty = J.at[1] - I.y;
   const tn = Math.hypot(tx, ty) || 1;
   tx /= tn; ty /= tn;
-  let tz = -0.9;
-  if (sp > 0.5) { tx = lerp(tx, o[0] / sp, 0.6); ty = lerp(ty, o[1] / sp, 0.6); tz = clamp(o[2] / sp, -1, 0.5) - 0.35; }
+  // Mostly down, leaning the way the ball went off.
+  let tz = -1;
+  if (sp > 0.5) {
+    tx = lerp(tx, o[0] / sp, 0.5); ty = lerp(ty, o[1] / sp, 0.5);
+    tz = -1 + 0.4 * clamp(o[2] / sp, -1, 0.5);
+    const h = Math.hypot(tx, ty);
+    if (h > 0.6) { tx *= 0.6 / h; ty *= 0.6 / h; }
+  } else { tx *= 0.6; ty *= 0.6; }
   J.thru[0] = tx; J.thru[1] = ty; J.thru[2] = tz;
-  J.lunge = J.kind === "contest" && J.other ? clamp((J.gap - 1) * 0.6, 0, 0.25 * Math.max(1, m.frame.k)) : 0;
+  J.lunge = J.kind === "contest" && J.other ? clamp((J.gap - 0.95) * 0.5, 0, 0.2 * Math.max(1, m.frame.k)) : 0;
   J.px = C.ox; J.py = C.oy;
 }
 
@@ -318,7 +342,12 @@ export function poseDueler(C, m, F, f, dt) {
     let twist, hips, pitch, roll, sx, sy, sz;
     if (go || !J.posed) {
       let g = wrap(J.chest - m.frame.face - hip);
-      if (Math.abs(g) > 2.2) { if (!J.way) J.way = Math.sign(J.off) || 1; if (g * J.way < 0) g += J.way * 2 * Math.PI; } else J.way = Math.sign(g);
+      J.lag = wrap(g - wrap(J.chest - m.frame.face));
+      // Under way, the chest stays round the side it went.
+      if (Math.abs(g) > 2.2 || (!cut && C.posed && C.body > 0.3 && g * J.way < -1.3)) {
+        if (!J.way) J.way = Math.abs(J.off) > 0.8 ? Math.sign(J.off) : Math.sign(g) || 1;
+        if (g * J.way < 0) g += J.way * 2 * Math.PI;
+      } else J.way = Math.sign(g);
       hips = clamp(g - clamp(g, -0.95, 0.95), -0.6, 0.6);
       twist = clamp(g - hips, -1.05, 1.05);
       const ch = qa(UP, hip + hips + twist), r = qv(qi(ch), sub(ball, mid));
@@ -326,10 +355,10 @@ export function poseDueler(C, m, F, f, dt) {
       const near = 0.35 + 0.65 * C.lock;
       const over = Math.max(0, flat - (J.one < 0 ? 0.7 : 0.85) * A);
       const dx = flat > 1e-3 ? r[0] / flat : 0, dz = flat > 1e-3 ? r[2] / flat : 1;
-      const lean = clamp(over / A, 0, 0.9) * near;
+      const lean = clamp(over / A, 0, 0.8) * near;
       pitch = 0.1 + 0.5 * lean * dz + 0.45 * smooth(-0.4, -1.2, up) - 0.12 * smooth(0.3, 1, up);
       roll = 0.4 * lean * dx;
-      const sh = qv(ch, [dx * lean * 0.2, 0, dz * lean * 0.2]);
+      const sh = qv(ch, [dx * lean * 0.15, 0, dz * lean * 0.15]);
       sx = sh[0]; sz = sh[2];
       const tall = clamp(z.pelvis - fk.gp[4], 0, 0.12 * z.leg);
       sy = clamp((up - 0.2) * A * 0.5, -0.2 * z.leg, tall);
@@ -370,7 +399,7 @@ export function poseDueler(C, m, F, f, dt) {
     o.shift[0] += (sx - o.shift[0]) * e; o.shift[1] += (sy - o.shift[1]) * e; o.shift[2] += (sz - o.shift[2]) * e;
     o.lift = lift; o.knee = knee; o.w = w;
     C.posed = true;
-    layTrunk(sk, base, fk, o);
+    layClear(C, m, F, f, o, dt);
   } else C.posed = false;
 
   const ew = C.eyes * live;
@@ -387,14 +416,19 @@ export function poseDueler(C, m, F, f, dt) {
 
   const h = C.hands * live;
   if (h > 1e-3) hands(C, J, m, F, f, dt, ball, other, om, lift);
-  else { C.bend.b[0] = C.bend.b[1] = null; }
+  else { C.bend.b[0] = C.bend.b[1] = null; J.bw = 0; J.arm = null; }
 }
 
 // Within reach of the hands that go there.
 function reachTo(sk, c, one, size) {
   const z = sizeOf(sk), A = z.arm;
   const out = smooth(z.half * 0.8, z.half + 0.3 * A, Math.abs(c[0]));
-  c = clearBody(sk, [c[0], c[1], Math.max(c[2], lerp(z.front, -0.3 * A, out))], size, 0.8);
+  if (one >= 0) {
+    // One hand reaches further back beside him than two can.
+    const s = one ? -1 : 1, wide = z.wide + 0.15 * A, behind = smooth(z.front, -0.25 * A, c[2]) * (1 - smooth(0.1, 0.3, c[1]));
+    c = [s * lerp(s * c[0], Math.max(s * c[0], wide), behind), c[1], Math.max(c[2], -0.65 * A)];
+    c = mix(clearBody(sk, c, size, 0.8), c, smooth(z.wide, wide, s * c[0]) * behind);
+  } else c = clearBody(sk, [c[0], c[1], Math.max(c[2], lerp(z.front, -0.3 * A, out))], size, 0.8);
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 2; i++) {
     if (one >= 0 && one !== i) continue;
     const S = [(i ? -1 : 1) * z.half * 0.8, 0.02, 0.04], d = sub(c, S), n = len(d), max = A + (one >= 0 ? 0.16 : 0.12);
@@ -417,7 +451,7 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
     else {
       const cy = m.frame.face + chestYaw(fk);
       C.rel = qv(qa(UP, wrap(C.relYaw - cy)), C.rel);
-      C.rel = mix(C.rel, goal, damp(lerp(0.04, 0.008, C.lock), dt));
+      C.rel = toward3(C.rel, mix(C.rel, goal, damp(lerp(0.04, 0.008, C.lock), dt)), lerp(5, 9, C.lock) * dt);
     }
     C.relSet = true; C.relYaw = m.frame.face + chestYaw(fk);
     const G = C.rel, left = J.left;
@@ -441,19 +475,23 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
       J.set = true;
       const now = reachTo(sk, qv(inv, sub(ball, mid)), J.one, C.size);
       // The last frame in the air may have stopped just short of it.
-      J.c0 = C.relSet && J.posed ? mix(qv(inv, sub(J.hand, mid)), now, dist(qv(inv, sub(J.hand, mid)), now) < 0.35 ? 0.7 : 0) : now;
+      const was = qv(inv, sub(J.hand, mid));
+      J.c0 = C.relSet && J.posed ? toward3(was, mix(was, now, 0.7), 0.08) : now;
       J.face = m.frame.face + chestYaw(fk);
       C.rel = J.c0;
+      J.held = J.c0;
+      // How near his shoulder the hand met it.
+      J.room = J.one >= 0 ? dist(J.c0, qv(inv, sub(P(fk, sk.sides[J.one].arm.a), mid))) : 0;
     }
     const c0 = qv(qa(UP, clamp(wrap(J.face - (m.frame.face + chestYaw(fk))), -1, 1)), J.c0), t = C.t;
     const low = [sg * 0.3 * A, -0.75 * A, 0.45 * A];
     if (J.kind === "breakup") {
       // On through where the ball was, and down.
       const d = norm(qv(inv, dirLocal(m.frame, J.thru[0], J.thru[1], J.thru[2])), [0, -1, 0.3]);
-      const thru = reachTo(sk, mad(c0, d, 0.55 * A), J.one, C.size);
-      const end = [c0[0] * 0.5 + d[0] * 0.3 * A - sg * 0.1 * A, Math.min(c0[1] - 0.5 * A, -0.6 * A), Math.max(0.5 * A, c0[2] * 0.8)];
-      const x = clamp(t / 0.26, 0, 1);
-      r = bez(c0, mad(c0, sub(thru, c0), 1.3), end, 1 - (1 - x) * (1 - x));
+      const thru = reachTo(sk, mad(c0, d, 0.6 * A), J.one, C.size);
+      const end = [c0[0] * 0.5 + d[0] * 0.3 * A - sg * 0.15 * A, Math.min(c0[1] - 0.6 * A, -0.7 * A), Math.max(0.5 * A, c0[2] * 0.75)];
+      const x = clamp(t / 0.28, 0, 1);
+      r = bez(c0, mad(c0, sub(thru, c0), 1.1), end, 0.5 * x + 0.5 * (1 - (1 - x) * (1 - x)));
       curl = 0.15; chop = 1;
     } else if (J.kind === "contest") {
       // Knocked off the ball by the collision.
@@ -463,22 +501,35 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
     } else if (J.kind === "catch") {
       // A hand on it as the receiver rips it away.
       let on = c0;
-      if (other && other.grip.on > 0) on = reachTo(sk, qv(inv, sub(toLocal(m.frame, toWorld(other.frame, P(other.fk, 27))), mid)), J.one, C.size);
-      const held = mix(c0, on, smooth(0, 0.05, t));
+      if (other && other.grip.on > 0) {
+        on = reachTo(sk, qv(inv, sub(toLocal(m.frame, toWorld(other.frame, P(other.fk, 27))), mid)), J.one, C.size);
+        on = toward3(c0, on, 0.45 * A + 0.05);
+        // No further back beside him than he met it.
+        on = [on[0], on[1], Math.max(on[2], Math.min(c0[2], 0.3 * A))];
+      } else on = J.held;
+      J.held = m.cut || t <= 0 ? on : toward3(J.held, mix(J.held, on, damp(0.035, dt)), 4 * dt);
+      const held = mix(c0, J.held, smooth(0, 0.1, t));
       r = mix(held, low, smooth(CONTEST.fight - 0.04, CONTEST.fight + 0.2, t));
-      curl = 0.35; chop *= 0.5;
+      curl = lerp(0.05, 0.35, smooth(0, 0.1, t)); chop *= 1 - 0.5 * smooth(0, 0.12, t);
     } else {
       r = mix(c0, low, smooth(0.02, 0.3, t));
       curl = 0.25;
     }
-    if (J.kind !== "breakup" && !m.cut && t > 0) r = mix(C.rel, r, damp(0.02, dt));
+    if (J.one >= 0) {
+      const sh = qv(inv, sub(P(fk, sk.sides[J.one].arm.a), mid));
+      const least = lerp(Math.min(J.room, 0.55 * A), 0.55 * A, smooth(0, 0.15, t));
+      r = add(sh, unfolded(sub(r, sh), least, norm([sg * 0.4, -0.2, 0.9])));
+    }
+    if (J.kind !== "breakup" && !m.cut && t > 0) r = toward3(C.rel, mix(C.rel, r, damp(0.02, dt)), 6 * dt);
     C.rel = r;
     J.posed = true;
   }
   const c = add(mid, qv(lv, r));
   J.hand[0] = c[0]; J.hand[1] = c[1]; J.hand[2] = c[2];
   C.c = c; C.at = r;
-  C.bend.dt = dt; if (m.cut) C.bend.b[0] = C.bend.b[1] = null;
+  const after = C.mode !== "go";
+  // Past the touch an elbow swings round more slowly.
+  C.bend.dt = after ? dt * 0.6 : dt; if (m.cut) { C.bend.b[0] = C.bend.b[1] = null; J.arm = null; }
   const S = J.one >= 0 ? STYLES.high : C.S;
   const yaw = clamp(Math.atan2(r[0], Math.max(0.2, r[2])), -1.2, 1.2) * 0.6;
   const L = qm(lv, qm(qa(UP, yaw), qa(LEFT, -0.35 * smooth(0, 0.8, r[1] / A))));
@@ -492,7 +543,11 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
       if (across > 0) el = norm(mix(el, qv(lv, [s * 0.1, -0.9, 0.4]), across));
       if (chop > 0) {
         // Fingers on along the arm, palm down through the ball.
-        const arm = norm(sub(c, sh), FWD), side = qv(lv, [s, 0, 0]);
+        const to = sub(c, sh), side = qv(lv, [s, 0, 0]);
+        // Close to the shoulder that way is unsure, so lean forward and up.
+        let arm = norm(mad(to, qv(lv, [s * 0.3, 0.4, 0.85]), Math.max(0, 0.6 * A - len(to))), FWD);
+        if (after && J.arm) arm = norm(toward3(J.arm, arm, 9 * dt), arm);
+        J.arm = arm;
         const palmUp = norm(perp(add(mul(UP, 0.8), mul(side, 0.6)), arm), side);
         out = norm(mix(out, palmUp, chop), out); along = norm(mix(along, arm, chop), along);
         el = norm(mix(el, qv(lv, [s * 0.8, -0.5, -0.3]), chop * (1 - across)), el);
@@ -501,20 +556,29 @@ function hands(C, J, m, F, f, dt, ball, other, om, lift) {
       const n = dist(sh, H.wrist) / A;
       layClav(sk, pose, fk, i, (0.3 + 0.15 * across) * smooth(0.7, 1.05, n) * w, 0.22 * smooth(0.1, 0.7, r[1] / A) * w);
       layArm(sk, pose, fk, i, H.wrist, H.q, el, curl, w, via, C.bend);
-    } else if (J.brace * C.live > 1e-3 && om) {
+    } else if ((J.brace * C.live > 1e-3 || J.bw > 1e-3) && (om || J.bw > 1e-3)) {
       // The other hand on the receiver's body.
-      const d = sub(om, sh), flat = Math.hypot(d[0], d[2]) || 1;
-      const back = Math.min(flat, sizeOf(other.sk).wide + 0.04);
-      let T = [om[0] - (d[0] / flat) * back, om[1] - 0.12, om[2] - (d[2] / flat) * back];
-      const v = sub(T, sh), n = len(v);
-      const able = 1 - smooth(1.0, 1.35, n / A);
-      const rel = qv(inv, v), front = smooth(-0.35, 0.05, rel[2] / A) * (1 - smooth(0.5, 0.9, (-s * rel[0]) / A));
-      const bw = J.brace * C.live * able * front;
+      let want = 0;
+      if (om) {
+        const d = sub(om, sh), flat = Math.hypot(d[0], d[2]) || 1;
+        const back = Math.min(flat * 0.6, sizeOf(other.sk).wide + 0.04);
+        const v = sub([om[0] - (d[0] / flat) * back, om[1] - 0.12, om[2] - (d[2] / flat) * back], sh), n = len(v);
+        const able = 1 - smooth(1.0, 1.35, n / A);
+        const rel = qv(inv, v), way = qv(inv, d), front = smooth(-0.3, 0.1, way[2] / A) * (1 - smooth(0.3, 0.7, (-s * way[0]) / A));
+        want = J.brace * C.live * able * front;
+        // Once the ball is there it only lets go.
+        if (after && !m.cut && C.t > 0.05) want = Math.min(want, J.bw);
+        const goal = unfolded(n > A ? mul(rel, A / n) : rel, 0.6 * A, norm([s * 0.5, -0.3, 0.8]));
+        J.bt = m.cut || J.bw <= 1e-3 ? goal : toward3(J.bt, mix(J.bt, goal, damp(after ? 0.06 : 0.04, dt)), (after ? 2.5 : 4) * dt);
+      }
+      J.bw = m.cut ? want : toward(J.bw, want, dt / 0.16, dt / 0.2);
+      const bw = Math.min(J.bw, C.live);
       if (bw > 1e-3) {
-        const dir = norm(v, FWD);
-        if (n > A) T = mad(sh, dir, A);
-        const palm = norm([d[0], 0, d[2]], FWD), fing = norm(perp(add(UP, mul(dir, 0.5)), palm), UP);
-        layArm(sk, pose, fk, i, mad(T, fing, -0.06), handQ(sk.sides[i], fing, palm), norm(qv(lv, [s * 0.7, -0.7, -0.2])), 0.1, smooth(0, 1, bw), via, C.bend);
+        const v = qv(lv, J.bt), dir = norm(v, FWD), T = add(sh, v);
+        const palm = norm([v[0], 0, v[2]], FWD), fing = norm(perp(add(UP, mul(dir, 0.5)), palm), UP);
+        // Out by way of a point below and outside the shoulder.
+        const by = add(sh, qv(lv, [s * 0.25 * A + J.bt[0] * 0.5, -0.6 * A, J.bt[2] * 0.5 + 0.15 * A]));
+        layArm(sk, pose, fk, i, mad(T, fing, -0.06), handQ(sk.sides[i], fing, palm), norm(qv(lv, [s * 0.7, -0.7, -0.2])), 0.1, smooth(0, 1, bw), by, C.bend);
       } else C.bend.b[i] = null;
     } else C.bend.b[i] = null;
   }
