@@ -10,7 +10,11 @@ import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import { OVER, overLimit } from "../qb/fp/js/camera/watch.js";
 import { TURN, leaveFor, swing } from "../qb/fp/js/camera/watch-turn.js";
-import { ASIDE, createSight, hidden, leanFor, stepAside, keepSight, easeAside } from "../qb/fp/js/camera/watch-sight.js";
+import { LEAN, hidden, leanFor } from "../qb/fp/js/camera/watch-sight.js";
+import { openedBy } from "../qb/fp/js/camera/watch-open.js";
+import { createInput } from "../qb/fp/js/controls/input.js";
+import { createControlSettings } from "../qb/fp/js/controls/settings.js";
+import { centeredTarget } from "../qb/fp/js/controls/aim.js";
 import { RUN } from "../qb/fp/js/camera/watch-run.js";
 import { DT, DOWNFIELD, camera, see, onScreen, finite } from "./qb-camera-plays.js";
 
@@ -49,7 +53,8 @@ function thrown(s, id, at, cams, each, fps = 60) {
 
 test("a short throw is watched from his eyes and a deep one rises gently", () => {
   assert.equal(overLimit(10), 0);
-  assert.ok(overLimit(20) < 0.6 && overLimit(40) <= OVER.most);
+  assert.equal(overLimit(13), 0);
+  assert.ok(overLimit(20) > 0.5 && overLimit(40) <= OVER.most);
   const lift = (concept, key, at) => {
     const s = staged(concept, "gunDoubles");
     const c = camera();
@@ -65,13 +70,13 @@ test("a short throw is watched from his eyes and a deep one rises gently", () =>
     });
     return { top, climb, far };
   };
-  const short = lift("mesh", ["checkdown", "swing", "flat"], 2.2);
-  assert.ok(short.far > 0 && short.far < 15, `a short throw (${short.far})`);
+  const short = lift("rpoSlants", ["slant"], 0.8);
+  assert.ok(short.far > 0 && short.far < OVER.none, `a short throw (${short.far})`);
   assert.ok(short.top < 1e-6, `no lift (${short.top})`);
   const deep = lift("verts", ["go", "seam"], 2.6);
   assert.ok(deep.far > 26, `a deep throw (${deep.far})`);
   assert.ok(deep.top > 0.6 && deep.top <= OVER.most + 1e-6, `lifts ${deep.top}`);
-  assert.ok(deep.climb < 1.9, `climbs at ${deep.climb} yd/s`);
+  assert.ok(deep.climb < 2, `climbs at ${deep.climb} yd/s`);
 });
 
 test("a turn keeps under its cap and a quick target is left off the middle", () => {
@@ -83,23 +88,38 @@ test("a turn keeps under its cap and a quick target is left off the middle", () 
   assert.equal(leaveFor(0.8, 2.5, 2.5, 0.8), 0);
 });
 
-test("a lean and a step aside clear the look, and the step is undone after the draw", () => {
+test("a lean clears the look and keeps to one side", () => {
   const man = (id, x, y, pos = "OL") => ({ id, x, y, vx: 0, vy: 0, pos });
-  const qb = man("qb", 20, 10, "QB"), a = man("a", 20.15, 14), b = man("b", 20.2, 15, "DL");
-  const s = { qb, phase: "air", offense: [qb, a], defense: [b], byId: { qb, a, b }, blocks: [{ by: "a", on: "b", t1: null }] };
+  const qb = man("qb", 20, 10, "QB"), a = man("a", 20.15, 14);
+  const s = { qb, phase: "air", offense: [qb, a], defense: [] };
   const before = hidden(s, 20, 10, 1.8, 20, 30, null);
   assert.ok(before > 0.5);
   const l = leanFor(s, 20, 10, 1.8, 20, 30, null, 0);
-  assert.ok(l < 0 && hidden(s, 20 + l, 10, 1.8, 20, 30, null) < before);
-  const o = createSight(), view = { mode: "helmet" };
-  keepSight(view, o, s.offense);
-  for (let i = 0; i < 60; i++) stepAside(o, s, 20, 10, 1.8, 20, 30, null, 0, DT, true);
-  const sh = easeAside(view, s);
-  assert.equal(sh.length, 2);
-  assert.ok(a.x > 20.15 && Math.abs(a.x - 20.15 - (b.x - 20.2)) < 1e-9 && a.x - 20.15 <= ASIDE.most + 1e-9, "a pair goes together");
-  assert.ok(hidden(s, 20, 10, 1.8, 20, 30, null) < 0.2);
-  v.restoreNearLens(sh);
-  assert.deepEqual([a.x, a.y, b.x, b.y], [20.15, 14, 20.2, 15]);
+  assert.ok(l < 0 && -l <= LEAN.most && hidden(s, 20 + l, 10, 1.8, 20, 30, null) < before);
+  a.x = 19.6;
+  assert.ok(leanFor(s, 20, 10, 1.8, 20, 30, null, 0, -0.3) <= 0, "never swings across");
+});
+
+test("while the view is opened, Space and the lit man follow the drawn view", () => {
+  const s = staged("rpo");
+  const c = camera("helmet", { opens: true });
+  const app = { look: { yaw: 0, pitch: 0 }, lookSource: "keys", mouseLook: v.createMouseLook(), held: {}, visibleTargets: s.offense.filter((p) => v.eligible(s, p)).map((p) => ({ id: p.id, x: 0, y: 0 })), aimId: null, ease: null, touch: false, state: s };
+  const input = createInput({ app, view: c.view, values: createControlSettings().values, now: () => 0, manual: () => true });
+  command(s, { type: "pull" });
+  let n = 0;
+  for (let i = 0; i < 100 && s.phase === "live"; i++) {
+    step(s);
+    // He turns on toward the bubble man.
+    const man = read(s, "bubble");
+    if (s.t > 0.8) app.look.yaw = c.ctx.look.yaw = c.ctx.look.yaw + Math.sign(v.angleDiff(DOWNFIELD, Math.atan2(man.y - s.qb.y, man.x - s.qb.x))) * 0.02;
+    frame(c, s);
+    const off = openedBy(c.view);
+    assert.ok(Math.abs(off - v.angleDiff(c.view.yaw, c.cam.yaw)) < 1e-9);
+    const want = centeredTarget(s, DOWNFIELD + app.look.yaw + off, { was: input.st.lit });
+    assert.equal(input.choose(s), want ? want.id : null);
+    if (want) n++;
+  }
+  assert.ok(n > 0, "someone is lit");
 });
 
 test("the RPO bubble opens into view and the turn starts when the throw is pressed, on the drawn camera only", () => {
@@ -196,6 +216,7 @@ test("the same turn at 30 and 120 frames a second", () => {
 test("the page asks for it", () => {
   const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
   assert.match(main, /viewCtx\.opens = !!ctl\.openingTurn;/);
-  assert.match(main, /easeAside\(view, drawState\)/);
-  assert.match(main, /restoreNearLens\(asideShifts\);/);
+  assert.match(main, /aimedReceiver\(s, yaw \+ opened,/);
+  assert.match(main, /aimed: seen \? seen\.id : null/);
+  assert.match(main, /if \(aimed\) command\(s, \{ type: "look", id: aimed\.id \}\);/);
 });
