@@ -2,6 +2,7 @@
 // Read only.
 import { replayed, tackleAt } from "../../../sim-read.js";
 import { sat } from "../../math.js";
+import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
 const shows = new WeakMap();
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
@@ -11,7 +12,7 @@ export function createStage(spec) {
   const rush = () => (b && b.rush) || null;
   const s0 = a && b ? stateOf(spec) : null;
   const S = s0 && s0.screen && typeof s0.screen === "object" && !s0.screen.option ? s0.screen : null;
-    const mine = { x: 0, y: 0, t: 0 };
+  const mine = { x: 0, y: 0, t: 0 };
   return {
     // How crowded the picture is on each side of the pair by the blocker's
     // teammates, looking along (fx, fy): [left, right] in `o`. A free
@@ -37,6 +38,20 @@ export function createStage(spec) {
       }
       return o;
     },
+    // The side, +1 left looking along (fx, fy), from which a spare
+    // lineman close by is likely to come and help, or 0.
+    spare(fx, fy) {
+      const s = stateOf(spec);
+      if (!s || !a || !b || !s.pocket || !Array.isArray(s.offense) || replayed(s)) return 0;
+      let best = 2.2, side = 0;
+      for (const p of s.offense) {
+        const k = p && p !== a && p.block;
+        if (!k || p.pos !== "OL" || !k.help || k.rusherId || k.role === "out" || (k.dbl && k.dbl !== b.id)) continue;
+        const dx = (p.x - a.x) / scale, dy = (p.y - a.y) / scale, d = k.dbl === b.id ? 0 : hypot2(dx, dy);
+        if (d < best) { best = d; side = -dx * fy + dy * fx > 0 ? 1 : -1; }
+      }
+      return side;
+    },
     // Tells other reps which way across the picture this rusher is shown.
     tell(x, y) {
       const s = stateOf(spec);
@@ -57,7 +72,7 @@ export function createStage(spec) {
     brief: !!S,
     // Whether the blocker means to let his rusher through, so that coming
     // free is no win.
-    yields: !!S && (!Array.isArray(S.ol) || S.ol.includes(a.id)),
+    yields: !!S && Array.isArray(S.ol) && S.ol.includes(a.id),
     // Whether the ball is in the air or caught and nobody is going down.
     thrown() { const s = stateOf(spec); return !!s && (s.phase === "air" || s.phase === "yac") && !tackleAt(s); },
   };

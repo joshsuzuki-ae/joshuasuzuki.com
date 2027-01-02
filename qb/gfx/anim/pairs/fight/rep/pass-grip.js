@@ -5,6 +5,7 @@ import { SIDES, handFrame } from "../../rig.js";
 import { setArm } from "../../poser.js";
 import * as T from "../../scratch.js";
 import { dot, len, norm, clamp, lerp, sat, smooth, wrap, qm, slerp } from "../../math.js";
+import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { onShell, AZ_LO, AZ_HI, EL_LO, EL_HI } from "./pass-shell.js";
 
 const DT = 1 / 60, UP = [0, 0, 1];
@@ -29,7 +30,7 @@ const CEN = [[0.14, 0.237, 0.056], [-0.14, 0.237, 0.056]];
 const LIFT = 0.02;
 
 // Places a grip falls back to when its own is out of reach.
-const NEAR = [[-0.5, -0.2], [0, -0.3], [0.3, 0.2], [0.7, 0.5], [1.1, 0.6], [0.6, -0.4], [1.5, 0.4], [0.2, 0.8], [1.0, 1.1], [2.0, 0.5]];
+const NEAR = [[-0.8, -0.2], [-0.5, 0.2], [-0.4, -0.5], [0, -0.3], [0.3, 0.2], [0.7, 0.5], [1.1, 0.6], [0.6, -0.4], [1.5, 0.4], [0.4, 0.7], [1.3, 0.75], [1.9, 0.5]];
 const far = (a, b) => len(T.subTo(D0, a, b));
 
 // The grip on O's side `sg` nearest (az, el) that a shoulder at `so` reaches.
@@ -42,7 +43,7 @@ function reachFor(O, sg, az, el, so, most, least, h) {
     for (let i = -1; i < NEAR.length; i++) {
       const ca = i < 0 ? h.ta : NEAR[i][0], ce = i < 0 ? h.te : NEAR[i][1];
       const dc = far(onShell(P1, null, O, sg, ca, ce, LIFT), so);
-      const cost = Math.max(0, dc - most * 0.95) * 12 + Math.hypot(ca - az, ce - el) * 0.25 + (i < 0 ? -0.08 : 0);
+      const cost = Math.max(0, dc - most * 0.95) * 12 + hypot2(ca - az, ce - el) * 0.25 + (i < 0 ? -0.08 : 0);
       if (cost < best) { best = cost; ba = ca; be = ce; }
     }
     if (h.pull.x < 0.05 || !h.sp) { h.ta = ba; h.te = be; } else { h.ta += (ba - h.ta) * 0.15; h.te += (be - h.te) * 0.15; }
@@ -81,7 +82,7 @@ const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
 export function placeGrip(m, o, h, fw, lat, rest, M) {
   T.rewind();
   const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
-  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.98 + 0.07 * k, most = full * 0.84 + 0.07 * k;
+  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.93 + 0.07 * k, most = full * 0.84 + 0.07 * k;
   if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
   const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
   const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));

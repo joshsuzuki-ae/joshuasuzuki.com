@@ -31,7 +31,7 @@ const N = CH.n;
 // How stiffly each channel follows. The blocker answers a touch later.
 const STIFF = new Float64Array(N).fill(24);
 STIFF[CH.ang] = 17; STIFF[CH.sway] = 16; STIFF[CH.surge] = 13; STIFF[CH.gap] = 20; STIFF[CH.slip] = 14;
-for (const c of BODY) { STIFF[CH["a" + c]] = c === "hip" ? 16 : 16; STIFF[CH["b" + c]] = c === "hip" ? 16 : 19; }
+for (const c of BODY) { STIFF[CH["a" + c]] = 16; STIFF[CH["b" + c]] = c === "hip" ? 16 : 19; }
 STIFF[CH.anod] = 14; STIFF[CH.bnod] = 14;
 
 // One beat: `hold` seconds, then the channels named.
@@ -100,8 +100,8 @@ export const EXCHANGES = {
   ],
   // The blocker snaps him down and forward; the rusher comes up fighting.
   snap: [
-    beat(0.26, { by: 0, ang: 0.1, sway: 0.08, surge: -0.08, gap: -0.02, a: [-0.04, -0.06, 0.35, 0.24, 0.1, 0.06], b: [0.26, -0.1, 0.35, -0.28, -0.2, 0.03], ao: [0.5, 0.5, 0.9, 0.7], ai: [0.3, 0.5, 0.7, -0.6], bo: [0.2, -0.4, 0.6], bi: [0.3, -0.4, 0.6] }),
-    beat(0.26, { ang: 0.2, sway: -0.1, surge: -0.12, gap: -0.05, hit: ["bo", "rip"], b: [-0.08, 0.08, -0.2, 0.22, 0.2, 0.05], a: [-0.16, 0.07, -0.25, -0.24, 0.2, -0.05], bo: [0.3, 0.4, 0.7, -0.6], bi: [0, 0.4, 0.5], ao: [0.4, -0.1, 0.8], ai: [0.3, 0, 0.6] }),
+    beat(0.26, { by: 0, ang: 0.1, sway: 0.08, surge: -0.08, gap: -0.02, a: [0.06, -0.08, 0.3, 0.24, 0.1, 0.06], b: [0.22, -0.1, 0.3, 0.1, -0.2, 0.03], ao: [0.5, 0.5, 0.9, 0.7], ai: [0.3, 0.5, 0.7, -0.6], bo: [0.2, -0.4, 0.6], bi: [0.3, -0.4, 0.6] }),
+    beat(0.26, { ang: 0.2, sway: -0.1, surge: -0.12, gap: -0.05, hit: ["bo", "rip"], b: [0.02, 0.08, -0.2, 0.1, 0.2, 0.05], a: [-0.14, 0.07, -0.25, -0.22, 0.2, -0.05], bo: [0.3, 0.4, 0.7, -0.6], bi: [0, 0.4, 0.5], ao: [0.4, -0.1, 0.8], ai: [0.3, 0, 0.6] }),
     beat(0.16, { by: 0, ang: -0.06, surge: 0.04, a: [0.1, -0.05, 0.1, 0.08], b: [0, 0, 0.05, 0.05], ao: [0, 0.1, 0.3] }),
   ],
 };
@@ -142,7 +142,7 @@ export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
       api.by = B.by;
       onBeat(B, name, fresh); fresh = false;
     }
-        for (let c = 0; c < N; c++) {
+    for (let c = 0; c < N; c++) {
       const w = STIFF[c], goal = g[c] * amp;
       v[c] += ((goal - x[c]) * w * w - 1.6 * w * v[c]) * DT;
       x[c] += v[c] * DT;
