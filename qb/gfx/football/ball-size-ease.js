@@ -13,9 +13,14 @@ const even = (t) => { const u = clamp(t); return 0.4 * u + 0.6 * u * u * (3 - 2 
 // ------------------------------------------------------------------- snap
 
 // Size of a long snap coming at the eye, `k` (0..1) of the way from the
-// center to the hands. The change is spread evenly over the whole flight,
-// so on screen the ball grows steadily all the way in.
-export const snapSize = (from, held, k) => between(from, held, even(k));
+// center to the hands. It keeps nearly all its size on the way and takes
+// up the held size over the last stretch, where it grows fastest on
+// screen, so that growth is spread more evenly. A large change starts
+// sooner, which bounds how much it changes in one frame.
+export function snapSize(from, held, k) {
+  const late = clamp(0.9 / Math.max(1e-6, Math.abs(Math.log(held / from))), 1, 5);
+  return between(from, held, Math.pow(clamp(k), late));
+}
 
 // ---------------------------------------------------------------- handoff
 
