@@ -265,9 +265,9 @@ export default function create() {
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
     if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; return; }
-    const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.07 : 0.12) : o.guessed ? 0.12 : 0.2;
+    const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 : 0.12) : o.guessed ? 0.12 : 0.2;
     spring(o.ox, gx, half, dt); spring(o.oy, gy, half, dt);
-    const sv = hyp(o.ox.v, o.oy.v), cap = (o.M.on ? 2.8 : 1.8) * k;
+    const sv = hyp(o.ox.v, o.oy.v), cap = (o.M.on ? 2.4 : 1.8) * k;
     if (sv > cap) { o.ox.v *= cap / sv; o.oy.v *= cap / sv; }
   }
 
@@ -493,6 +493,7 @@ export default function create() {
     const fc = Math.cos(m.frame.face), fs = Math.sin(m.frame.face), g0 = fk.gp;
     const mx = (g0[24] + g0[54]) / 2, mz = (g0[26] + g0[56]) / 2, bx = mz * fc - mx * fs, by = mz * fs + mx * fc;
     const dbl = mode === DOUBLE, duo = dbl && o.on && o.M.on && !!R.foe;
+    const duoW = clamp(go(o.M.w, duo ? 1 : 0, 0.1, dt, fresh), 0, 1);
 
     // Room ahead and bodies beside him.
     let room = OPEN, crowd = 0, gx = 0, gy = 0;
@@ -650,7 +651,7 @@ export default function create() {
     const have = leanOf(sk, fk, yaw);
     const TK = m.took && m.took.kind, edit = !m.cut && m.owned > 0 && m.over && TK !== "space" && TK !== "set" ? m.mix : 0;
     const under = go(o.under, edit, 0.05, dt, fresh);
-    const full = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, duo ? 0.95 : (dbl && !o.guessed) || mode === PULL ? 0.8 : 0.65);
+    const full = clamp((o.lean.x - have - 0.25 * under) * 1.15, 0, lerp((dbl && !o.guessed) || mode === PULL ? 0.8 : 0.65, 0.95, duoW));
     let more = full;
     if (more > 0 && room < OPEN) {
       const sx = Math.sin(yaw), sz = Math.cos(yaw), tilt = have + B.rest;
@@ -676,7 +677,7 @@ export default function create() {
     C.sink = Math.max(0, (o.sink.x + sit) * (1 - 0.3 * tight) - 0.08 * under) * (0.25 + 0.75 * smooth(0.72, 0.9, g0[4] / B.stand));
     C.bank = o.bank.x * calm; C.beat = beat;
     C.rock = (0.035 + 0.03 * o.heavy) * (1 + 0.3 * o.j3) * calm; C.twist = (0.05 + 0.05 * o.heavy) * calm;
-    const more1 = go(o.M.aim, duo ? clamp(o.M.want, -0.7, 0.7) - o.aim.x : 0, duo ? 0.05 : 0.12, dt, fresh);
+    const more1 = go(o.M.aim, duo ? clamp(o.M.want, -0.7, 0.7) - o.aim.x : 0, duo ? 0.07 : 0.15, dt, fresh);
     C.aim = (o.aim.x + more1) * (1 - under) * (0.5 + 0.5 * calm); C.look = o.look.x * (1 - under); C.nod = o.nod.x;
     C.pump = o.pump.x * smooth(1.5, 4, v) * (1 - 0.5 * smooth(7, 10, v));
     C.wide = 0.06 + 0.08 * o.heavy;
@@ -726,11 +727,6 @@ export default function create() {
       o.placed = true;
       go(o.hx, left * far, 0.04, dt, jump); go(o.hz, ahead * far, 0.04, dt, jump); go(o.hy, cz, 0.06, dt, jump);
       go(o.lat, (duo ? 0.16 : dbl ? 0.1 : 0.16) * o.u, 0.08, dt, jump);
-      if (duo) {
-        // Stood round the defender's side, he reaches further across.
-        const l1 = clamp(((rx - mx) * Math.cos(yaw) - (rz - mz) * Math.sin(yaw)) / rl, -0.9, 0.9), a1 = Math.max(0.5, ((rx - mx) * Math.sin(yaw) + (rz - mz) * Math.cos(yaw)) / rl), n1 = hyp(a1, l1);
-        go(o.hx, (l1 / n1) * far, 0.04, dt, jump); go(o.hz, (a1 / n1) * far, 0.04, dt, jump);
-      }
     }
     const cy = Math.cos(yaw), sy = Math.sin(yaw), hl = hyp(o.hx.x, o.hz.x) || 1;
     const rx = mx + o.hx.x * cy + o.hz.x * sy, rz = mz - o.hx.x * sy + o.hz.x * cy;
@@ -772,9 +768,9 @@ export default function create() {
       Hd.wx = rx + nz * lat; Hd.wz = rz - nx * lat; Hd.wy = o.hy.x;
       Hd.k = clamp(o.hands[i].k.x, 0, 1) * ease(o.arms);
       Hd.py = py; Hd.pz = pz;
-      if (duo) {
+      if (duoW > 0.001) {
         // The outside hand works over the defender's shoulder, in view.
-        const inner = sg === o.inner, on1 = o.u * fit, fw = inner ? 0 : 0.1 * on1;
+        const inner = sg === o.inner, on1 = o.u * fit * duoW, fw = inner ? 0 : 0.1 * on1;
         Hd.wx += nx * fw; Hd.wz += nz * fw; Hd.wy += ((inner ? 0 : 0.12) + mateHand(o.M.T, i, inner)) * on1;
       }
     }

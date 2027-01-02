@@ -3,7 +3,7 @@
 import { TANDEM, createTandem, tandemAt, tandemSeed, tandemTurn } from "../../pairs/runblock/fight/tandem.js";
 import { clamp, lerp } from "../../locomotion/math.js";
 
-export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: false, want: 0, aim: { x: 0, v: 0 } });
+export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: false, want: 0, aim: { x: 0, v: 0 }, w: { x: 0, v: 0 } });
 
 // Reads this moment's turn for the double on defender `id`.
 export function mateTurn(M, id, t) {

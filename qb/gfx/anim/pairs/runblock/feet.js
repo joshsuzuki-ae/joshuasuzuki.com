@@ -136,7 +136,7 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
         if (f.t >= 1) { f.x = x = f.tx; f.y = y = f.ty; f.z0 = 0; f.rest = 0; z = floor; st.landed = f.S.i; }
       } else { f.rest += DT; if (f.z0 > 1e-3) { f.z0 *= 0.8; z += f.z0; } }
       // Never left further behind than a leg reaches.
-      const lim = (o.drag || 0.7) * k + (o.held ? 0.08 : 0.3) * run * k, dx = x - bx, dy = y - by, d = hypot2(dx, dy);
+      const lim = (o.drag || 0.7) * k + (o.held ? 0.2 : 0.3) * run * k, dx = x - bx, dy = y - by, d = hypot2(dx, dy);
       if (d > lim) { x = bx + (dx / d) * lim; y = by + (dy / d) * lim; if (f.t >= 1) { f.x = x; f.y = y; } }
       f.gx = x; f.gy = y;
       const behind = (bx - x) * Math.cos(f.yaw) + (by - y) * Math.sin(f.yaw);

@@ -245,7 +245,7 @@ export function runBlock(spec) {
   const D2 = createTandem(), dseed = tandemSeed(sim ? sim.b.id : String(spec.seed));
   // Pairs the quarterback watches from behind work harder across his view.
   const watched = firesOut(s0) || picked || (s0 && screenOf(s0)) ? 1.25 : 1;
-  const trades = watched * (name === "stalk" ? 0.6 : line ? 1 : 0.9);
+  const trades = watched * (name === "stalk" ? 0.4 : line ? 1 : 0.8);
   // The hand nearer the other man holds on; the far one works.
   const lockOf = () => (lev > 0 ? 1 : 0);
   // One hand of each man grips on the outline the quarterback sees: the
@@ -808,7 +808,7 @@ export function runBlock(spec) {
       }
       if (!out) o.churn = sat((m.k ? T.churnB : T.churn) * (1 - 0.6 * ease) + ((V[SURGE] > 0.05) === !m.k ? 0.3 : 0));
       o.heel = out ? 0 : (m.k ? 0.06 : 0.12) + 0.12 * sat(m.go);
-      o.tempo = m.tempo; o.drag = out ? lerp(0.7, 0.8, ramp(ot, 0, 0.3)) : 0.7; o.held = !out; o.work = work;
+      o.tempo = m.tempo; o.drag = out ? lerp(0.74, 0.8, ramp(ot, 0, 0.3)) : lerp(0.74, 0.7, work); o.held = !out; o.work = work;
       const feet = m.feet.update(g.pos[0], g.pos[1], vel[0], vel[1], m.base, o);
       if (m.feet.landed >= 0) m.bob.v = Math.max(-1 - work, m.bob.v - 0.7 - 0.8 * work);
       let drop = 0, fit = 0;
