@@ -4,7 +4,7 @@
 // picks open grass off his blocks. screen-play.js does the stepping.
 
 import { clamp, lerp } from "./geom.js";
-import { hypot, sin, cos, atan2 } from "./math.js";
+import { sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
 import { gapOf } from "./solid-read.js";
 
@@ -19,6 +19,7 @@ export const SCREEN_SPACE = {
   // Yards beside the quarterback's line he passes at, and in front of him
   // when he starts on the far side.
   clear: { by: 1.6, rise: 1.5, front: 0.9, past: 3.2 },
+  byQb: 1.8, // yards beside the quarterback's line a back coming up to block passes at
   lift: 1.6, // yards past the line a tight end gets before he works inside
   bump: 2.2, // yards within which a blocker takes the free man in his way
 
@@ -35,7 +36,9 @@ export const SCREEN_SPACE = {
   behind: 3, // cost of a man already behind the ball
   lead: 0.5, // seconds ahead of the ball that threats are judged
   rest: 0.6, // seconds after a missed block before he goes for that man again
-  replan: 0.1,
+  replan: 0.15,
+  dwell: 0.5, // seconds he stays on a man he has just taken
+  trade: 1.5, // yards two blockers save between them before they trade men
 
   // Lanes, in yards outside the expected catch: the convoy from the tackle
   // in, and spare escorts.
@@ -49,13 +52,12 @@ export const SCREEN_SPACE = {
   far: 9, // yards from the carrier beyond which a spare blocker trails at a jog
   jog: 3.6,
 
-  // Closing on a man: yards off his middle, on the ball's side; how far
-  // round the carrier a blocker goes.
+  // Closing on a man: yards off his middle, on the ball's side.
   shoulder: 0.7,
-  round: 1.5,
 
   // A held pair works off the carrier's path.
-  seal: 1.6, // yd/s sideways
+  seal: 2.2, // yd/s sideways
+  sealGive: 1.5, // and upfield when he is right on them
   sealIn: 2.6, // yards from that path within which it does
   sealKeep: 0.6, // share of the fight toward the ball left
 
@@ -67,24 +69,37 @@ export const SCREEN_SPACE = {
   body: 1.15, // yards he wants from a teammate or a held man
   bodyCost: 6,
   foe: 2.6, // and from a free defender
-  foeCost: 4,
+  foeCost: { rb: 3, te: 4, bubble: 2, other: 4 },
   turnCost: 2.2, // per radian off upfield
   stayCost: 1.0, // per radian off the way he has
+  stayFor: 0.5, // seconds a cut holds before he cuts back
   wishCost: 0.8, // per radian off the engine's own heading
   out: { rb: 0.25, te: 0.1, bubble: 0.05, other: 0.1 }, // radians outside he leans out of the catch
   outFor: 1.6,
   edge: 2.5,
   swing: 3.2, // radians a second his chosen way moves
-  dodge: 0.5, // share of his gathering left while he has open grass to go to
+  dodge: { rb: 0.5, te: 0.5, bubble: 0.85, other: 0.5 }, // share of his gathering left while he has open grass to go to
 
-  // Winning back what giving way costs.
-  odds: { rb: 1, te: 1, bubble: 1, other: 1 },
-  carry: { rb: 0, te: 0, bubble: 0, other: 0 },
-  pursue: { rb: 0, te: 0, bubble: 0, other: 0 },
+  // Pursuit: chasers running the same way take lanes of their own.
+  apart: 2.2, // yards from another chaser within which he moves off
+  apartBy: 2.0, // and how far across that bends his aim
+  pairApart: 2.0, // yards two held pairs keep between their defenders
+  pairPush: 1.2,
+  slip: 3.0, // yd/s a chaser held up behind a body works round it at
+  slipAfter: 0.25, // seconds held up before he does
+  slipFor: 0.6,
+
+  settle: 8, // yd/s per second a lineman changes pace at in a hold
+
+  // Balance against the game without solid bodies: scale on the chance a
+  // block is won, and more of their top speed for the pursuit.
+  odds: { rb: 1.1, te: 1.05, bubble: 1, other: 1 },
+  pursue: { rb: 0, te: 0, bubble: 0.04, other: 0 },
   sooner: { rb: 0.1, te: 0.05 }, // seconds earlier the line releases
 };
 
 const G = SCREEN_SPACE;
+const len = (x, y) => Math.sqrt(x * x + y * y);
 export const spaced = (state) => !!state.solid && G.on && !!state.screen && !!state.screen.space;
 
 const inside = (x, pad = 1.5) => clamp(x, pad, FIELD_WIDTH - pad);
@@ -94,7 +109,7 @@ export function planSpace(state, target) {
   const sc = state.screen;
   if (!state.solid || !G.on) return;
   const route = target.route;
-  sc.space = { x: 0, y: 0, at: -1 };
+  sc.space = { x: 0, y: 0, at: -1, stage: -1, n: 0 };
   if (sc.kind === "rb" && route.pts.length === 2) {
     const W = G.wide;
     const side = sc.side;
@@ -135,7 +150,7 @@ export function clearAim(route, i, x, y, out) {
   if (c.front ? left <= 0 : up <= 0) return out;
   // Through the clearing spot and a little on, easing back to his own aim.
   const wp = route.pts[0];
-  const l = hypot(wp.x - c.x, wp.y - c.y) || 1;
+  const l = len(wp.x - c.x, wp.y - c.y) || 1;
   const ax = c.x + ((wp.x - c.x) / l) * 0.8;
   const ay = c.y + ((wp.y - c.y) / l) * 0.8;
   const w = c.front ? clamp(left / 2, 0, 1) : clamp(Math.min(up, Math.max(left, 0) + 0.6) / 0.9, 0, 1);
@@ -151,22 +166,31 @@ const segGap = (ax, ay, bx, by, px, py) => {
   const dy = by - ay;
   const l2 = dx * dx + dy * dy || 1e-6;
   const t = clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1);
-  return hypot(ax + dx * t - px, ay + dy * t - py);
+  return len(ax + dx * t - px, ay + dy * t - py);
 };
 const turnOf = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
 const crosses = (a, b, c, d) => turnOf(a.x, a.y, b.x, b.y, c.x, c.y) * turnOf(a.x, a.y, b.x, b.y, d.x, d.y) < 0 && turnOf(c.x, c.y, d.x, d.y, a.x, a.y) * turnOf(c.x, c.y, d.x, d.y, b.x, b.y) < 0;
 
 // Where the ball will be when blocks matter.
-function ballSoon(state, focus, carrier) {
+const SOON = { x: 0, y: 0 };
+function ballSoon(state, carrier) {
   const sc = state.screen;
-  if (carrier) return { x: carrier.x + carrier.vx * G.lead, y: carrier.y + Math.max(2, carrier.vy) * G.lead };
-  if (state.phase === "air" && state.ball.target) return { x: state.ball.target.x, y: state.ball.target.y + 1.5 };
-  return { x: sc.space.x, y: sc.space.y + 1.5 };
+  if (carrier) {
+    SOON.x = carrier.x + carrier.vx * G.lead;
+    SOON.y = carrier.y + Math.max(2, carrier.vy) * G.lead;
+  } else if (state.phase === "air" && state.ball.target) {
+    SOON.x = state.ball.target.x;
+    SOON.y = state.ball.target.y + 1.5;
+  } else {
+    SOON.x = sc.space.x;
+    SOON.y = sc.space.y + 1.5;
+  }
+  return SOON;
 }
 
 // Fills `plan` (blocker id -> defender) for the free blockers. `threats`:
 // [{ d, toBall }]; `taken`: ids already held.
-export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
+export function planBlocks(state, free, threats, taken, plan, carrier) {
   const sc = state.screen;
   const S = sc.space;
   const thrown = state.ball.state !== "held";
@@ -185,7 +209,7 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
   S.at = state.t + G.replan;
   S.stage = stage;
   S.n = free.length;
-  const at = ballSoon(state, focus, carrier);
+  const at = ballSoon(state, carrier);
   const side = sc.side;
   const costOf = (b, d) => {
     const sb = b.screenBlock;
@@ -193,11 +217,9 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     const kept = sb.after === d.id;
     if (sb.missedAt > state.t - G.rest && sb.missed === d.id) return Infinity;
     if (sb.last === d.id && sb.offAt > state.t - 1.5) return Infinity;
-    const g = hypot(d.x + (at.x - d.x) * 0.25 - b.x, d.y + (at.y - d.y) * 0.25 - b.y);
+    const g = len(d.x + (at.x - d.x) * 0.25 - b.x, d.y + (at.y - d.y) * 0.25 - b.y);
     if (g > G.range + (kept ? 2 : 0)) return Infinity;
     let cost = g - (kept ? (carrier ? G.keep : G.keepPre) : 0);
-    // The man right in front of him comes first.
-    if (carrier && g < G.bump) cost -= 4;
     if (!carrier) {
       if (!ol) {
         // A receiver takes the man over him and keeps his width.
@@ -210,12 +232,12 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
         const n = Math.min(Math.max(0, sc.ol.indexOf(b.id)), G.lanes.length - 1);
         cost += G.lane * Math.abs(d.x - (at.x + side * G.lanes[n]));
       }
-    } else if (carrier) {
-      const danger = hypot(d.x - at.x, d.y - at.y);
+    } else {
+      const danger = len(d.x - at.x, d.y - at.y);
       // A man he can't get to before the ball does.
       if (g > danger + 3) cost += (g - danger - 3) * G.hopeless;
       if (segGap(b.x, b.y, d.x, d.y, carrier.x + carrier.vx * 0.4, carrier.y + carrier.vy * 0.4) < 1.3) cost += G.across;
-      if (cost > G.range) return Infinity;
+      if (cost > G.range + (kept ? 3 : 0)) return Infinity;
     }
     return cost;
   };
@@ -226,33 +248,21 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     got.push({ b, d });
   };
   const open = threats.filter((t) => !taken.has(t.d.id) && !(t.d.down > 0)).map((t) => t.d);
-  if (!thrown) {
-    // Before the throw receivers pair off with the men over them, nearest first.
-    const pairs = [];
-    for (const b of free) {
-      if (b.pos === "OL") continue;
-      for (const d of open) {
-        const cost = costOf(b, d);
-        if (cost < Infinity) pairs.push({ b, d, cost: cost + 0.15 * hypot(d.x - at.x, d.y - at.y) });
-      }
-    }
-    pairs.sort((p, q) => p.cost - q.cost);
-    for (const p of pairs) if (!plan.has(p.b.id) && !taken.has(p.d.id)) take(p.b, p.d);
-  }
-  // Then the most dangerous men first, each to the blocker best placed.
-  const order = open.filter((d) => !taken.has(d.id)).map((d) => {
-    let w = hypot(d.x - at.x, d.y - at.y);
-    if (carrier && d.y < carrier.y - 1.5) w += G.behind;
-    if (free.some((b) => b.screenBlock.after === d.id)) w -= 1.5;
-    return { d, w };
-  }).sort((p, q) => p.w - q.w);
+  const gap = (b, d) => len(d.x - b.x, d.y - b.y);
+  // A man right in front of a blocker after the catch is his.
   if (carrier) {
     for (const b of free) {
+      const sb = b.screenBlock;
+      const had = sb.after ? state.byId[sb.after] : null;
+      if (had && gap(b, had) < G.bump + 1.5 && open.includes(had) && !taken.has(had.id) && costOf(b, had) < Infinity) {
+        take(b, had);
+        continue;
+      }
       let best = null;
       let bd = G.bump;
-      for (const { d } of order) {
+      for (const d of open) {
         if (taken.has(d.id) || d.y < carrier.y - 1.5) continue;
-        const g = hypot(d.x - b.x, d.y - b.y);
+        const g = gap(b, d);
         if (g < bd && costOf(b, d) < Infinity) {
           bd = g;
           best = d;
@@ -261,8 +271,35 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
       if (best) take(b, best);
     }
   }
+  // Whoever took a man a moment ago stays on him.
+  for (const b of free) {
+    const sb = b.screenBlock;
+    if (plan.has(b.id) || !sb.after || taken.has(sb.after) || !(sb.since > state.t - G.dwell)) continue;
+    const d = state.byId[sb.after];
+    if (open.includes(d) && costOf(b, d) < Infinity) take(b, d);
+  }
+  if (!thrown) {
+    // Before the throw receivers pair off with the men over them, nearest first.
+    const pairs = [];
+    for (const b of free) {
+      if (b.pos === "OL" || plan.has(b.id)) continue;
+      for (const d of open) {
+        if (taken.has(d.id)) continue;
+        const cost = costOf(b, d);
+        if (cost < Infinity) pairs.push({ b, d, cost: cost + 0.15 * len(d.x - at.x, d.y - at.y) });
+      }
+    }
+    pairs.sort((p, q) => p.cost - q.cost);
+    for (const p of pairs) if (!plan.has(p.b.id) && !taken.has(p.d.id)) take(p.b, p.d);
+  }
+  // Then the most dangerous men first, each to the blocker best placed.
+  const order = open.filter((d) => !taken.has(d.id)).map((d) => {
+    let w = len(d.x - at.x, d.y - at.y);
+    if (carrier && d.y < carrier.y - 1.5) w += G.behind;
+    if (free.some((b) => b.screenBlock.after === d.id)) w -= 2.5;
+    return { d, w };
+  }).sort((p, q) => p.w - q.w);
   for (const { d } of order) {
-    if (taken.has(d.id)) continue;
     let best = null;
     let bc = Infinity;
     for (const b of free) {
@@ -275,12 +312,14 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
     }
     if (best) take(best, d);
   }
-  // Two whose paths cross trade men.
+  // Two whose paths cross trade men, when that plainly shortens both ways.
   for (let i = 0; i < got.length; i++) {
     for (let j = i + 1; j < got.length; j++) {
       const p = got[i];
       const q = got[j];
-      if (!crosses(p.b, p.d, q.b, q.d) || costOf(p.b, q.d) === Infinity || costOf(q.b, p.d) === Infinity) continue;
+      if (!crosses(p.b, p.d, q.b, q.d)) continue;
+      if (gap(p.b, q.d) + gap(q.b, p.d) > gap(p.b, p.d) + gap(q.b, q.d) - G.trade) continue;
+      if (costOf(p.b, q.d) === Infinity || costOf(q.b, p.d) === Infinity) continue;
       const d = p.d;
       p.d = q.d;
       q.d = d;
@@ -288,56 +327,51 @@ export function planBlocks(state, free, threats, taken, plan, focus, carrier) {
       plan.set(q.b.id, q.d);
     }
   }
+  for (const { b, d } of got) {
+    if (b.screenBlock.after !== d.id) b.screenBlock.since = state.t;
+  }
 }
 
 // ---------------------------------------------------------------- where blockers go
 
-const SPOT = { x: 0, y: 0, top: 0, vEnd: 0 };
+const SPOT = { x: 0, y: 0, top: 0, vEnd: 0, wall: false, follow: false };
 
-// Bends a path from `b` to (tx, ty) round the man with the ball.
-function roundMan(b, man, tx, ty, out) {
-  out.x = tx;
-  out.y = ty;
-  const mx = man.x + man.vx * 0.35;
-  const my = man.y + man.vy * 0.35;
-  const dx = tx - b.x;
-  const dy = ty - b.y;
-  const l = hypot(dx, dy);
-  if (l < 0.5) return out;
-  const ux = dx / l;
-  const uy = dy / l;
-  const along = (mx - b.x) * ux + (my - b.y) * uy;
-  if (along < -0.3 || along > l + 0.5 || along > 6) return out;
-  const off = (mx - b.x) * -uy + (my - b.y) * ux;
-  if (Math.abs(off) >= G.round) return out;
-  const sb = b.screenBlock;
-  // He passes on the side he is already on, and keeps to it.
-  let way = sb.roundWay;
-  if (!way) way = off > 0 ? -1 : 1;
-  sb.roundWay = way;
-  sb.roundAt = 0.5;
-  const px = mx + -uy * way * G.round;
-  const py = my + ux * way * G.round;
-  const k = clamp(l / Math.max(along, 1), 1, 2.5);
-  out.x = b.x + (px - b.x) * k;
-  out.y = b.y + (py - b.y) * k;
-  return out;
+const aimAt = (x, y) => {
+  SPOT.x = x;
+  SPOT.y = y;
+  return SPOT;
+};
+
+// A back coming up from behind the quarterback to block steps out round him.
+function byQb(state, b) {
+  const qb = state.qb;
+  const from = b.screenBlock.x0 - state.ballX;
+  if (b.pos === "OL" || Math.abs(from) > 1.5 || b.y > state.los - 2 || SPOT.y < b.y || qb.y < b.y - 1) return SPOT;
+  const side = Math.abs(from) > 0.5 ? Math.sign(from) : state.screen.side;
+  const left = G.byQb - (b.x - qb.x) * side;
+  if (left <= 0) return SPOT;
+  const w = clamp(left / G.byQb, 0, 1);
+  const ax = b.x + side * 3;
+  const ay = b.y + 3 * (1.2 - w);
+  const l = len(SPOT.x - b.x, SPOT.y - b.y) || 1;
+  const k = clamp(w * 1.6, 0, 1);
+  SPOT.x = b.x + lerp(((SPOT.x - b.x) / l) * 4, ax - b.x, k);
+  SPOT.y = b.y + lerp(((SPOT.y - b.y) / l) * 4, ay - b.y, k);
+  return SPOT;
 }
 
 // Where a free blocker closing on `d` aims. Fills { x, y, top, vEnd, wall }.
-export function closeAim(state, b, d, focus, carrier, top) {
+export function closeAim(state, b, d, carrier, top) {
   const sc = state.screen;
   const sb = b.screenBlock;
   const ol = b.pos === "OL";
   const side = sc.side;
-  sb.roundAt = (sb.roundAt || 0) - 1 / 60;
-  if (sb.roundAt <= 0) sb.roundWay = 0;
-  const g = hypot(d.x - b.x, d.y - b.y) || 1;
+  const g = len(d.x - b.x, d.y - b.y) || 1;
   SPOT.top = top;
   SPOT.vEnd = Math.min(top, 3);
   SPOT.wall = false;
   if (ol && !carrier) {
-    const at = ballSoon(state, focus, null);
+    const at = ballSoon(state, null);
     const n = Math.min(Math.max(0, sc.ol.indexOf(b.id)), G.lanes.length - 1);
     const ey = at.y - 1.5 + G.wall + G.deep[n];
     if (g > 3.5 && b.y < ey) {
@@ -347,15 +381,14 @@ export function closeAim(state, b, d, focus, carrier, top) {
       SPOT.top = top + G.convoy;
       SPOT.vEnd = SPOT.top;
       SPOT.wall = true;
-      roundMan(b, focus, wx, Math.max(ey, Math.min(d.y, ey + 2)), SPOT);
-      return SPOT;
+      return aimAt(wx, Math.max(ey, Math.min(d.y, ey + 2)));
     }
   }
   const lead = clamp(g / 8, 0, 0.6);
   const dx = d.x + d.vx * lead;
   const dy = d.y + d.vy * lead;
-  const at = carrier ? { x: carrier.x + carrier.vx * 0.5, y: carrier.y + Math.max(carrier.vy, 2) * 0.5 } : ballSoon(state, focus, null);
-  const fl = hypot(at.x - dx, at.y - dy) || 1;
+  const at = ballSoon(state, carrier);
+  const fl = len(at.x - dx, at.y - dy) || 1;
   // On the ball's side of him, a body's width off, further out while far.
   const off = G.shoulder + clamp((g - 2) / 6, 0, 1) * 0.8;
   let tx = dx + ((at.x - dx) / fl) * off;
@@ -369,28 +402,22 @@ export function closeAim(state, b, d, focus, carrier, top) {
     // Beside the tackle he gets upfield before he works inside.
     tx = lerp(b.x, tx, clamp((b.y - state.los) / G.lift, 0, 1) * 0.5);
   }
-  if (carrier || state.phase === "air" || (ol && sc.kind === "rb")) roundMan(b, focus, tx, ty, SPOT);
-  else {
-    SPOT.x = tx;
-    SPOT.y = ty;
-  }
-  return SPOT;
+  aimAt(tx, ty);
+  return carrier ? SPOT : byQb(state, b);
 }
 
 // Where a blocker with nobody to take goes. Fills { x, y, top, vEnd, follow }.
-export function spareAim(state, b, focus, carrier, top) {
+export function spareAim(state, b, carrier, top) {
   const sc = state.screen;
   const sb = b.screenBlock;
   const side = sc.side;
   const ol = b.pos === "OL";
-  sb.roundAt = (sb.roundAt || 0) - 1 / 60;
-  if (sb.roundAt <= 0) sb.roundWay = 0;
   SPOT.top = top;
   SPOT.vEnd = 0;
   SPOT.follow = false;
   const n = ol ? Math.min(Math.max(0, sc.ol.indexOf(b.id)), G.lanes.length - 1) : -1;
   if (!carrier) {
-    const at = ballSoon(state, focus, null);
+    const at = ballSoon(state, null);
     let x;
     let y;
     if (ol) {
@@ -403,12 +430,10 @@ export function spareAim(state, b, focus, carrier, top) {
       y = Math.max(state.los + 3, b.y);
       SPOT.top = Math.min(top, G.jog + 1);
     }
-    SPOT.x = inside(x);
-    SPOT.y = y;
-    if (ol && sc.kind === "rb") roundMan(b, focus, SPOT.x, y, SPOT);
-    return SPOT;
+    aimAt(inside(x), y);
+    return byQb(state, b);
   }
-  const g = hypot(carrier.x - b.x, carrier.y - b.y);
+  const g = len(carrier.x - b.x, carrier.y - b.y);
   // His lane is on the side of the carrier he is on already.
   const rel = b.x - carrier.x;
   if (!sb.laneWay || Math.abs(rel) > 3) sb.laneWay = Math.abs(rel) > 0.4 ? Math.sign(rel) : ol ? (n === 0 ? side : -side) : side;
@@ -423,135 +448,272 @@ export function spareAim(state, b, focus, carrier, top) {
     SPOT.top = Math.min(top, b.y < carrier.y - 2.5 && g < G.far ? top : G.jog);
     SPOT.vEnd = SPOT.top;
   } else SPOT.follow = true;
-  roundMan(b, carrier, inside(x), y, SPOT);
-  return SPOT;
+  return aimAt(inside(x), y);
 }
 
 // The velocity a held pair works at once the ball is caught: off the
-// carrier's path, to the side the defender is on.
-export function sealAim(state, b, d, carrier, wx, wy, out) {
+// carrier's path, to the side the pair is on.
+export function sealAim(state, b, d, carrier, wx, wy, out, read) {
   const sb = b.screenBlock;
-  const v = hypot(carrier.vx, carrier.vy);
-  const ux = v > 1.5 ? carrier.vx / v : 0;
-  const uy = v > 1.5 ? carrier.vy / v : 1;
+  const way = carrier.carry && carrier.carry.way != null ? carrier.carry.way : 0;
+  const v = len(carrier.vx, carrier.vy);
+  let ux = sin(way);
+  let uy = cos(way);
+  if (v > 1.5) {
+    ux = lerp(ux, carrier.vx / v, 0.6);
+    uy = lerp(uy, carrier.vy / v, 0.6);
+    const l = len(ux, uy) || 1;
+    ux /= l;
+    uy /= l;
+  }
   const mx = (b.x + d.x) / 2 - carrier.x;
   const my = (b.y + d.y) / 2 - carrier.y;
   const along = mx * ux + my * uy;
   const off = mx * -uy + my * ux;
-  out.x = wx * G.sealKeep;
-  out.y = wy * G.sealKeep;
-  if (along < -1 || along > 8 || Math.abs(off) > G.sealIn + 1) return out;
-  if (!sb.sealWay || Math.abs(off) > 1.5) sb.sealWay = Math.abs(off) > 0.3 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
-  const w = clamp((G.sealIn + 1 - Math.abs(off)) / 1.5, 0, 1);
-  out.x = lerp(out.x, -uy * sb.sealWay * G.seal + ux * 0.3, w);
-  out.y = lerp(out.y, ux * sb.sealWay * G.seal + uy * 0.3, w);
+  const keep = lerp(G.sealKeep, 1, read);
+  out.x = wx * keep;
+  out.y = wy * keep;
+  if (read < 0.5) sealOff(sb, d, b, along, off, ux, uy, out);
+  // Two pairs side by side work apart.
+  const D = state.defense;
+  for (let i = 0; i < D.length; i++) {
+    const o = D[i];
+    if (o === d || !o.heldBy) continue;
+    const gx = d.x - o.x;
+    const gy = d.y - o.y;
+    if (gx > G.pairApart || gx < -G.pairApart || gy > G.pairApart || gy < -G.pairApart) continue;
+    const g = len(gx, gy) || 1;
+    if (g >= G.pairApart) continue;
+    const k = (G.pairPush * Math.min(1, (G.pairApart - g) / 1)) / g;
+    out.x += gx * k;
+    out.y += gy * k;
+  }
   return out;
+}
+
+function sealOff(sb, d, b, along, off, ux, uy, out) {
+  if (along < -1.2 || along > 9 || Math.abs(off) > G.sealIn + 1.5) return out;
+  // Once chosen the side holds unless the pair is plainly on the other.
+  if (!sb.sealWay || (sb.sealWay * off < -1.5 && along > 3)) sb.sealWay = Math.abs(off) > 0.4 ? Math.sign(off) : (d.x - b.x) * -uy + (d.y - b.y) * ux >= 0 ? 1 : -1;
+  const w = clamp((G.sealIn + 1.5 - Math.abs(off)) / 1.5, 0, 1) * clamp((9 - along) / 3, 0, 1);
+  // Close in front of him the pair gives ground upfield as it clears.
+  const give = clamp((3.5 - along) / 2.5, 0, 1) * clamp(1.5 - Math.abs(off), 0, 1) * G.sealGive;
+  out.x = lerp(out.x, -uy * sb.sealWay * G.seal + ux * give, w);
+  out.y = lerp(out.y, ux * sb.sealWay * G.seal + uy * give, w);
+  // Never back into him.
+  const back = out.x * ux + out.y * uy;
+  if (back < 0 && along > -0.3) {
+    out.x -= ux * back;
+    out.y -= uy * back;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- pursuit
+
+const CHASE = { x: 0, y: 0, slip: false };
+
+// Bends a chaser's aim (tx, ty) off another chaser running beside him, so
+// that each has a lane. Returns { x, y, slip }; with `slip` he is working
+// round a body that held him up.
+export function chaseAim(state, d, c, tx, ty, g, dt) {
+  CHASE.x = tx;
+  CHASE.y = ty;
+  CHASE.slip = false;
+  const ux = (c.x - d.x) / g;
+  const uy = (c.y - d.y) / g;
+  // Held up behind someone: he takes a side and goes round.
+  if (d.slipUntil > state.t) {
+    CHASE.x = d.x + (ux * 0.6 - uy * d.slipWay) * 4;
+    CHASE.y = d.y + (uy * 0.6 + ux * d.slipWay) * 4;
+    CHASE.slip = true;
+    return CHASE;
+  }
+  if (g > 3.5 && state.t - c.carry.t0 > 0.5 && d.vx * d.vx + d.vy * d.vy < 1.4) {
+    d.heldUp = (d.heldUp || 0) + dt;
+    if (d.heldUp > G.slipAfter) {
+      d.heldUp = 0;
+      let by = null;
+      let bd = 1.8;
+      for (let n = 0; n < 2; n++) {
+        const L = n ? state.defense : state.offense;
+        for (let i = 0; i < L.length; i++) {
+          const o = L[i];
+          if (o === d) continue;
+          const ox = o.x - d.x;
+          const oy = o.y - d.y;
+          if (ox > 1.8 || ox < -1.8 || oy > 1.8 || oy < -1.8) continue;
+          const q = len(ox, oy);
+          if (q < bd && ox * ux + oy * uy > -0.3) {
+            bd = q;
+            by = o;
+          }
+        }
+      }
+      if (by) {
+        const off = (by.x - d.x) * -uy + (by.y - d.y) * ux;
+        const again = d.slipUntil > state.t - 1;
+        d.slipWay = again ? -d.slipWay : Math.abs(off) > 0.1 ? -Math.sign(off) : 1;
+        d.slipUntil = state.t + G.slipFor;
+        CHASE.x = d.x + (ux * 0.6 - uy * d.slipWay) * 4;
+        CHASE.y = d.y + (uy * 0.6 + ux * d.slipWay) * 4;
+        CHASE.slip = true;
+        return CHASE;
+      }
+    }
+  } else if (d.heldUp) d.heldUp = 0;
+  if (g < 3) return CHASE;
+  let push = 0;
+  const D = state.defense;
+  for (let i = 0; i < D.length; i++) {
+    const o = D[i];
+    if (o === d) continue;
+    const ox = o.x - d.x;
+    const oy = o.y - d.y;
+    if (ox > G.apart || ox < -G.apart || oy > G.apart || oy < -G.apart) continue;
+    const q = len(ox, oy);
+    if (q >= G.apart) continue;
+    const off = ox * -uy + oy * ux;
+    const way = Math.abs(off) > 0.15 ? -Math.sign(off) : d.id < o.id ? 1 : -1;
+    push += way * Math.min(1, (G.apart - q) / 1.2);
+  }
+  if (push) {
+    const k = clamp(push, -1, 1) * G.apartBy * clamp((g - 3) / 3, 0, 1);
+    // Aimed a few yards on, so that the bend is felt however far off he is.
+    const ax = tx - d.x;
+    const ay = ty - d.y;
+    const al = len(ax, ay) || 1;
+    const r = Math.min(al, 5);
+    CHASE.x = d.x + (ax / al) * r - (ay / al) * k;
+    CHASE.y = d.y + (ay / al) * r + (ax / al) * k;
+  }
+  return CHASE;
 }
 
 // ---------------------------------------------------------------- the carrier
 
+// Scratch for one look, filled afresh each time.
 const NEAR = [];
 const WAY = { x: 0, y: 1, open: 0 };
+const LOOK = { n: 0, shut: 0 };
 
-function laneCost(state, c, ang, v) {
+function nearBy(p, foe, want) {
+  const o = NEAR[LOOK.n] || (NEAR[LOOK.n] = { x: 0, y: 0, vx: 0, vy: 0, foe: false, want: 0 });
+  LOOK.n++;
+  o.x = p.x;
+  o.y = p.y;
+  o.vx = p.vx;
+  o.vy = p.vy;
+  o.foe = foe;
+  o.want = want;
+}
+
+// What running along `ang` costs in bodies met. Gives up past `most`.
+function laneCost(c, ang, v, foeCost, most) {
   const ux = sin(ang);
   const uy = cos(ang);
   let cost = 0;
   let shut = 0;
-  for (let i = 0; i < NEAR.length; i++) {
+  for (let i = 0; i < LOOK.n; i++) {
     const o = NEAR[i];
-    const p = o.p;
+    const want = o.want;
     let worst = 0;
     for (let s = 1; s <= 4; s++) {
       const t = (G.look * s) / 4;
       const cx = c.x + ux * v * t;
       const cy = c.y + uy * v * t;
-      let px = p.x + p.vx * t;
-      let py = p.y + p.vy * t;
+      let px = o.x + o.vx * t;
+      let py = o.y + o.vy * t;
       if (o.foe) {
         // A free man closes on where he is going.
-        const gx = cx - p.x;
-        const gy = cy - p.y;
-        const gl = hypot(gx, gy) || 1;
-        const run = Math.min(gl, 5.5 * t);
-        px = lerp(px, p.x + (gx / gl) * run, 0.6);
-        py = lerp(py, p.y + (gy / gl) * run, 0.6);
+        const gx = cx - o.x;
+        const gy = cy - o.y;
+        const gl = len(gx, gy) || 1;
+        const run = Math.min(gl, 5.5 * t) / gl;
+        px = lerp(px, o.x + gx * run, 0.6);
+        py = lerp(py, o.y + gy * run, 0.6);
       }
-      const g = hypot(px - cx, py - cy);
-      const want = o.foe ? G.foe : G.body + o.r;
-      if (g < want) {
-        const k = ((want - g) / want) * (1.25 - s * 0.15);
-        if (k > worst) worst = k;
+      const ex = px - cx;
+      const ey = py - cy;
+      const g2 = ex * ex + ey * ey;
+      if (g2 < want * want) {
+        const k = (want - Math.sqrt(g2)) / want;
+        const w = (o.foe ? k : Math.min(1, k * 2)) * (1.25 - s * 0.15);
+        if (w > worst) worst = w;
       }
     }
     if (worst > 0) {
-      cost += worst * (o.foe ? G.foeCost : G.bodyCost);
+      cost += worst * (o.foe ? foeCost : G.bodyCost);
+      if (cost >= most) return cost;
       if (!o.foe && worst > shut) shut = worst;
     }
   }
   const ex = c.x + ux * v * G.look;
   if (ex < G.edge) cost += (G.edge - ex) * 2;
   if (ex > FIELD_WIDTH - G.edge) cost += (ex - FIELD_WIDTH + G.edge) * 2;
-  LANE.shut = shut;
+  LOOK.shut = shut;
   return cost;
 }
-const LANE = { shut: 0 };
 
-// The way the carrier takes, given the engine's heading (ux, uy). Returns
-// { x, y, open }.
-export function carryWay(state, c, ux, uy, chasers, dt) {
+// The way the carrier takes, given the engine's heading (ux, uy). `read`:
+// how far the defense has read a screen held too long. Returns { x, y, open }.
+export function carryWay(state, c, ux, uy, chasers, dt, read) {
   const k = c.carry;
   const sc = state.screen;
   const since = state.t - k.t0;
   const wish = clamp(atan2(ux, Math.max(uy, 0.2)), -G.fan, G.fan);
   const lean = sc.side * (G.out[sc.kind] || 0) * clamp(1 - since / G.outFor, 0, 1);
   if (k.way == null) {
-    k.way = k.pick = clamp(wish + lean, -G.fan, G.fan);
+    k.way = k.pick = k.noted = clamp(wish + lean, -G.fan, G.fan);
     k.lookAt = 0;
     k.open = 0;
-    k.noted = k.pick;
-    k.notedAt = state.t;
+    k.cutAt = -9;
+    k.cutWay = 0;
+    k.notedAt = -9;
   }
   if (state.t >= k.lookAt) {
     k.lookAt = state.t + G.every;
-    const v = Math.max(4.5, hypot(c.vx, c.vy));
-    NEAR.length = 0;
+    const v = Math.max(4.5, len(c.vx, c.vy));
+    LOOK.n = 0;
     for (const p of state.offense) {
-      if (p === c || p.y < c.y - 1.5) continue;
-      if (Math.abs(p.x - c.x) > 9 || p.y - c.y > 10) continue;
-      NEAR.push({ p, foe: false, r: gapOf(c, p) - 0.6 });
+      if (p === c || p.y < c.y - 1.5 || Math.abs(p.x - c.x) > 9 || p.y - c.y > 10) continue;
+      nearBy(p, false, G.body + gapOf(c, p) - 0.6);
     }
     for (const d of chasers) {
-      if (d.down > 0 || d.y < c.y - 2) continue;
-      if (Math.abs(d.x - c.x) > 10 || d.y - c.y > 11) continue;
+      if (d.down > 0 || d.y < c.y - 2 || Math.abs(d.x - c.x) > 10 || d.y - c.y > 11) continue;
       const held = d.blockedUntil > state.t + 0.3;
-      NEAR.push({ p: d, foe: !held, r: 0.3 });
+      nearBy(d, !held, held ? G.body + 0.3 : G.foe);
     }
     const base = clamp(wish * 0.6 + lean, -G.fan, G.fan);
+    const foeCost = G.foeCost[sc.kind] * (1 - read);
+    const fresh = state.t < k.cutAt + G.stayFor;
     let best = k.pick;
     let bc = Infinity;
     let shut = 0;
-    const tryWay = (a) => {
-      const cost = laneCost(state, c, a, v) + G.turnCost * Math.abs(a - lean) + G.stayCost * Math.abs(a - k.pick) + G.wishCost * Math.abs(a - base);
+    const tries = LOOK.n ? 2 * G.steps + 3 : 2;
+    for (let i = 0; i < tries; i++) {
+      const a = i === 0 ? k.pick : i === 1 ? base : ((i - 2 - G.steps) / G.steps) * G.fan;
+      if (fresh && (a - k.pick) * k.cutWay < -0.2) continue;
+      const own = G.turnCost * Math.abs(a - lean) + G.stayCost * Math.abs(a - k.pick) + G.wishCost * Math.abs(a - base);
+      if (own >= bc) continue;
+      const cost = own + laneCost(c, a, v, foeCost, bc - own);
       if (cost < bc) {
         bc = cost;
         best = a;
-        shut = LANE.shut;
+        shut = LOOK.shut;
       }
-    };
-    tryWay(k.pick);
-    tryWay(base);
-    if (NEAR.length) for (let i = -G.steps; i <= G.steps; i++) tryWay((i / G.steps) * G.fan);
+    }
+    if (Math.abs(best - k.pick) > 0.25) {
+      k.cutAt = state.t;
+      k.cutWay = Math.sign(best - k.pick);
+    }
     k.pick = best;
     k.open = clamp(1 - bc / 4, 0, 1);
-    k.shut = shut > 0.6;
-    NEAR.length = 0;
     const moved = best - k.noted;
-    if (state.carryLanes && (!k.said || (state.t - k.notedAt > 0.5 && Math.abs(moved) > 0.3)) && state.carryLanes.length < 12) {
-      k.said = true;
-      const outward = best * sc.side;
-      const kind = since < 0.3 ? "press" : Math.abs(moved) > 0.6 ? "cut" : outward > 0.5 ? "bounce" : "bend";
-      state.carryLanes.push({ id: c.id, t0: state.t, x: c.x + sin(best) * 5, y: c.y + cos(best) * 5, kind, closed: k.shut });
+    const L = state.carryLanes;
+    if (L && L.length < 12 && state.t - k.notedAt > 0.5 && (k.notedAt < 0 || Math.abs(moved) > 0.3)) {
+      const kind = since < 0.3 ? "press" : Math.abs(moved) > 0.6 ? "cut" : best * sc.side > 0.5 ? "bounce" : "bend";
+      L.push({ id: c.id, t0: state.t, x: c.x + sin(best) * 5, y: c.y + cos(best) * 5, kind, closed: shut > 0.6 });
       k.noted = best;
       k.notedAt = state.t;
     }
@@ -559,6 +721,6 @@ export function carryWay(state, c, ux, uy, chasers, dt) {
   k.way += clamp(k.pick - k.way, -G.swing * dt, G.swing * dt);
   WAY.x = sin(k.way);
   WAY.y = cos(k.way);
-  WAY.open = k.open;
+  WAY.open = k.open * (1 - read);
   return WAY;
 }

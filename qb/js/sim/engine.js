@@ -5650,7 +5650,7 @@ function screenStep(state, carrier, dt) {
     .filter((t) => t.toBall < 16)
     .sort((a, b) => a.toBall + (a.d.y < focus.y - 2 ? 3 : 0) - (b.toBall + (b.d.y < focus.y - 2 ? 3 : 0)));
   const plan = new Map();
-  const shared = body && shareMen(state, free, threats, taken, plan, focus, carrier);
+  const shared = body && shareMen(state, free, threats, taken, plan, carrier);
   // A blocker whose block ran out stays on his man while he's still close.
   for (const b of shared ? [] : free) {
     const d = b.screenBlock.last && state.byId[b.screenBlock.last];

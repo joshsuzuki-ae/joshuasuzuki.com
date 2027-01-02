@@ -21,7 +21,7 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { moveDir, steer, brake, speedOf, accelAt } from "./players.js";
 import { createRng } from "./rng.js";
-import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay } from "./screen-space.js";
+import { SCREEN_SPACE, spaced, planSpace, clearAim, planBlocks, closeAim, spareAim, sealAim, carryWay, chaseAim } from "./screen-space.js";
 
 // Seconds a won screen block holds, by the blocker's position. The timer
 // runs only on won blocks, so it takes the looser figures.
@@ -266,6 +266,14 @@ function heldFor(state) {
   const ti = state.throwInfo;
   const t = ti ? ti.commandT ?? ti.t : state.throwQueue ? state.throwQueue.t0 : state.t;
   return clamp((t - sc.cap.lastKey - K.held.from) / K.held.over, 0, 1);
+}
+
+// The same, and under setup.screenRules how far past the line a late throw went.
+function readOf(state) {
+  const sc = state.screen;
+  if (sc.cap || !sc.rules) return heldFor(state);
+  const call = sc.rules.call;
+  return call && !call.safe ? clamp(call.pass / 2, 0, 1) : 0;
 }
 
 // A defender coming down for a screen held too long. False when he isn't.
@@ -547,18 +555,14 @@ export function screenCarryStep(state, c, ux, uy, chasers, dt) {
     const w = clamp((1 - when / span) * 1.7, 0, 1) * clamp((3 - miss) / 1.5, 0, 1) * clamp(front / 0.4, 0, 1);
     if (w > press) press = w;
   }
-  let more = 0;
-  if (spaced(state)) {
-    more = G.carry[state.screen.kind];
-    if (!k.out) {
-      const w = carryWay(state, c, ux, uy, chasers, dt);
-      ux = w.x;
-      uy = w.y;
-      press *= lerp(1, G.dodge, w.open);
-    }
+  if (!k.out && spaced(state)) {
+    const w = carryWay(state, c, ux, uy, chasers, dt, readOf(state));
+    ux = w.x;
+    uy = w.y;
+    press *= lerp(1, G.dodge[state.screen.kind], w.open);
   }
   k.gathered += clamp(press - k.gathered, -2.5 * dt, 6 * dt);
-  const cruise = a.speed * (K.carry[state.screen.kind] + more + K.carryOpen * clamp((near - 4) / 5, 0, 1));
+  const cruise = a.speed * (K.carry[state.screen.kind] + K.carryOpen * clamp((near - 4) / 5, 0, 1));
   let want = cruise;
   let dec = 0.7;
   if (k.gathered > 0.01 && want > k.meets) {
@@ -674,7 +678,9 @@ export function holdBlock(state, b, d, focus, dt) {
   const gap = sb.gap || K.gap;
   // Between the two, worked round from the side he took him on. A carrier
   // running by doesn't spin the pair round.
-  const to = clamp(angleDiff(sb.side0, atan2(focus.y - d.y, focus.x - d.x)), -K.swingMost, K.swingMost);
+  let to = clamp(angleDiff(sb.side0, atan2(focus.y - d.y, focus.x - d.x)), -K.swingMost, K.swingMost);
+  // With the carrier close he stays on the side he has.
+  if (sb.sealWay && spaced(state) && state.phase === "yac" && hypot(focus.x - d.x, focus.y - d.y) < 3.5) to = angleDiff(sb.side0, sb.side);
   const now = angleDiff(sb.side0, sb.side);
   sb.side = sb.side0 + now + clamp(to - now, -K.swing * dt, K.swing * dt);
   let px = (d.x + cos(sb.side) * gap - b.x) * 4;
@@ -703,7 +709,7 @@ export function holdBlock(state, b, d, focus, dt) {
     d.vx -= ox * take;
     d.vy -= oy * take;
   }
-  ease(b, wx, wy, shut > room ? K.pair * 1.6 : K.pair * 1.25, dt);
+  ease(b, wx, wy, b.pos === "OL" && spaced(state) ? G.settle : shut > room ? K.pair * 1.6 : K.pair * 1.25, dt);
   b.faceTarget = { x: d.x, y: d.y };
 }
 
@@ -731,7 +737,7 @@ export function heldStep(state, d, carrier, dt) {
     wx = sb.lean.x * v;
     wy = sb.lean.y * v;
     if (spaced(state)) {
-      sealAim(state, b, d, carrier, wx, wy, SEAL);
+      sealAim(state, b, d, carrier, wx, wy, SEAL, readOf(state));
       wx = SEAL.x;
       wy = SEAL.y;
     }
@@ -859,10 +865,10 @@ const SEAL = { x: 0, y: 0 };
 
 // With solid bodies: who takes whom (screen-space.js). False leaves it to
 // engine.js.
-export function shareMen(state, free, threats, taken, plan, focus, carrier) {
+export function shareMen(state, free, threats, taken, plan, carrier) {
   // (Once he has turned upfield the blockers go on as the foul expects.)
   if (!spaced(state) || (!carrier && isLate(state))) return false;
-  planBlocks(state, free, threats, taken, plan, focus, carrier);
+  planBlocks(state, free, threats, taken, plan, carrier);
   return true;
 }
 
@@ -880,13 +886,13 @@ export function closeOn(state, b, d, focus, carrier, dt) {
   const top = (ol ? (carrier ? K.convoyChase : K.convoy) : carrier ? K.chase : K.stalk) * vary;
   const g = hypot(d.x - b.x, d.y - b.y) || 1;
   if (spaced(state) && (carrier || !isLate(state))) {
-    const to = closeAim(state, b, d, focus, carrier, top);
+    const to = closeAim(state, b, d, carrier, top);
     if (to.wall) {
       b.faceTarget = null;
       return runTo(b, to.x, to.y, to.top, to.vEnd, dt);
     }
-    let want = top;
-    if (!ol && g < K.approachAt && (!carrier || speedOf(d) < 4)) want = lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1));
+    let want = to.top;
+    if (!ol && g < K.approachAt && (!carrier || speedOf(d) < 4)) want = Math.min(want, lerp(K.approach, top, clamp((g - 1.5) / (K.approachAt - 1.5), 0, 1)));
     b.faceTarget = !ol && g < 2.5 && speedOf(b) < 4.5 ? { x: d.x, y: d.y } : null;
     return runTo(b, to.x, to.y, want, Math.min(want, 3), dt);
   }
@@ -936,7 +942,7 @@ export function escortTo(state, b, tx, ty, through, dt) {
   const c = state.carrier ? state.byId[state.carrier] : null;
   if (spaced(state) && ((c && state.phase === "yac") || !isLate(state))) {
     const on = c && c.side === "O" && state.phase === "yac" ? c : null;
-    const to = spareAim(state, b, on || state.byId[sc.targetId], on, top);
+    const to = spareAim(state, b, on, top);
     if (!to.follow) return runTo(b, to.x, to.y, to.top, to.vEnd, dt);
     if (hypot(to.x - b.x, to.y - b.y) > 4) return runTo(b, to.x, to.y + Math.max(0, c.vy) * 0.4, top, top, dt);
     let wx = c.vx + (to.x - b.x) * 1.5;
@@ -980,6 +986,11 @@ export function letBy(state, free, dt) {
   const G = K.room;
   const sc = state.screen;
   if (sc.releasedAt == null || state.t > sc.releasedAt + G.span || state.qbRunner || state.scramble) return;
+  if (spaced(state)) {
+    // The solver takes the two past each other.
+    for (const b of free) if (b.pos === "OL" && !b.screenBlock.engaged && speedOf(b) < 3) b.faceTarget = { x: b.x + sc.side * 1.5, y: b.y + 1.5 };
+    return;
+  }
   for (const b of free) {
     const sb = b.screenBlock;
     if (b.pos !== "OL" || sb.engaged || b.down > 0 || sb.wasX == null) continue;
@@ -1150,8 +1161,19 @@ export function screenChase(state, d, c, dt) {
     if (t <= 0) t = 1;
   }
   t = clamp(t, 0, 2);
-  const tx = c.x + c.vx * t;
-  const ty = c.y + c.vy * t;
+  let tx = c.x + c.vx * t;
+  let ty = c.y + c.vy * t;
+  if (spaced(state)) {
+    const aim = chaseAim(state, d, c, tx, ty, g, dt);
+    tx = aim.x;
+    ty = aim.y;
+    if (aim.slip) {
+      d.control = false;
+      d.faceTarget = null;
+      feetTo(d, tx, ty, G.slip, G.slip, dt, K.feet);
+      return true;
+    }
+  }
   const late = heldFor(state);
   const kind = state.screen.kind;
   const a = d.attrs;
