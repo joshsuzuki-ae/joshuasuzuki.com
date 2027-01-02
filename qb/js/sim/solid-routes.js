@@ -7,6 +7,10 @@
 // The man the ball is thrown to holds his line to it through the pocket.
 // Of two teammates, the one who gave way in the plan (route-order.js)
 // gives way here too.
+//
+// A solver that has short detours of its own for men releasing through
+// the line (its pairs carry `keep`) does this job itself, and these rules
+// stand aside for it.
 
 export const ROUTES_RULE = {
   on: true,
@@ -20,19 +24,21 @@ export const ROUTES_RULE = {
   sit: 0.15, // share a sitting teammate takes against a running one
 };
 
+const ownDetours = (out) => out.keep !== undefined;
 const running = (p) => p.side === "O" && !!p.route && !!p.route.run && !p.route.run.left && !p.screenBlock && (p.status === "route" || p.status === "check" || p.status === "settled");
 const inLine = (p) => p.pos === "OL" || p.status === "blocking" || (!!p.rush && p.rush.phase !== "dropped");
 const active = (state, how) => ROUTES_RULE.on && how === "play" && (state.phase === "live" || state.phase === "air") && !state.tackle && !state.runFit && !state.screen && !state.qbRunner && !state.scramble;
 const slow = (p) => p.vx * p.vx + p.vy * p.vy < ROUTES_RULE.start * ROUTES_RULE.start;
 
-// Once a step, before any pair is looked at.
+// Once a step, before any pair is looked at: a man who has left his route
+// sees as far ahead as anyone.
 export function routesStep(state, dt, how) {
-  if (!ROUTES_RULE.on || how !== "play") return;
+  if (!ROUTES_RULE.on) return;
   const on = active(state, how);
   const rs = state.receivers;
   for (let i = 0; i < rs.length; i++) {
     const r = rs[i];
-    if (r.solid) r.solid.look = on && running(r) ? ROUTES_RULE.look : -1;
+    if (r.solid && r.solid.look === ROUTES_RULE.look && !(on && running(r))) r.solid.look = -1;
   }
 }
 
@@ -44,7 +50,7 @@ const set = (out, a, r, give, avoid) => {
 
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function routesRule(state, a, b, how, out) {
-  if (a.side !== "O" && b.side !== "O") return false;
+  if ((a.side !== "O" && b.side !== "O") || ownDetours(out)) return false;
   const ra = running(a);
   const rb = running(b);
   if ((!ra && !rb) || !active(state, how)) return false;
@@ -54,6 +60,8 @@ export function routesRule(state, a, b, how, out) {
   if (!A || !B || a.down > 0 || b.down > 0) return false;
   // The mesh, the drop and the fake keep their own rules.
   if (A.role === 5 || B.role === 5) return false;
+  if (ra) A.look = K.look;
+  if (rb) B.look = K.look;
   if (ra && rb) {
     if (A.role === 4 || B.role === 4) return false;
     const sa = a.status === "settled";
