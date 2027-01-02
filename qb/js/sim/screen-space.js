@@ -153,8 +153,8 @@ export const SCREEN_SPACE = {
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
   odds: { rb: 1.25, te: 1, bubble: 1, other: 1 },
-  pursue: { rb: -0.03, te: 0.06, bubble: 0.11, other: 0 },
-  sooner: { rb: 0.1, te: 0.12 }, // seconds earlier the line releases
+  pursue: { rb: -0.02, te: 0.08, bubble: 0.11, other: 0 },
+  sooner: { rb: 0.25, te: 0.12 }, // seconds earlier the line releases
   // A spare back picks up the first rusher let through and holds him up.
   // Without solid bodies he stood in that rusher and chipped him all the way.
   pickUp: {
@@ -164,9 +164,55 @@ export const SCREEN_SPACE = {
   },
   // More of their top speed for the pursuit of a screen held past its
   // moment, in full `heldOver` seconds after `heldFrom` past it.
-  held: { te: 0.15 },
+  held: { rb: 0.1, te: 0.15 },
   heldFrom: 0.2,
   heldOver: 0.3,
+  // The rush on a running back screen. The releasing linemen give their
+  // men a lane, those men rush upfield past the quarterback's shoulder,
+  // and only once the throw is late do they turn in on him.
+  rush: {
+    on: true,
+    read: 0.6, // scale on the chance a rusher reads the screen
+    open: 0.7, // seconds before the release a lineman steps off the lane of a rusher coming
+    gap: 1.4, // yards off that lane he sets
+    lean: 1.2, // stands for `ease.inside`
+    own: 1, // and for `ease.rushOwn`
+    // Yards off the quarterback's middle a rusher bends round at, from
+    // snap to snap.
+    tight: 1.1,
+    off: 1.5,
+    pace: 1, // share of top speed
+    drive: 1.6, // scale on how hard he gathers pace
+    turn: 1.3, // and on how hard he turns
+    // Seconds after the quarterback sets that he means to be `near` yards
+    // off, either way from snap to snap.
+    arrive: 0.2,
+    spread: 0.25,
+    near: 1.8,
+    least: 0.55, // share of top speed he holds to at least for that
+    arc: 5, // yd/s he bends round him at
+    // Seconds after the set that he gets home, either way from snap to snap.
+    home: 0.78,
+    vary: 0.15,
+    close: 5, // yd/s he reckons on closing at
+    feet: 14, // yd/s per second he turns in at
+  },
+  // A rusher whose way crosses the screen man's before the catch bends
+  // round him early and sheds what closing speed he can't get round.
+  byMan: {
+    on: true,
+    look: 1.1, // seconds ahead
+    room: 0.3, // yards beyond touching he aims for
+    bend: 4, // most yd/s across
+    acc: 16, // yd/s per second he changes pace at for it
+    brake: 10, // yd/s per second closing speed is planned to be shed at
+    left: 1.5, // yd/s of it left at the touch
+    lean: { rb: 0.3, te: -0.6 }, // yards of lean that send him by inside the screen man
+    keep: 0.6, // share of the pace lost bending he gets back
+    pace: 5.2, // yd/s the screen man is reckoned to go out at
+    show: 3.6, // and once out
+    feet: 6.5, // yd/s per second he is reckoned to change pace at
+  },
   // A shovel held until its man is past the line: the passer lofts the
   // flip over a rusher in its way.
   loft: {
@@ -829,7 +875,7 @@ function nudge(state, p, x, y, held) {
   }
 }
 
-const leanIn = (sc) => (sc.kind !== "rb" ? G.ease.inside : sc.space.deep ? G.deepBack.inside : G.wide.inside);
+const leanIn = (sc) => (sc.kind !== "rb" ? G.ease.inside : sc.space.rush ? G.rush.lean : sc.space.deep ? G.deepBack.inside : G.wide.inside);
 
 // Just before the release: a lineman whose rusher won't reach him in time
 // to be met opens off that rusher's line, so the two pass cleanly.
@@ -884,6 +930,160 @@ function openEarly(state, dt) {
     const w = len(r.vx, r.vy);
     r.vx *= v / w;
     r.vy *= v / w;
+  }
+}
+
+// Whether rusher `r` finds his own way past the screen man `m`.
+export function passesMan(state, r, m) {
+  const B = G.byMan;
+  const sc = state.screen;
+  if (!B.on || !G.on || !sc.space || (sc.kind !== "rb" && sc.kind !== "te")) return false;
+  if (state.phase !== "live" && state.phase !== "air") return false;
+  if (!r.rush || !r.solid || !m.solid || r.down > 0 || r.solid.fixed || r.solid.tie != null || r.rush.phase === "engaged" || r.blockedUntil > state.t) return false;
+  return !state.tackle && !state.qbRunner && !state.scramble && !(sc.rules && sc.rules.turned);
+}
+
+const AHEAD = 12;
+const AX = new Float64Array(AHEAD + 1);
+const AY = new Float64Array(AHEAD + 1);
+const TO = { x: 0, y: 0 };
+
+// Roughly where the screen man's route has him over the next `look` seconds.
+function manAhead(state, m, h) {
+  const B = G.byMan;
+  const route = m.route;
+  let x = m.x, y = m.y, vx = m.vx, vy = m.vy;
+  const own = state.phase === "live" && route && route.pts && route.pts.length && !route.run && m.status !== "settled";
+  let i = own ? route.idx || 0 : 0;
+  const go = own ? (route.delay || 0) + (m.releaseDelay || 0) + (route.wait || 0) : 0;
+  AX[0] = x;
+  AY[0] = y;
+  for (let k = 1; k <= AHEAD; k++) {
+    if (own && i < route.pts.length) {
+      let wx = 0, wy = 0;
+      if (state.t + k * h > go) {
+        const pts = route.pts;
+        let wp = pts[i];
+        let g = len(wp.x - x, wp.y - y);
+        if (g < 0.8 && i < pts.length - 1) {
+          wp = pts[++i];
+          g = len(wp.x - x, wp.y - y);
+        }
+        TO.x = wp.x;
+        TO.y = wp.y;
+        if (route.clear) clearAim(route, i, x, y, TO);
+        const dx = TO.x - x, dy = TO.y - y;
+        const l = len(dx, dy) || 1;
+        const out = i >= 1 || (route.outBy && g < route.outBy);
+        let v = out ? B.show : B.pace;
+        if (i === pts.length - 1) v = Math.min(v, g * 3);
+        wx = (dx / l) * v;
+        wy = (dy / l) * v;
+      }
+      const ex = wx - vx, ey = wy - vy;
+      const e = len(ex, ey);
+      const lim = B.feet * h;
+      const s = e > lim ? lim / e : 1;
+      vx += ex * s;
+      vy += ey * s;
+    }
+    x += vx * h;
+    y += vy * h;
+    AX[k] = x;
+    AY[k] = y;
+  }
+}
+
+// Once a step after everyone has chosen how to move: rushers about to meet
+// the screen man bend round where his route takes him.
+export function byMan(state, dt) {
+  const B = G.byMan;
+  const sc = state.screen;
+  if (!B.on || !spaced(state) || (state.phase !== "live" && state.phase !== "air") || (sc.kind !== "rb" && sc.kind !== "te")) return;
+  const m = state.byId[sc.targetId];
+  if (!m || !m.solid) return;
+  const h = B.look / AHEAD;
+  let seen = false;
+  const D = state.defense;
+  for (let n = 0; n < D.length; n++) {
+    const r = D[n];
+    if (!r.rush) continue;
+    const dx = m.x - r.x, dy = m.y - r.y;
+    if (dx * dx + dy * dy > 100 || !passesMan(state, r, m)) continue;
+    const wx = r.vx - m.vx, wy = r.vy - m.vy;
+    if (dx * wx + dy * wy <= 0 && r.vy > -1) continue;
+    if (!seen) {
+      manAhead(state, m, h);
+      seen = true;
+    }
+    const rs = r.rush;
+    const gap = r.solid.r + m.solid.r;
+    const kept = rs.byAt > state.t - 0.4;
+    const clear = gap + B.room + (kept ? 0.3 : 0);
+    // Nearest they come.
+    let best = 1e9, at = 0;
+    for (let k = 1; k <= AHEAD; k++) {
+      const ex = AX[k] - (r.x + r.vx * k * h), ey = AY[k] - (r.y + r.vy * k * h);
+      const e = ex * ex + ey * ey;
+      if (e < best) {
+        best = e;
+        at = k;
+      }
+    }
+    if (best > clear * clear) continue;
+    const d = len(dx, dy) || 1e-3;
+    const tc = at * h;
+    // Relative way over that time.
+    let rx = r.vx - (AX[at] - m.x) / tc, ry = r.vy - (AY[at] - m.y) / tc;
+    let w = len(rx, ry);
+    if (w < 0.5) {
+      rx = dx;
+      ry = dy;
+      w = d;
+    }
+    const lx = -ry / w, ly = rx / w;
+    const soon = (AX[at] - (r.x + r.vx * tc)) * lx + (AY[at] - (r.y + r.vy * tc)) * ly;
+    // `way`: the side the screen man ends up on.
+    let way;
+    if (kept) way = rs.byX * lx + rs.byY * ly >= 0 ? 1 : -1;
+    else {
+      const mid = soon + lx * sc.side * B.lean[sc.kind];
+      way = mid >= 0 ? 1 : -1;
+    }
+    const sx = lx * way, sy = ly * way;
+    rs.byX = sx;
+    rs.byY = sy;
+    rs.byAt = state.t;
+    const room = Math.max(0, d - gap);
+    const t = Math.max(0.12, tc * (room / d) + 0.05);
+    const lat = -(rx * sx + ry * sy);
+    const add = Math.min(B.bend, Math.max(0, gap + B.room - soon * way) / t, Math.max(0, B.bend - lat));
+    const nx = dx / d, ny = dy / d;
+    const close = wx * nx + wy * ny;
+    const meets = soon * way < gap + 0.05;
+    const may = Math.sqrt(B.left * B.left + 2 * B.brake * Math.max(0, room - 0.05));
+    const over = meets ? Math.max(0, close - may) : 0;
+    let cx = -sx * add - nx * over, cy = -sy * add - ny * over;
+    const c = len(cx, cy);
+    if (c < 1e-4) continue;
+    const lim = B.acc * dt;
+    if (c > lim) {
+      cx *= lim / c;
+      cy *= lim / c;
+    }
+    const v = len(r.vx, r.vy);
+    let px = r.vx + cx, py = r.vy + cy;
+    const v1 = len(px, py);
+    if (v > 2 && v1 > v) {
+      px *= v / v1;
+      py *= v / v1;
+    } else if (over <= 0 && v1 < v && v1 > 0.5) {
+      const s = lerp(v1, v, B.keep) / v1;
+      px *= s;
+      py *= s;
+    }
+    r.vx = px;
+    r.vy = py;
   }
 }
 
@@ -1019,7 +1219,7 @@ function easePast(state, b, o, kind, dx, dy, wx, wy, tc, gap, left, dt) {
   const over = meets ? Math.max(0, close - may) : 0;
 
   const own = kind === 2 && !o.rush.readsScreen;
-  let s = kind === 1 ? 1 : kind === 2 ? (own ? E.rushOwn : E.rush) : kind === 3 ? E.foe : kind === 4 ? 0.5 : E.held;
+  let s = kind === 1 ? 1 : kind === 2 ? (own ? (sc.space.rush && o.rush.letGo !== undefined ? G.rush.own : E.rushOwn) : E.rush) : kind === 3 ? E.foe : kind === 4 ? 0.5 : E.held;
   if (mineHeld) s = hisHeld ? 0.5 : 0.1;
   // Braking: whoever is running into the other sheds it.
   const into = Math.max(0, b.vx * nx + b.vy * ny);
