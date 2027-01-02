@@ -69,6 +69,12 @@ function stage(scale = 1) {
       trunks.note();
     },
     gap(i, j) { const a = hip(men[i]), b = hip(men[j]); return hyp(a[0] - b[0], a[1] - b[1]) / men[i].frame.k; },
+    // Between the middles of two trunks, however each leans.
+    apart(i, j) {
+      const mid = (m) => { const a = hip(m), b = M.sk.toWorld(m.frame, M.sk.P(m.fk, M.sk.B.neck_01)); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+      const a = mid(men[i]), b = mid(men[j]);
+      return hyp(a[0] - b[0], a[1] - b[1]) / men[i].frame.k;
+    },
     moved: (i) => (trunks.held(men[i].id) || [0, 0]).map((v) => v / scale),
   };
 }
@@ -107,9 +113,11 @@ test("the two men of one block keep apart once they let go, in play and after th
     S.step(DT, true);
     for (let i = 0; i < 20; i++) S.step();
     assert.equal(size(S.moved(0)) + size(S.moved(1)), 0, "left alone while the block holds");
+    const was = S.apart(0, 1);
     if (dead) S.state.phase = "dead"; else r.t1 = S.state.t;
     for (let i = 0; i < 60; i++) S.step();
-    assert.ok(S.gap(0, 1) > 0.36, `parted${dead ? " after the whistle" : ""} (${S.gap(0, 1)})`);
+    const now = S.apart(0, 1);
+    assert.ok(now > 0.34 && now > was + 0.06, `parted${dead ? " after the whistle" : ""} (${was} to ${now})`);
   }
 });
 
