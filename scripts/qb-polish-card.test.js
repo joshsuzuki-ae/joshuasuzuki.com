@@ -59,6 +59,8 @@ test("the card names the teammate who caught the ball", async () => {
   const stray = { ...entry, result: { ...entry.result, catcher: other.id } };
   assert.equal(M.outcomeOf(s, own).target, to.label);
   assert.equal(M.outcomeOf(s, stray).target, other.label);
+  assert.equal(M.outcomeOf(s, stray).tags[0].text, `Thrown to ${to.label}`);
+  assert.ok(!M.outcomeOf(s, own).tags.some((t) => /Thrown to/.test(t.text)));
   assert.ok(notesOf(M.breakdownOf(s, stray)).includes(`${other.label} caught the ball thrown to ${to.label}.`));
   assert.ok(!notesOf(M.breakdownOf(s, own)).some((n) => /caught the ball thrown/.test(n)));
   assert.equal(M.outcomeOf(s, { ...entry, result: { ...stray.result, kind: "incomplete", why: "dropped" } }).target, to.label);

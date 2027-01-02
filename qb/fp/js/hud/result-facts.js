@@ -20,6 +20,12 @@ export function otherCatchNote(s, r) {
   return to && to.label ? `${p.label} caught the ball thrown to ${to.label}.` : "";
 }
 
+// The chip beside that catcher's name, since the grade is for the throw.
+export function otherCatchTag(s, r) {
+  const to = otherCatcher(s, r) && manOf(s, s.throwInfo.targetId);
+  return to && to.label ? `Thrown to ${to.label}` : "";
+}
+
 // Whether a throw to `id` is the shovel's underhand flip (engine.js throwTo).
 export function isShovel(s, id) {
   const p = manOf(s, id);

@@ -5,7 +5,7 @@
 import { tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
 import { num, cap, low, stop, bare, sec, gradeText, yardsText, sentences, clean, manOf, routeName, jersey, GAINS, resultOf, isAway, isThrow, converted } from "./result-words.js";
-import { otherCatcher } from "./result-facts.js";
+import { otherCatcher, otherCatchTag } from "./result-facts.js";
 import { isScreenFlag, screenOutcome, screenReason } from "./screen-card-model.js";
 export * from "./result-words.js";
 export * from "./screen-card-model.js";
@@ -68,6 +68,8 @@ export function outcomeOf(s, entry, { over = null, mode = "" } = {}) {
     if (OVER[over.kind][1]) tone = "bad";
   }
   const ti = s && s.throwInfo;
+  const meant = otherCatchTag(s, r);
+  if (meant) tags.unshift({ text: meant, tone: "" });
   const tgt = ti && !ti.throwaway && isThrow(s, r) ? otherCatcher(s, r) || manOf(s, ti.targetId) : null;
   const yards = r.kind === "incomplete" || r.kind === "int" || two || !num(r.yards) ? "" : yardsText(r.yards);
   if (flag && flag.title) return { kind: r.kind, title, yards: flag.yards, target: "", tags, tone, flag: true };
