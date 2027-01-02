@@ -23,8 +23,9 @@ export const DRIVE = {
   // goes sideways, and across it on a straight beat.
   surge: 0.5, sway: 0.6, straight: 0.85, stall: 0.5,
   // Seconds into a beat before the man winning ground may take it from
-  // the one who began it, and how clearly he must be winning.
-  turnAfter: 0.18, turn: 0.2,
+  // the one who began it, how clearly he must be winning, and how
+  // clearly to take it at once.
+  turnAfter: 0.14, turn: 0.25, turnNow: 0.6,
   // Size of the hand fighting that fills out a beat.
   fill: 0.8,
   // Size of every exchange in pass protection.
@@ -34,7 +35,7 @@ export const DRIVE = {
   wait: 0.12, after: 0.1,
   // Share of invented displacement kept (space.js).
   way: 0.6, wayMost: 0.45, wayTurn: 0.75,
-  helper: { given: 1.4, found: 1.0, meet: 0.9, reach: 2.4, loose: 2.4, way: 0.6 },
+  helper: { given: 1.15, found: 0.9, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   cover: { leash: 0.45, apart: 1.65, linger: 0.7, reach: 1.2 },
 };
 
@@ -192,7 +193,7 @@ export function createDrive(state, by, on, { every = 0.26, any = false, lead0 = 
       else if (b && ex.beat === b) {
         const age = t - b.t, part = Math.min(parts - 1, Math.floor(age / span));
         const against = -ex.lead * now.push;
-        if (!ex.turned && !ex.win && age > DRIVE.turnAfter && against > DRIVE.turn && (b.dur || 0.6) - age > 0.15) {
+        if (!ex.turned && !ex.win && (age > DRIVE.turnAfter || against > DRIVE.turnNow) && against > DRIVE.turn && (b.dur || 0.6) - age > 0.15) {
           // Taken early, it stands for the exchange that was to follow.
           fill(Math.max(part, Math.min(parts - 1, ex.part + 1)), -ex.lead);
         } else if (part > ex.part) fill(part, 0);
