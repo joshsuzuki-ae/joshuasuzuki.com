@@ -997,10 +997,10 @@ export function tryTackle(state, c, d) {
   return 1;
 }
 
-export function missed(state, c, d) {
+export function missed(state, c, d, begun) {
   const k = c.carry;
   const q = d.chase;
-  let kind = q && q.kind;
+  let kind = (q && q.kind) || begun;
   if (!kind) {
     const v = len(c.vx, c.vy);
     const hx = v > 0.5 ? c.vx : cos(c.facing);
@@ -1623,6 +1623,7 @@ function spreadHolds(state, c, S, dt) {
 // and men holding him keep their hold; everyone else gives way.
 export function spaceOut(state, c, S, dt) {
   if (S) spreadHolds(state, c, S, dt);
+  if (state.solid) return; // solid.js keeps everyone else apart
   const O = state.offense;
   const D = state.defense;
   const n = O.length;
