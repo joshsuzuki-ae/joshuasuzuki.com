@@ -2,7 +2,8 @@
 // (qb/gfx/camera/fp-edit-throw.js, fp-edit-sight.js, fp-edit-tip.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DT, SHAPES, played, build, shotAt, inside, snap, reads, record } from "./qb-camera-plays.js";
+import { DT, SHAPES, played, build, shotAt, inside, onScreen, snap, reads, record } from "./qb-camera-plays.js";
+import { screenSetup, screenSnap, playScreen } from "./qb-sim/screen-snaps.mjs";
 import { command, step } from "../qb/js/sim/engine.js";
 import { createIncompleteTail } from "../qb/fp/js/incompletion-tail.js";
 import { createReplay, replayJob, readTape, analyze } from "../qb/gfx/camera/replay.js";
@@ -10,6 +11,7 @@ import { forwardEdit } from "../qb/gfx/camera/fp-edit.js";
 import { FOLLOW, cutAfterThrow, muddle, leadOf } from "../qb/gfx/camera/fp-edit-throw.js";
 import { sightOf, hiddenHands, skims, traffic } from "../qb/gfx/camera/fp-edit-sight.js";
 import { readTip } from "../qb/gfx/camera/fp-edit-tip.js";
+import { inTraffic, clutter, screenSight, screenClutter } from "../qb/gfx/camera/fp-edit-screen.js";
 
 const SH = SHAPES[0];
 const fresh = { job: (s, frames, o) => replayJob(s, frames, { ...o, recent: [] }) };
@@ -131,4 +133,29 @@ test("the passer is harder to pick out against his line, and throws vary their l
   const looks = new Set();
   for (let i = 0; i < 40; i++) looks.add(leadOf({ relT: 2 + i * 0.07, from: { x: 20 + i * 0.3 }, to: { y: 50 + i } }));
   assert.ok(looks.size >= 4);
+});
+
+test("a running-back screen is seen clear of the linemen and held near the middle", () => {
+  const me = { id: "r", x: 20, y: 30 }, line = [me, { id: "a", x: 23, y: 30 }, { id: "b", x: 25, y: 30.5 }];
+  assert.ok(clutter(line, me, 50, 30, 8) > 1, "through the line");
+  assert.ok(clutter(line, me, -10, 30, 8) < 0.6, "from the open side");
+
+  let seen = 0, hid = 0;
+  for (let i = 2; i < 60 && seen < 3; i += 3) {
+    const s = screenSnap(screenSetup(i).setup, { extra: { throwSeed: 100 + i } }), frames = [];
+    playScreen(s, (q) => Math.max(q.screen.rules.readyAt, q.drop.setTime, 1.7), { type: "bullet", each: (q) => record(q, frames) });
+    if (s.result.kind !== "complete") continue;
+    const d = build({ s, frames }, SH, fresh), { play: A, tape } = d.built, g = shotAt(d, A.keyT - DT);
+    assert.ok(inTraffic(tape, A));
+    assert.ok(g.of.carry.how.hold > 0);
+    const c = cam(d, A.keyT), V = screenSight(tape, A, sightOf(tape, A, g.t0));
+    hid += screenClutter(V, c.x, c.y, c.z);
+    for (let t = A.keyT + 0.4; t < Math.min(g.t1, A.end - 0.4, A.keyT + 1.5); t += 0.1) {
+      const p = tape.P(A.subject, t), at = onScreen(cam(d, t), SH.aspect, p.x, p.y, 1);
+      assert.ok(Math.abs(at.x) < 0.35, `carrier ${at.x.toFixed(2)} off the middle ${(t - A.keyT).toFixed(1)} s on`);
+    }
+    seen++;
+  }
+  assert.equal(seen, 3);
+  assert.ok(hid / seen < 0.5, `clutter ${(hid / seen).toFixed(2)}`);
 });
