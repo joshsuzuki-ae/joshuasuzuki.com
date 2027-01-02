@@ -888,6 +888,8 @@ export function planRoute(state, r, o = {}) {
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
     key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false, escortT: -1,
     around: null, looked: false,
+    // (Here from the start, so that every run keeps one shape.)
+    seen: null, give: null, ease: null, yields: null,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
   run.styles = reshape(state, r, route, g, edge, run);
@@ -2320,7 +2322,7 @@ const KIT = {
     run.aim = K.aim;
     run.around = K.around;
     run.rel = K.rel;
-    if (K.ease || run.ease) run.ease = K.ease;
+    run.ease = K.ease;
     r.startAt = K.startAt;
   },
   // Moves waypoints i0..i1 by (dx, dy), the ones before i0 by `lead` of it.
