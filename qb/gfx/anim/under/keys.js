@@ -15,10 +15,10 @@ export const GRIP = { r: HOLD, l: STEADIES };
 const grip = (r, l = {}) => ({ r: { ...GRIP.r, ...r }, l: { ...GRIP.l, ...l } });
 // The same grip as the ball lands and is drawn in: the fingers lean a
 // little toward the tail and the hands sit a touch back.
-const TAKING = grip({ at: -0.17, turn: -118, reach: 1.0 }, { at: 0.03, turn: 112 });
-const DRAWING = grip({ at: -0.19, turn: -114, reach: 0.98 }, { at: 0.03, turn: 110 });
+const TAKING = grip({ at: -0.19, turn: -110, reach: 1.0 }, { at: 0.01, turn: 118 });
+const DRAWING = grip({ at: -0.21, turn: -106, reach: 0.98 }, { at: 0.01, turn: 116 });
 // Held out, the hands sit a little nearer the middle and further back.
-const OFFERING = grip({ at: -0.17, turn: -114, reach: 1.02 }, { at: 0.05, round: 240, turn: 114, reach: 1.12 });
+const OFFERING = grip({ at: -0.19, turn: -106, reach: 1.02 }, { at: 0.03, round: 238, turn: 120, reach: 1.08 });
 
 // `hang` runs from each wrist to its elbow, left then right.
 const DOWN = [[0.55, -0.8, -0.2], [-0.35, -0.9, -0.2]];
@@ -52,8 +52,8 @@ export const PULL = key({
 // On its way up to the chest, in the carry's own grip and near its
 // attitude, turned a little with his shoulders as on the drop.
 export const GATHER = key({
-  at: [0.33, -0.89, 1.05], curl: CARRY.curl,
-  nose: [-0.21, -0.975, 0.08], over: [-0.97, 0, -0.22],
+  at: [0.32, -0.9, 1.05], curl: CARRY.curl,
+  nose: [-0.21, -0.96, 0.14], over: [-0.92, 0, -0.38],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });
 
@@ -68,7 +68,7 @@ export const BELLY = key({
 // broadside between the hands.
 export const OFFER = {
   1: key({
-    at: [0.88, -0.85, 1.0], grip: grip({ at: -0.15, turn: -112, reach: 1.05 }, { at: 0.06, round: 246, turn: 114, reach: 1.12 }),
+    at: [0.88, -0.85, 1.0], grip: grip({ at: -0.17, turn: -104, reach: 1.05 }, { at: 0.04, round: 242, turn: 120, reach: 1.08 }),
     nose: [-0.32, -0.93, 0.17], over: [-0.88, 0.28, 0.35],
     hang: [[0.75, -0.62, -0.25], [0.05, -0.9, -0.42]], twist: -0.5, lean: 0.2,
   }),

@@ -167,7 +167,8 @@ const near = (o, was, most, what, least = 0.85) => {
 
 test("the carry looks about as large on screen as before and stays clear of the field", () => {
   const K = frame(), l = lay({}, K), o = outline(K, l);
-  near(o, WAS.carry, 1.1, "carry", 0.92);
+  near(o, WAS.carry, 1.05, "carry", 0.95);
+  assert.ok(Math.abs(see(K, l.c)[1] + 0.9) < 0.015, "carried at the height it was");
   assert.ok(o.area < WAS.carry[1] * 1.15, `the carry covers ${(o.area / WAS.carry[1]).toFixed(2)} times as much`);
   assert.ok(o.shown > 0.62 && o.shown < 0.85, `${o.shown.toFixed(2)} shown`);
   assert.ok(o.top < -0.45, `the top tip reaches ${o.top.toFixed(2)}`);
@@ -199,7 +200,7 @@ test("the ball does not swell through the windup and release", () => {
       const now = outline(K, o, R.c);
       assert.ok(now.long < rest.long * 1.15 && now.area < rest.area * 1.3, `swing ${lob} swells at ${s}`);
       // A high lob is let go at the end of the arm's reach.
-      if (s > 0.09) near(now, WAS.release[lob], lob < 1 ? 1.05 : 1.15, `release ${lob}`);
+      if (s > 0.09) near(now, WAS.release[lob], lob < 1 ? 1.05 : 1.1, `release ${lob}`);
     }
   }
 });
