@@ -90,19 +90,6 @@ export function screensStep(state, dt, how) {
       else if (sb.own) sb.own = b.solid.blind = false;
     }
   }
-  if (state.phase === "live" && S.on && S.letIn[sc.kind] && sc.releasedAt != null && state.t < sc.releasedAt + 0.8) {
-    // The line releases outside; the rushers it lets through go by inside.
-    const qb = state.qb;
-    for (const r of state.rushers) {
-      const rs = r.rush;
-      if (!rs || rs.phase !== "free" || rs.readsScreen || rs.round == null) continue;
-      const o = state.byId[rs.round];
-      if (!o || o.pos !== "OL" || !o.screenBlock || !o.screenBlock.released) continue;
-      // solid-fight.js counts +1 to the left of his lane to the quarterback.
-      const left = -(qb.y - r.y);
-      rs.roundSide = left * sc.side > 0 ? -1 : 1;
-    }
-  }
   if (dt > 0) easeLine(state, dt);
   if (state.phase !== "yac") return;
   const c = state.byId[state.carrier];

@@ -151,9 +151,13 @@ export const SCREEN_SPACE = {
   odds: { rb: 1.25, te: 1.3, bubble: 1, other: 1 },
   pursue: { rb: -0.03, te: -0.02, bubble: 0.11, other: 0 },
   sooner: { rb: 0.1, te: 0.12 }, // seconds earlier the line releases
-  // Whether rushers the line lets through go by inside it. On a back's
-  // screen that brings them to the quarterback too soon.
-  letIn: { rb: false, te: true },
+  // A spare back picks up the first rusher let through and holds him up.
+  // Without solid bodies he stood in that rusher and chipped him all the way.
+  pickUp: {
+    on: true,
+    see: 6, // yards within which he takes one
+    most: 1.2, // seconds he holds him
+  },
 };
 
 const G = SCREEN_SPACE;

@@ -306,6 +306,36 @@ export function letGoStep(state, r, aim, dt) {
   return true;
 }
 
+// With solid bodies: a spare back takes on the first rusher the line lets
+// through, the inside one first, and blocks him for a while.
+function pickUp(state, b) {
+  const P = G.pickUp;
+  const blk = b.block;
+  if (!P.on || !blk.help || blk.rusherId || state.screen.releasedAt == null) return;
+  const qb = state.qb;
+  let m = null;
+  let best = Infinity;
+  for (const o of state.rushers) {
+    const rs = o.rush;
+    if (rs.letGo === undefined || rs.phase !== "free" || rs.readsScreen || rs.blockerId || o.down > 0 || (blk.only && !blk.only.has(o.id))) continue;
+    const far = hypot(o.x - b.x, o.y - b.y);
+    if (far > P.see || o.y < b.y) continue;
+    const g = far + Math.abs(o.x - qb.x);
+    if (g < best) {
+      best = g;
+      m = o;
+    }
+  }
+  if (!m) return;
+  const rs = m.rush;
+  rs.blockerId = b.id;
+  rs.phase = "approach";
+  rs.winT = P.most;
+  rs.round = null;
+  blk.rusherId = m.id;
+  blk.help = false;
+}
+
 // Whether the screen man is out: past his first spot, or near enough to it.
 export function screenOut(route, idx, x, y) {
   if (idx >= 1) return true;
@@ -829,6 +859,10 @@ export function squareUp(state, b, r, dt, setOf) {
   const sc = state.screen;
   if (!sc || !sc.kind) return false;
   const qb = state.qb;
+  if (!r && state.phase === "live" && b.pos !== "OL" && !(b.down > 0) && !state.qbRunner && !state.scramble && spaced(state)) {
+    pickUp(state, b);
+    if (b.block.rusherId) r = state.byId[b.block.rusherId];
+  }
   const ph = r ? r.rush.phase : null;
   if (b.pos !== "OL" && spaced(state) && !(b.down > 0) && ph !== "engaged" && !state.qbRunner && !state.scramble && standOff(state, b, r, dt, setOf)) return true;
   if (ph === "approach" && state.phase === "live" && !(b.down > 0)) {

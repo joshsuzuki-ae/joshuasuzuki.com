@@ -261,3 +261,23 @@ test("a snap copied mid-play goes on the same", () => {
   assert.equal(c.result.kind, s.result.kind);
   assert.equal(c.result.yards, s.result.yards);
 });
+
+test("a spare back picks up a rusher the line lets through", () => {
+  let held = 0, n = 0;
+  for (let i = 0; i < 40 && n < 6; i++) {
+    const s = screenSnap(screenSetup(i).setup);
+    const b = s.offense.find((p) => p.pos !== "OL" && p.block && p.block.help && !p.block.rusherId);
+    if (s.screen.kind !== "te" || !b) continue;
+    n++;
+    while (s.phase === "live" && s.t < 2.6) {
+      step(s);
+      const r = b.block && b.block.rusherId && s.byId[b.block.rusherId];
+      if (r && r.rush.letGo !== undefined && r.rush.phase === "engaged") {
+        assert.equal(r.rush.blockerId, b.id);
+        held++;
+        break;
+      }
+    }
+  }
+  assert.ok(n >= 3 && held >= n / 2, `${held} of ${n} picked up`);
+});
