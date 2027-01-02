@@ -42,6 +42,8 @@ export const FIGHT_RULES = {
   plainHip: 1.0, // radians the plainer pocket's blocker is turned off his line
   plainBuild: 0.6, // seconds over which that happens
   settle: 1.0, // seconds before the win inside which a helper no longer changes it
+  tell: 6, // steps between fresh forecasts of the win
+  every: 3, // steps between looks for a body in the lane
 };
 
 const K = FIGHT_RULES;
@@ -107,13 +109,18 @@ export function fightStep(state, dt, how) {
   if (!K.on || how !== "play" || state.phase !== "live" || state.qbRunner || state.runFit || !(dt > 0)) return;
   const R = state.rushers;
   if (!R) return;
+  const beat = Math.round(state.t * 60);
   for (let i = 0; i < R.length; i++) {
     const r = R[i];
+    const rs = r.rush;
+    if (!rs || rs.phase === "engaged") continue;
+    const look = (beat + i) % K.every === 0;
+    if (!look && !rs.round) continue;
     if (coming(state, r)) {
-      if (!r.rush.readsScreen) wayRound(state, r, state.qb, dt);
+      if (!rs.readsScreen) wayRound(state, r, state.qb, dt, look);
     } else if (nearing(state, r)) {
-      const b = state.byId[r.rush.blockerId];
-      if (b) wayRound(state, r, b, dt);
+      const b = state.byId[rs.blockerId];
+      if (b) wayRound(state, r, b, dt, look);
     }
   }
 }
@@ -145,7 +152,8 @@ function gather(list, r, qb) {
 }
 
 // `qb` is whom he is going at: the quarterback, or his blocker.
-function wayRound(state, r, qb, dt) {
+// With `look` he picks the body to go round; between looks he keeps to it.
+function wayRound(state, r, qb, dt, look) {
   const rs = r.rush;
   const toBlock = qb !== state.qb;
   let ux = qb.x - r.x;
@@ -157,8 +165,13 @@ function wayRound(state, r, qb, dt) {
   const go = r.vx * ux + r.vy * uy;
   if (go < -0.5) return;
   near = 0;
-  if (!toBlock) gather(state.offense, r, qb);
-  gather(state.defense, r, qb);
+  if (look) {
+    if (!toBlock) gather(state.offense, r, qb);
+    gather(state.defense, r, qb);
+  } else {
+    const p = state.byId[rs.round];
+    if (p && !(toBlock && p.side === "O")) NEAR[near++] = p;
+  }
   if (!near) {
     if (rs.round) rs.round = null;
     return;
