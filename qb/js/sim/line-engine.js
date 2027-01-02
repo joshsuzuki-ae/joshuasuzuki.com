@@ -60,7 +60,10 @@ export const LINE = {
   shovel: { floor: -0.15, top: 0.9, push: 1.3, lane: 0.2, wide: 1.15, open: 1.6, 
     // Seconds a block is kept after the flip, [end chased, end sat], and
     // the same where the screen rules hold its man behind the line.
-    keep: [1.1, 1.3], keepLegal: [1.08, 0.7] },
+    keep: [1.7, 1.3], keepLegal: [1.08, 0.7],
+    // Where its man crosses the line, from where the flip is caught, and
+    // the room each man of a pair leaves him there.
+    laneLegal: 0.5, cross: 1.0, crossLegal: 0.9, crossOn: 0.5, room: 1.2, aside: 2.8, asideAcc: 12, crowd: 1.05 },
   room: 1.0, // yards a pair keeps off the faking back
 };
 
@@ -142,7 +145,9 @@ export function planLine(state) {
   if (foes.length > line.length) return;
   const F = { men: [], foes: [], flow: LINE.flow[P.runType] ?? LINE.flow.other, ran: null, lane: null };
   if (P.fam === "shovel") {
-    F.lane = state.ballX + (P.flipSide || 1) * LINE.shovel.lane;
+    const fl = P.flip ? state.byId[P.flip] : null;
+    F.legal = !!(fl && fl.route.legal);
+    F.lane = state.ballX + (P.flipSide || 1) * (F.legal ? LINE.shovel.laneLegal : LINE.shovel.lane);
     F.flow *= 0.5;
   }
   const pairs = new Map(match(line, foes).map(([b, d]) => [b.id, d]));
@@ -157,7 +162,7 @@ export function planLine(state) {
     rs.blockerId = b.id;
     rs.crash = null;
     rs.loop = null;
-    F.foes.push({ id: d.id, by: b.id, two: null, up: d.y - state.los > LINE.front, x: d.x, y: d.y, off: m.off + LINE.lag });
+    F.foes.push({ id: d.id, by: b.id, two: null, up: d.y - state.los > LINE.front, x: d.x, y: d.y, off: m.off + LINE.lag, way: 0, going: 0 });
   }
   // Uncovered men join a neighbour on an inside defender.
   let combos = 0;
@@ -346,15 +351,25 @@ export function lineFoe(state, d, dt) {
   const floor = state.los + (shovel ? S.floor : LINE.floor) - o.oy * LINE.gap - over * LINE.give;
   if (over > 0) vy -= LINE.give * clamp(over * 2, 0, 1.3);
   vy = clamp(vy, Math.min(0.5, (floor - d.y) * 4), Math.max(-0.5, (top - d.y) * 4));
+  let acc = age < 0.4 ? 14 : 8;
   if (shovel) {
-    vx += laneOut(state, F, (d.x + b.x) / 2) * S.open;
+    const fs = P.flipSide || 1;
+    const thrown = air && state.ball.targetId === P.flip && !!state.ball.target;
+    const at = thrown ? state.ball.target.x + fs * (F.legal ? S.crossLegal : S.cross) : F.lane;
+    const a = t > LINE.late && !air ? 0 : aside(state, F, f, d, at, at + fs * (F.legal ? S.crossOn : S.crossOn * 2), thrown ? S.aside : S.open);
+    f.going = Math.abs(a);
+    if (a) {
+      vx = a;
+      acc = Math.max(acc, S.asideAcc);
+    } else if (f.way) vx = f.way * Math.max(0, vx * f.way);
+    if (thrown) vy = Math.max(vy, 0);
     const fl = state.byId[P.flip];
     if (fl && Math.abs(fl.x - b.x) < 2 && b.y - fl.y < 0.9 && (b.x - fl.x) * (P.flipSide || 1) > -0.5) vy = Math.max(vy, Math.min(2.2, (top + 0.3 - d.y) * 5));
   }
   // Off the back selling his fake.
   const rb = P.rb ? state.byId[P.rb] : null;
   if (rb && P.decided !== null && dist(rb, b) < LINE.room + 0.6 && rb.y < b.y) vy = Math.max(vy, 0.6);
-  ease(d, vx, vy, age < 0.4 ? 14 : 8, dt);
+  ease(d, vx, vy, acc, dt);
   face(d, b.x, b.y);
   return true;
 }
@@ -408,23 +423,67 @@ export function lineAfter(state, d, c, dt) {
     return false;
   }
   const v = 0.7;
-  ease(d, ((c.x - d.x) / g) * v, ((c.y - d.y) / g) * v, 8, dt);
+  if (F.lane !== null) {
+    // The shovel's man runs through: the pair makes way to one side.
+    const b = state.byId[f.by];
+    const up = Math.max(c.vy, 3);
+    const x1 = c.x + (c.vx * clamp((b.y - c.y) / up, 0, 0.6));
+    const x2 = c.x + (c.vx * clamp((d.y - c.y) / up, 0, 0.8));
+    const a = c.y > d.y + 0.8 ? 0 : aside(state, F, f, d, x1, x2);
+    f.going = Math.abs(a);
+    ease(d, a, a ? 0.4 : 0.2, LINE.shovel.asideAcc, dt);
+  } else ease(d, ((c.x - d.x) / g) * v, ((c.y - d.y) / g) * v, 8, dt);
   for (const id of [f.by, f.two]) {
     const m = id ? manOf(F, id) : null;
     if (!m || m.rec < 0) continue;
     const b = state.byId[m.id];
     face(b, d.x, d.y);
-    ease(b, d.vx + clamp((d.x + m.ox * LINE.gap - b.x) * 5, -3, 3), d.vy + clamp((d.y + m.oy * LINE.gap - b.y) * 5, -3, 3), 14, dt);
+    ease(b, d.vx + clamp((d.x + m.ox * LINE.gap - b.x) * 5, -3, 3), d.vy + clamp((d.y + m.oy * LINE.gap - b.y) * 5, -3, 3), F.lane !== null ? 18 : 14, dt);
   }
   face(d, state.byId[f.by].x, state.byId[f.by].y);
   return true;
 }
 
-// Which way, and how hard, to step out of the shovel's lane.
-function laneOut(state, F, x) {
-  const off = x - F.lane;
-  const w = clamp(1 - Math.abs(off) / LINE.shovel.wide, 0, 1);
-  return w * (Math.abs(off) < 0.05 ? state.rpoRun.side : Math.sign(off));
+// The pace across at which a pair clears the way of a runner crossing at
+// x1 (by the blockers) and x2 (by the defender). The side is chosen once.
+function aside(state, F, f, d, x1, x2, most = LINE.shovel.aside) {
+  const S = LINE.shovel;
+  let lo = d.x - x2;
+  let hi = lo;
+  for (const id of [f.by, f.two]) {
+    const m = id ? manOf(F, id) : null;
+    if (!m || m.rec < 0) continue;
+    const off = state.byId[id].x - x1;
+    lo = Math.min(lo, off);
+    hi = Math.max(hi, off);
+  }
+  if (lo > S.room || hi < -S.room) {
+    // A pair inside this one is making way: give it room.
+    for (const e of F.foes) {
+      if (e === f || !e.way || !(e.going > 0)) continue;
+      const q = state.byId[e.id];
+      const gap = (d.x - q.x) * e.way;
+      if (q.rush.phase === "engaged" && gap > 0 && gap < 2.2 && Math.abs(q.y - d.y) < 1.2) return e.way * Math.min(most, e.going * clamp((2.2 - gap) / 0.8, 0, 1));
+    }
+    return 0;
+  }
+  if (!f.way) f.way = Math.abs(lo + hi) < 0.2 ? state.rpoRun.side : lo + hi > 0 ? 1 : -1;
+  const need = f.way > 0 ? S.room - lo : S.room + hi;
+  let v = Math.min(most, need * 4);
+  // Not into a neighbour.
+  for (const o of F.men) {
+    if (o.on === f.id && o.rec >= 0) continue;
+    const q = state.byId[o.id];
+    for (const id of [f.by, f.two]) {
+      const m = id ? manOf(F, id) : null;
+      if (!m || m.rec < 0) continue;
+      const b = state.byId[id];
+      const ahead = (q.x - b.x) * f.way;
+      if (ahead <= 0 || Math.abs(q.y - b.y) > 1.0) continue;
+      v = Math.min(v, Math.max(0, (ahead - S.crowd) * 5 + Math.max(0, q.vx * f.way) * 0.8));
+    }
+  }
+  return f.way * v;
 }
 
 // ------------------------------------------------------------ blockers
@@ -811,8 +870,8 @@ export function pickFoe(state, fit, m, p, own, run) {
     const g = dist(o, p);
     if (g >= bd) continue;
     if (run && dist(o, run.rb) < 2) continue;
-    // Not one a teammate is about to take.
-    if (fit.men.some((q) => q !== m && q.on === e.id && dist(state.byId[q.id], o) < 2)) continue;
+    // Not one a teammate is about to take, or two are coming for.
+    if (fit.men.some((q) => q !== m && q.on === e.id && (q.mate || dist(state.byId[q.id], o) < 2))) continue;
     bd = g;
     best = e;
   }
