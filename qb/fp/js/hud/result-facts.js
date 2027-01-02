@@ -5,6 +5,10 @@ import { num, manOf } from "./result-words.js";
 // Null on a snap kept without it (menus/finals.js rebuilds one from the grade).
 export const pressedAt = (ti) => (ti && !ti.throwaway && num(ti.commandT) ? ti.commandT : null);
 
+// A throw the answer key has no numbers for, which the grade holds at 0.
+export const UNSTUDIED = /^The answer key studied no throw to (\S+): the expected play$/;
+export const isUnstudied = (g) => !!g && /The answer key studied no throw to \S+: the expected play/.test(g.why || "");
+
 // The teammate who caught a ball meant for another man, or null.
 export function otherCatcher(s, r) {
   const ti = s && s.throwInfo;

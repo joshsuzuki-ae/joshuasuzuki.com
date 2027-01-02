@@ -66,13 +66,26 @@ test("the card names the teammate who caught the ball", async () => {
   assert.equal(M.outcomeOf(s, { ...entry, result: { ...stray.result, kind: "incomplete", why: "dropped" } }).target, to.label);
 });
 
-test("a throw outside the reads is explained in plain words", async () => {
+test("a throw the key didn't study is explained in plain, neutral words", async () => {
   const { M, base, snaps } = await setup();
-  const say = (who, reads = []) => M.reasonOf({ ...base.state, reads }, { ...base.entry, grade: { ...base.entry.grade, play: 0, notes: [], why: `The answer key studied no throw to ${who}: the expected play.` } }).text;
-  assert.equal(say("X"), "X isn't one of this play's reads, so no extra credit.");
-  assert.equal(say("him"), "No fault on the throw to him, but no extra credit.");
-  assert.equal(say("Z", [{ id: base.state.throwInfo.targetId, n: 1 }]), "No fault on the throw to Z, but no extra credit.");
-  assert.ok(!snaps.BROKEN.test(say("RB")));
+  const { state: s, entry } = base;
+  const id = s.throwInfo.targetId;
+  const graded = (who, checks = {}) => ({ ...entry, grade: { ...entry.grade, play: 0, notes: [], why: `The answer key studied no throw to ${who}: the expected play.`, checks: { decision: "sound", timing: "on", lateBy: 0, ...checks }, everyThrow: (entry.grade.everyThrow || []).filter((x) => x.id !== id) } });
+  const chips = (b) => b.sections.flatMap((x) => [x.verdict, x.timing]).filter(Boolean).map((v) => v.text);
+  for (const who of ["X", "RB", "him"]) for (const reads of [[], [{ id, n: 1 }]]) for (const at of [{ ...s, reads }, null]) {
+    const e = graded(who);
+    const said = M.reasonOf(at, e).text;
+    assert.equal(said, `The throw to ${who} costs nothing and earns no extra credit.`);
+    assert.ok(!snaps.BROKEN.test(said));
+  }
+  for (const checks of [{}, { timing: "early" }, { decision: "worse" }]) {
+    const e = graded("X", checks);
+    assert.ok(!chips(M.breakdownOf(s, e)).some((t) => /read|Trap/.test(t)), chips(M.breakdownOf(s, e)).join());
+    assert.doesNotMatch(M.tapeCaption({ title: "Catch point", text: "" }, s, e).text || "", /stud|Sound read/);
+  }
+  // A studied read keeps its chip.
+  const e = graded("X");
+  assert.ok(chips(M.breakdownOf(s, { ...e, grade: { ...e.grade, why: "Something else." } })).includes("Sound read"));
 });
 
 test("a shovel is tagged as a shovel", async () => {
