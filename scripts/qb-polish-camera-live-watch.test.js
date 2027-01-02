@@ -40,7 +40,8 @@ test("a short catch is seen from his eyes and a middling one from higher when bl
   assert.equal(overLimit(12), 0);
   assert.ok(overLimit(20) > 0.5 && overLimit(20) < OVER.most);
   assert.ok(OVER.most <= 1.2);
-  const s = snap("2027-01-07", "mcvay");
+  // (A short catch after which the view both rises and leans its full way.)
+  const s = snap("2027-01-12", "reid");
   const c = camera();
   let top = 0, early = 0, off = 0, flown = 0;
   play(s, [c], {
