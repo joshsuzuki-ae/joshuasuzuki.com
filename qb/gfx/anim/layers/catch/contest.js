@@ -48,7 +48,7 @@ export function contestReach(s, id, t, after = 0) {
   return null;
 }
 
-const spot = () => ({ id: "", it: null, r: null, x: 0, y: 0, vx: 0, vy: 0, at: -1, px: 0, py: 0, pvx: 0, pvy: 0, arm: 0.6, mid: 1.58, wide: 0.22, far: 0, face: 0, ix: 0, iy: 0, iz: 0, led: false });
+const spot = () => ({ id: "", it: null, r: null, x: 0, y: 0, vx: 0, vy: 0, at: -1, px: 0, py: 0, pvx: 0, pvy: 0, arm: 0.6, mid: 1.58, wide: 0.22, far: 0, face: 0, ix: 0, iy: 0, iz: 0, led: false, run: 0, open: 9 });
 
 function duelOf(f) {
   return (f.duel ||= {
@@ -165,6 +165,10 @@ function foreseeFoe(D, q, it, F, f, left) {
     x += mx * k; y += my * k;
   }
   q.x = x; q.y = y; q.vx = vx; q.vy = vy;
+  // How far round from his run he can open his chest at this pace.
+  const sp = Math.hypot(vx, vy), m = F.last(p.id), C = m && m.catcher && m.catcher.mode === "go" ? m.catcher : null;
+  q.run = m ? wrap(m.intent.face - (C ? C.turned : 0)) : Math.atan2(vy, vx);
+  q.open = sp > 3 ? lerp(9, 2.2, smooth(3, 7.5, sp)) : 9;
 }
 
 // How far from his middle a man's hands meet a ball at `z` without strain.
@@ -176,7 +180,7 @@ function span(q, z, two) {
 const inner = (q, z) => lerp(q.wide + 0.3 * q.arm, 0.3 * q.arm, smooth(0.7, 1.2, (z - q.mid) / q.arm));
 
 const goal = [0, 0, 0];
-const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1, gap: 0, side: 1, open: 0, keep: 0.12 };
+const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1, gap: 0, side: 1, open: 0, keep: 0.12, run: 0, turn: 9 };
 function cost(D, x, y) {
   const dx = x - W.ox, dy = y - W.oy, k = W.k;
   let c = 0.6 * Math.hypot(x - W.rx, y - W.ry) / k;
@@ -187,6 +191,11 @@ function cost(D, x, y) {
     const d = Math.hypot(x - W.X.x, y - W.X.y) / k, lo = W.lo / k, hi = W.hi / k;
     if (d < lo) c += 6 * (lo - d) * (lo - d) * 4 + (lo - d);
     if (d > hi) c += W.wx * (8 * (d - hi) * (d - hi) + (d - hi));
+    if (W.turn < 9) {
+      // Not behind a man running too fast to come round.
+      const back = Math.max(0, Math.abs(wrap(Math.atan2(y - W.X.y, x - W.X.x) - W.run)) - W.turn);
+      c += 0.5 * back + 0.6 * back * back;
+    }
     if (W.gap > 0.05) {
       // Not round the far side of either man, where the other would
       // have to reach through him, nor squeezed in between two bodies.
@@ -229,7 +238,7 @@ function settle(D, f) {
   const src = Math.atan2(-f.uy, -f.ux);
   const to = O.far > 0.05 ? Math.atan2(D.raw[1] - O.y, D.raw[0] - O.x) : src;
   const lo = inner(O, o[2]), hi = Math.max(lo + 0.05 * k, span(O, o[2], mine || play === "pick"));
-  W.k = k; W.ox = O.x; W.oy = O.y; W.X = X; W.was = D.ang; W.most = CONTEST.bend; W.gap = 0;
+  W.k = k; W.ox = O.x; W.oy = O.y; W.X = X; W.was = D.ang; W.most = CONTEST.bend; W.gap = 0; W.turn = mine ? A.open : 9; W.run = A.run;
   W.keep = lerp(0.12, 0.6, smooth(0.4, 0.15, D.left));
   if (mine) {
     W.face = R.face; W.slack = 0.45;
@@ -408,7 +417,7 @@ function stand(q, it, F, f, ago, x, y) {
   q.vx = paceX(it); q.vy = paceY(it);
   const told = Number.isFinite(x + y) && Math.hypot(x - it.x, y - it.y) < 6;
   q.x = told ? x : it.x - q.vx * ago; q.y = told ? y : it.y - q.vy * ago;
-  q.face = Math.atan2(-f.uy, -f.ux); q.led = false;
+  q.face = Math.atan2(-f.uy, -f.ux); q.led = false; q.open = 9;
   q.ix = -f.ux * 0.7 * q.arm; q.iy = -f.uy * 0.7 * q.arm; q.iz = 0.12 * f.scale;
 }
 
@@ -432,12 +441,12 @@ export function createPart() {
   return { on: false, D: null, r: null, m: null, play: "", w: 0, kind: "", force: 0, nx: 0, ny: 0, gap: 9, other: "", left: 0,
     one: -1, two: 1, brace: 0, age: 0, span: 0.45, hop: 0, set: false, posed: false, took: false, fresh: true,
     at: [0, 0, 0], c0: [0, 0, 0], thru: [0, 0, 0], hand: [0, 0, 0], was: [0, 0, 0],
-    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0, bw: 0, bt: [0, 0, 0] };
+    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0, lag: 0, bw: 0, bt: [0, 0, 0] };
 }
 export function joinDuel(C, D, m) {
   const J = (C.duel ||= createPart());
   J.on = true; J.D = D; J.r = null; J.m = m; J.play = D.play; J.w = 0; J.kind = ""; J.force = 0; J.other = "";
-  J.one = -1; J.two = 1; J.brace = J.age = J.hop = J.way = J.off = J.lunge = J.gx = J.gy = J.px = J.py = J.turn = J.twist = J.shared = J.tug = J.left = J.bw = 0;
+  J.one = -1; J.two = 1; J.brace = J.age = J.hop = J.way = J.off = J.lunge = J.gx = J.gy = J.px = J.py = J.turn = J.twist = J.shared = J.tug = J.left = J.bw = J.lag = 0;
   J.jolt = 1; J.set = J.took = J.posed = false; J.fresh = true; J.nx = J.ny = 0; J.gap = 9; J.lead = C.lead;
   return J;
 }

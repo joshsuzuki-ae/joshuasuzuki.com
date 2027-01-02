@@ -183,7 +183,7 @@ function gather(G, F, f, cut, dt) {
       if (q) { A.ex = q.x; A.ey = q.y; A.known = true; }
       else if (C && C.mode === "go" && !C.fresh) { A.ex = C.pred.x; A.ey = C.pred.y; A.known = true; }
       else {
-        const go = lead * 0.75;
+        const go = lead * lerp(0.95, 0.75, smooth(0.3, 0.8, lead));
         A.ex = it.x + vx * go; A.ey = it.y + vy * go;
       }
       if (C && C.mode === "go") { A.gx = C.apart.gx; A.gy = C.apart.gy; }
@@ -244,7 +244,9 @@ export function stepCrowd(F, f, dt, cut) {
       const pair = fighting(A, B, f, D), R = roomOf(A, B, pair, f);
       // Share of the way B gives.
       const give = !A.able ? 1 : !B.able ? 0 : A.rank === B.rank ? 0.5 : lerp(0.5, A.rank < B.rank ? 0.8 : 0.2, Math.min(1, Math.abs(A.rank - B.rank) * 1.2 + 0.3));
-      const lead = f.air && (A.known || B.known) ? 1 - smooth(0.3, 0.6, f.left) : 0;
+      // Where one of them is only guessed at, it counts later.
+      const sure = A.known && B.known;
+      const lead = !f.air || (!A.known && !B.known) ? 0 : sure ? 1 - smooth(0.3, 0.6, f.left) : 1 - smooth(0.15, 0.4, f.left);
       if (A.C || A.duel || A.id === f.id) wall(A, B, R, pair, A.able && B.able ? 1 - give : A.able ? 1 : 0, lead);
       if (B.C || B.duel || B.id === f.id) wall(B, A, R, pair, A.able && B.able ? give : B.able ? 1 : 0, lead);
 
@@ -267,15 +269,25 @@ export function stepCrowd(F, f, dt, cut) {
       const sx = B.x - A.x, sy = B.y - A.y, sl = Math.hypot(sx, sy) || 1;
       let lx = sx / sl, ly = sy / sl;
       if (d0 > 0.05 * k) { lx += (0.6 * n0x) / d0; ly += (0.6 * n0y) / d0; }
+      // How close they are now: near each other already, they part the
+      // way they stand, whatever is coming.
+      const now = 1 - smooth(R + 0.15 * k, R + 0.9 * k, sl);
+      let trust = 1;
       if (d2 < R) {
         const fx = B.ex - A.ex, fy = B.ey - A.ey, fl = Math.hypot(fx, fy);
-        if (fl > 0.1) { const u = lead * smooth(0.05, 0.3, f.left) * 1.5; lx += (u * fx) / fl; ly += (u * fy) / fl; }
+        if (fl > 0.1) {
+          const same = (fx * sx + fy * sy) / (fl * sl);
+          trust = lerp(1, smooth(-0.2, 0.5, same), now);
+          const u = lead * smooth(0.05, 0.3, f.left) * 1.5 * (1 - 0.8 * now);
+          lx += (u * fx) / fl; ly += (u * fy) / fl;
+        } else trust = 1 - now;
       }
       lx -= f.uy * 0.05 * sg; ly += f.ux * 0.05 * sg;
       let l = Math.hypot(lx, ly) || 1, ax = lx / l, ay = ly / l;
       const W = wayOf(G, A, B);
-      if (!cut && W.tick >= G.tick - 6) {
-        const wx = W.x * sg, wy = W.y * sg;
+      const wx = W.x * sg, wy = W.y * sg;
+      // (A way held from before that now leads into him is let go.)
+      if (!cut && W.tick >= G.tick - 6 && ((wx * sx + wy * sy) / sl > -0.1 || sl < 0.2 * k)) {
         if (ax * wx + ay * wy < 0.2) { ax = wx; ay = wy; }
         else { const e = damp(0.08, dt); ax = wx + (ax - wx) * e; ay = wy + (ay - wy) * e; l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l; }
       }
@@ -284,7 +296,7 @@ export function stepCrowd(F, f, dt, cut) {
       const hx0 = B.wx - A.wx, hy0 = B.wy - A.wy;
       let need = clear(A, B, dx + hx0, dy + hy0, ax, ay, R);
       if (d1 < R) need = Math.max(need, clear(A, B, hx + hx0, hy + hy0, ax, ay, R) * (1 - 0.4 * (h / TRIM.ahead)));
-      if (d2 < R) need = Math.max(need, clear(A, B, ex + hx0, ey + hy0, ax, ay, R) * lead);
+      if (d2 < R && trust > 0) need = Math.max(need, clear(A, B, ex + hx0, ey + hy0, ax, ay, R) * lead * trust);
       need = Math.min(need, 0.8 * k) * w;
       if (need <= 0) continue;
       // What one cannot give the other does.
@@ -296,6 +308,22 @@ export function stepCrowd(F, f, dt, cut) {
       A.wx -= ax * a; A.wy -= ay * a; B.wx += ax * b; B.wy += ay * b;
       if (need > A.best) { A.best = need; A.with = B.id; A.ax = -ax; A.ay = -ay; A.give = 1 - give; }
       if (need > B.best) { B.best = need; B.with = A.id; B.ax = ax; B.ay = ay; B.give = give; }
+    }
+  }
+  // Giving way to one man never carries him into another.
+  for (let i = 0; i < L.length; i++) {
+    const A = L[i];
+    if ((!A.wx && !A.wy) || A.down) continue;
+    for (let j = 0; j < L.length; j++) {
+      const B = L[j];
+      if (B === A || B.down || !B.in || Math.abs(A.x - B.x) > 2 * k || Math.abs(A.y - B.y) > 2 * k) continue;
+      const dx = A.x + A.ox - B.x - B.ox, dy = A.y + A.oy - B.y - B.oy, d = Math.hypot(dx, dy);
+      if (d < 1e-3) continue;
+      const ux = dx / d, uy = dy / d, into = -(A.wx * ux + A.wy * uy);
+      if (into <= 0) continue;
+      const gap = between(A.px, A.py, A.nx - A.px, A.ny - A.py, -dx + B.px, -dy + B.py, B.nx - B.px, B.ny - B.py);
+      const over = into - Math.max(0, Math.min(d, gap) - roomOf(A, B, fighting(A, B, f, D), f));
+      if (over > 0) { A.wx += ux * over; A.wy += uy * over; }
     }
   }
   G.on = G.w > 0;

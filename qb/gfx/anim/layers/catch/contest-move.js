@@ -108,6 +108,8 @@ function plan(C, J, m, f, snap) {
   const hand = J.r ? J.r.hand : "";
   let two = hand === "both" || (!hand && far < 0.6 * k);
   if (two && far > (J.play === "pick" ? 1.6 : 1.3) * A + CONTEST.step * k) two = false;
+  // Round behind him at a run, only one hand gets there.
+  if (two && J.play !== "pick" && far > 0.2 * k && Math.abs(off) - most > 1.1) two = false;
   if (!snap && C.hands > 0.1) two = J.one < 0;
   const slack = two ? 0.35 : 0.7;
   const need = off - clamp(off, -slack * 0.6, slack * 0.6);
@@ -115,7 +117,9 @@ function plan(C, J, m, f, snap) {
   J.twist = clamp(need - J.turn, -0.95, 0.95);
   const chest = I.face + J.turn + J.twist;
   J.chest = chest;
-  const lat = -dx * Math.sin(chest) + dy * Math.cos(chest);
+  // The hips may lag the heading he was given.
+  const seen = chest - clamp(J.lag, -1.2, 1.2) * 0.6;
+  const lat = -dx * Math.sin(seen) + dy * Math.cos(seen);
   if (snap || C.hands <= 0.1) {
     if (two) J.one = -1;
     else {
@@ -324,7 +328,12 @@ export function poseDueler(C, m, F, f, dt) {
     let twist, hips, pitch, roll, sx, sy, sz;
     if (go || !J.posed) {
       let g = wrap(J.chest - m.frame.face - hip);
-      if (Math.abs(g) > 2.2) { if (!J.way) J.way = Math.sign(J.off) || 1; if (g * J.way < 0) g += J.way * 2 * Math.PI; } else J.way = Math.sign(g);
+      J.lag = wrap(g - wrap(J.chest - m.frame.face));
+      // Under way, the chest stays round the side it went.
+      if (Math.abs(g) > 2.2 || (!cut && C.posed && C.body > 0.3 && g * J.way < -1.3)) {
+        if (!J.way) J.way = Math.abs(J.off) > 0.8 ? Math.sign(J.off) : Math.sign(g) || 1;
+        if (g * J.way < 0) g += J.way * 2 * Math.PI;
+      } else J.way = Math.sign(g);
       hips = clamp(g - clamp(g, -0.95, 0.95), -0.6, 0.6);
       twist = clamp(g - hips, -1.05, 1.05);
       const ch = qa(UP, hip + hips + twist), r = qv(qi(ch), sub(ball, mid));
@@ -400,7 +409,12 @@ export function poseDueler(C, m, F, f, dt) {
 function reachTo(sk, c, one, size) {
   const z = sizeOf(sk), A = z.arm;
   const out = smooth(z.half * 0.8, z.half + 0.3 * A, Math.abs(c[0]));
-  c = clearBody(sk, [c[0], c[1], Math.max(c[2], lerp(z.front, -0.3 * A, out))], size, 0.8);
+  if (one >= 0) {
+    // One hand reaches further back beside him than two can.
+    const s = one ? -1 : 1, wide = z.wide + 0.15 * A, behind = smooth(z.front, -0.25 * A, c[2]) * (1 - smooth(0.1, 0.3, c[1]));
+    c = [s * lerp(s * c[0], Math.max(s * c[0], wide), behind), c[1], Math.max(c[2], -0.65 * A)];
+    c = mix(clearBody(sk, c, size, 0.8), c, smooth(z.wide, wide, s * c[0]) * behind);
+  } else c = clearBody(sk, [c[0], c[1], Math.max(c[2], lerp(z.front, -0.3 * A, out))], size, 0.8);
   for (let pass = 0; pass < 3; pass++) for (let i = 0; i < 2; i++) {
     if (one >= 0 && one !== i) continue;
     const S = [(i ? -1 : 1) * z.half * 0.8, 0.02, 0.04], d = sub(c, S), n = len(d), max = A + (one >= 0 ? 0.16 : 0.12);
