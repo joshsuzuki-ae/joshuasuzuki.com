@@ -6,6 +6,7 @@
 import { wrap } from "./locomotion/math.js";
 import { flightAt, flightVel, closesIn, breaks, laneAt } from "./layers/catch/flight.js";
 import { DT } from "../../js/sim/engine.js";
+import { deflects, ownsLane } from "./layers/deflect/read.js";
 import { createCatcher, resetCatcher, start, startLane, aimLane, stepCatcher, resume } from "./layers/catch/catcher.js";
 
 const OPEN = 0.8; // seconds before the ball arrives that he may commit
@@ -48,6 +49,7 @@ const at = [0, 0, 0], vel = [0, 0, 0];
 
 // Steps one defender before he is animated. Returns his catcher or null.
 export function defend(R, m, F, f, dt, cut) {
+  if (ownsLane(F.play, m.id)) { if (R.C && R.C.mode) resetCatcher(R.C); rest(R); return null; }
   let C = R.C;
   const I = m.intent, p = m.it.p;
   if (C && C.mode) {
@@ -76,7 +78,7 @@ export function defend(R, m, F, f, dt, cut) {
             stepCatcher(C, m, F, f, dt, cut);
           }
         }
-        if (!(C && C.mode) && f.left > 0.2 && f.now > 0.04) {
+        if (!(C && C.mode) && f.left > 0.2 && f.now > 0.04 && !deflects(F.play)) {
           const t = laneTime(f, I, p);
           if (t > 0) {
             C = R.C ||= createCatcher(m, true);
