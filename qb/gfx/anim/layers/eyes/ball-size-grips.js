@@ -24,8 +24,9 @@ export const GRIP = onBall(HOLD);
 export const STEADYING = { at: -0.04, round: 256, turn: 115, reach: 1.1, side: 0.15, roll: -6, cup: -8, cock: 6, fit: LIGHT };
 export const STEADY = onBall(STEADYING);
 // Through the fastest part of the swing the hand pivots about the middle
-// of the palm, fingers toward the nose, so the wrist stays in line.
-export const LET = onBall({ ...HOLD, at: -0.23, round: 50, turn: -82, reach: 0.87, side: 0.04, roll: 8, cup: -3 });
+// of the palm, fingers toward the nose, so the wrist stays in line and
+// the hand turns over smoothly once the ball is gone.
+export const LET = onBall({ ...HOLD, at: -0.26, round: 58, turn: -87, reach: 0.75, side: 0.04, roll: 11, cup: 4, cock: 15 });
 // The off hand alone, taking it up as the throwing hand would.
 export const MIRROR = onBall({ ...HOLD, round: -HOLD.round, turn: -HOLD.turn });
 

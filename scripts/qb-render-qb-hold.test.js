@@ -224,7 +224,8 @@ test("the thumbs stay clear of each other through the gather and in the carry", 
       const gap = thumbGap(rig, "hand", K, lay({ t: S0.snap + since }, K));
       assert.ok(gap > least, `thumbs ${gap.toFixed(1)} apart ${since.toFixed(2)} s after the catch at ${K.aspect.toFixed(2)}`);
     }
-    assert.ok(thumbGap(rig, "hand", K, lay({}, K)) > least * 1.6, "a gap between the thumbs in the carry");
+    // Held further off with a true-size ball, the hands look smaller.
+    assert.ok(thumbGap(rig, "hand", K, lay({}, K)) > least * 1.3, "a gap between the thumbs in the carry");
   }
 });
 

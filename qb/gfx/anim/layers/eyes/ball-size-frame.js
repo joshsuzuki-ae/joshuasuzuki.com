@@ -1,40 +1,78 @@
-// How far from the eye the hands hold a ball of a given size, so that a
-// true-size ball reads clearly without crowding the field or the controls.
-import { clamp } from "../../locomotion/math.js";
+// How far from the eye the hands hold a ball of a given size. A true-size
+// ball and the hands on it are moved out together, so that carried it
+// covers little more of the picture than the smaller ball it replaced,
+// and no more through the windup and release.
+import { clamp, lerp } from "../../locomotion/math.js";
 
 // Ball length over arm length that the framing was first laid out for,
 // and the same for a true-size ball.
-const LAID = 0.36, TRUE = 0.493;
-const BASE = 1 + 0.35 * (LAID / 0.29 - 1);
+const LAID = 0.3606, TRUE = 0.4931;
+// The depth factor motion.js gives every framed place.
+const plain = (r) => 1 + 0.35 * Math.max(0, r / 0.29 - 1);
+const BASE = plain(LAID);
 
 // How far a ball `size` long, held by arms `L` long, has come from the
 // size first laid out (0) to true size (1).
 export const fullness = (size, L) => clamp((size / L - LAID) / (TRUE - LAID), 0, 1.5);
 
-// What each share of the way to true size adds to the depth. Carried,
-// over half the growth shows; drawn back and thrown, about a third.
-const CARRIED = 0.12, THROWN = 0.24;
+// How much further off a true-size ball is held than the first one. It
+// is 1.37 times as long.
+const CARRIED = 1.32, THROWN = 1.4;
 
-// Factor on every framed depth. `thrown` runs 0..1 from the carry to
+// Factor on the depth of a hold. `thrown` runs 0..1 from the carry to
 // full cock.
 export function depthFor(size, L, thrown = 0) {
   const r = size / L;
-  if (r <= LAID) return 1 + 0.35 * Math.max(0, r / 0.29 - 1);
-  const k = fullness(size, L);
-  return BASE * (1 + (CARRIED + (THROWN - CARRIED) * thrown) * k);
-}
-
-// Share of that extra depth a throw takes: less the higher it is let go
-// and on an upright phone (`tall` 1), where the arm has least to spare.
-export function thrownFor(up, tall = 0) {
-  const high = clamp((up - 0.2) / 0.3, 0, 1);
-  return (1 - 0.6 * high) * (1 - 0.5 * tall) - 0.9 * high * tall;
+  if (r <= LAID) return plain(r);
+  return BASE * (1 + (lerp(CARRIED, THROWN, thrown) - 1) * fullness(size, L));
 }
 
 // The same for the stand-in hands under center, whose places were laid
-// out for a depth factor of 1. They go out about as far as the carry's do.
+// out for a factor of 1.
 export const underDepth = (size, L) => depthFor(size, L) / (1 + (BASE - 1) * Math.min(1, fullness(size, L)));
 
-// Factor on depth for an upright phone, whose narrow picture a true-size
-// ball would otherwise fill.
-export const tallDepth = (size, L, tall) => 1 - (0.15 - 0.04 * Math.min(1, fullness(size, L))) * tall;
+// How high a release at height `up` is, 0 for a bullet to 1 for a lob.
+const highOf = (up) => clamp((up - 0.2) / 0.32, 0, 1);
+// Share of the extra depth full cock and a release take. Let go high,
+// the arm has least to spare with the shoulder kept under the picture,
+// and less still on an upright phone (`tall` 1). Such a throw is cocked
+// a little nearer too, so the ball swells less on the way out.
+export const cockFor = (up, tall = 0) => 1 - 0.5 * highOf(up) - tall * (0.4 + 1.2 * highOf(up));
+export const thrownFor = (up, tall = 0) => 1 - 2.4 * highOf(up) ** 1.3 - tall * (1 + 0.2 * highOf(up));
+// How far a high release comes down to stay in reach.
+export const lowerFor = (K, up) => -0.1 * highOf(up) * K.full;
+// Cocked, the shoulders come further out to the throwing side, the chest
+// opens a little less and the throwing shoulder rides higher.
+export function cockBody(K, o) {
+  o.body[0] -= 0.15 * K.full * (1 - K.tall); o.body[2] += 0.1 * K.full * (1 - K.tall);
+  o.twist += 0.2 * K.full; o.roll -= 0.15 * K.full;
+}
+
+// Fills in what frame K needs for its ball.
+export function frameSize(K) {
+  const { size, L } = K, was = plain(size / L);
+  K.full = Math.min(1, fullness(size, L));
+  K.far = depthFor(size, L) / was;
+  K.thrown = depthFor(size, L, 1) / was;
+  K.laid = BASE / was;
+  return K;
+}
+
+// Moves a framed place out along its line of sight.
+export function further(K, c, thrown = 0) {
+  if (K.full > 0) {
+    const k = lerp(K.far, K.thrown, thrown);
+    c[0] *= k; c[1] *= k; c[2] *= k;
+  }
+  return c;
+}
+
+// Brings the shoulders out under a hold moved further off. `body` is in
+// arm lengths.
+export function follow(K, body, c, thrown = 0) {
+  if (K.full > 0) {
+    const d = (1 - K.laid / lerp(K.far, K.thrown, thrown)) / K.L;
+    body[0] += c[0] * d * 0.8; body[1] += Math.min(0, c[1] * d); body[2] += c[2] * d;
+  }
+  return body;
+}

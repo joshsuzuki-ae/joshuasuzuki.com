@@ -183,45 +183,67 @@ test("the stand-in hands under center hold it in the same grip", () => {
   assert.ok(Math.abs(M.F.underDepth(size, f.L) * K.GATHER.at[2] - M.F.depthFor(size, f.L) * M.P.CARRY.at[2]) < 0.1, "handed over at the carry's depth");
 });
 
-test("carried, the ball fills about a fifth of the picture's height and keeps to its corner", () => {
-  const K = frame(), l = lay({}, K), o = outline(K, l), d = across(K, l);
-  assert.ok(d > 0.18 && d < 0.23, `${(d * 100).toFixed(1)}% of the height`);
-  assert.ok(o.shown > 0.7 && o.shown < 0.85, `${o.shown} shows`);
+// The smaller ball these holds were first laid out for, and how wide it
+// showed in the same hold.
+const WAS = 0.3606;
+const wasAcross = (K, o) => {
+  const k = (M.F.depthFor(WAS * f.L, f.L) / M.F.depthFor(size, f.L)) * (size / (WAS * f.L));
+  return across(K, lay(o, K)) / k;
+};
+
+test("carried, the ball is held further off and looks little larger than the smaller one did", () => {
+  const K = frame(), l = lay({}, K), o = outline(K, l), grew = across(K, l) / wasAcross(K, {});
+  assert.ok(grew > 0.98 && grew < 1.08, `${(grew * 100 - 100).toFixed(1)}% larger`);
+  assert.ok(o.shown > 0.62 && o.shown < 0.8, `${o.shown} shows`);
+  assert.ok(Math.abs(M.P.CARRY.at[1] + 0.895) < 0.02, "no higher than it needs to be");
+  assert.ok(l.body[2] > 0.1, "the shoulders come out with it");
   const zone = M.guide.heldZone(1280, 720), px = (x) => 640 + 360 * x, py = (y) => 360 - 360 * y;
-  // The guide keeps beside that room; the tip may stand a little over it.
-  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 30, "inside the room the guide leaves it");
+  assert.ok(px(o.left) > zone.left && px(o.right) < zone.right && py(o.top) > zone.top - 10, "inside the room the guide leaves it");
 });
 
-test("tucked, most of the ball stays above the lower edge", () => {
+test("tucked and at the mesh, most of the ball stays in view", () => {
   const K = frame(), o = outline(K, lay({ tuck: 1 }, K));
-  assert.ok(o.shown > 0.65, `${o.shown} shows`);
-  assert.ok(o.top < -0.5, "kept low, clear of the field");
-});
-
-test("held out at the mesh, it reads nearly as large as in the carry", () => {
-  const K = frame(), rest = across(K, lay({}, K));
+  assert.ok(o.shown > 0.62, `${o.shown} shows`);
+  assert.ok(o.top < -0.55, "kept low, clear of the field");
   for (const side of [1, -1]) {
     const l = lay({ ride: 1, mesh: 2, side }, K);
-    assert.ok(across(K, l) > 0.18 && across(K, l) > rest * 0.95, `${(across(K, l) * 100).toFixed(1)}% of the height`);
     assert.ok(outline(K, l).shown > 0.9, `${outline(K, l).shown} shows`);
+    assert.ok(see(K, l.c)[2] > see(K, lay({}, K).c)[2], "held out beyond the carry");
   }
 });
 
-test("through the windup and release it grows less on screen than in the carry", () => {
-  const K = frame(), rest = across(K, lay({}, K));
-  assert.ok(M.F.depthFor(size, f.L, 1) > M.F.depthFor(size, f.L) * 1.05);
+test("through the windup and release it looks no larger than the smaller ball did", () => {
+  const K = frame();
+  // The smaller ball's width at a framed place.
+  const was = (at) => (M.C.GIRTH * WAS * f.L) / see(K, M.mo.spot({ ...K, size: WAS * f.L }, at))[2] / K.tv;
   for (const lob of [0, 0.5, 1]) for (const deep of [0, 0.5, 1]) for (const run of [0, 1]) {
     const what = `lob ${lob}, depth ${deep}, run ${run}`, T = M.st.strokeOf(lob, deep, run);
     const from = lay({ cock: 1, lob, deep, run }, K);
     solve(K, from);
     assert.ok(R.short < 0.03, `${what}: cock ${R.short} out of reach`);
-    assert.ok(across(K, from) < rest * 0.98, `${what}: cocked as large as carried`);
+    assert.ok(across(K, from) < was(T.cock.at) * 1.02, `${what}: cocked larger`);
     for (let i = 1; i < 10; i += 2) {
       const o = M.mo.throwing(K, T, from, 1, i * 0.01, 0.1, null, M.rig.newLayout());
       const h = solve(K, o)[1];
       assert.ok(R.short < 0.03, `${what}: ${R.short} out of reach at ${i}`);
       assert.ok(h.bend < 70, `${what}: wrist bent ${h.bend}`);
-      assert.ok(across(K, o) < rest, `${what}: larger than carried at ${i}`);
+      assert.ok(V.dot(h.s, K.floor) < 0, `${what}: shoulder in view`);
+    }
+    // A high lob comes in a little to stay in reach with the shoulder hidden.
+    const o = M.mo.throwing(K, T, from, 1, 0.1, 0.1, null, M.rig.newLayout());
+    assert.ok(across(K, o) < was(T.let.at) * (lob ? 1.15 : 1.01), `${what}: released ${(across(K, o) / was(T.let.at)).toFixed(3)} times as large`);
+  }
+});
+
+test("after the release the hand turns over smoothly", () => {
+  const K = frame();
+  for (const lob of [0, 0.5, 1]) for (const deep of [0, 0.5, 1]) {
+    const T = M.st.strokeOf(lob, deep), from = lay({ cock: 1, lob, deep }, K);
+    let was = null;
+    for (let i = 10; i <= 20; i++) {
+      const palm = solve(K, M.mo.throwing(K, T, from, 1, i * 0.01, 0.1, null, M.rig.newLayout()))[1].palm;
+      if (was) assert.ok(angle(was, palm) < 45, `lob ${lob}, depth ${deep}: the hand flips ${angle(was, palm)} at ${i}`);
+      was = palm;
     }
   }
 });
