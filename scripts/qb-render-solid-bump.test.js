@@ -19,7 +19,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js",
-    shape: "gfx/anim/layers/bump/shape.js", pass: "gfx/anim/layers/bump/pass.js", miss: "gfx/anim/layers/pursuit/miss.js",
+    shape: "gfx/anim/layers/bump/shape.js", pass: "gfx/anim/layers/bump/pass.js", miss: "gfx/anim/layers/pursuit/miss.js", read: "gfx/anim/layers/pursuit/read.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -47,7 +47,8 @@ function stage({ men, bumps = [], swerves = [], misses = [], moves = [], carry =
   }
   const rec = (r) => {
     const o = { ...r, t0: r.t0 + t0, t1: r.t1 + t0 };
-    for (const k of ["a", "b", "id", "of", "carrier"]) if (who[r[k]]) o[k] = who[r[k]].id;
+    for (const k of ["a", "b", "id", "of", "carrier", "on"]) if (who[r[k]]) o[k] = who[r[k]].id;
+    if (r.at != null) o.at = r.at + t0;
     return o;
   };
   const R = { bumps: bumps.map(rec), swerves: swerves.map(rec), misses: misses.map(rec), moves: moves.map(rec) };
@@ -250,4 +251,40 @@ test("the carrier's move is under way when the tackler misses", () => {
   const R = G.m("a").runner.run;
   assert.equal(R.act, "spin");
   assert.ok((R.spun * R.dir) / (2 * Math.PI) > 0.2, `turned ${R.spun}`);
+});
+
+test("a back run into his blocker is checked at once and comes off on the side named", () => {
+  const { driven, beginHit, createHit, askHit, createAsk, clearAsk } = M.shape;
+  const s = { qb: { id: "q" } }, r = blow("pile", 1, { a: "a", b: "b", nx: 0, ny: 1, side: -1, da: { vx: 4, vy: -3 }, db: { vx: -1.2, vy: 0.7 } });
+  assert.ok(driven(r, s) && !driven({ ...r, a: "q" }, s) && !driven({ ...r, side: undefined }, s));
+  const ask = (H, u) => { const A = clearAsk(createAsk()); askHit(A, H, r.t0 + u, true); return A; };
+  const H = beginHit(createHit(), r, "a", Math.PI / 2, 1, false, true, true);
+  assert.ok(ask(H, 0.1).ly > 0.25, "pads in as they meet");
+  assert.ok(ask(H, 0.25).ly < -0.15, "then rocked back");
+  assert.ok(ask(H, 0.5).twist < -0.4 && ask(H, 0.5).lx > 0.1, "then off to his right");
+  const O = beginHit(createHit(), r, "b", Math.PI / 2, 1, false, true, true), A = ask(O, 0.15);
+  assert.ok(O.kind === "shoved" && Math.hypot(A.lx, A.ly) > 0.4 && Math.abs(A.twist) > 0.3, "the blocker is jolted");
+});
+
+test("an escape that names its man is matched to his miss and timed by its record", () => {
+  const { toldLead, moveFor } = M.pass, { moveOf, escapeAt } = M.read;
+  const r = { id: "c", kind: "cut", t0: 2, t1: 2.7, on: "x", at: 2.6 }, q = { id: "x", carrier: "c", kind: "cut", t0: 2.6 };
+  const other = { id: "c", kind: "cut", t0: 2.5, t1: 3 }, stray = { id: "y", carrier: "c", kind: "cut", t0: 2.2 };
+  assert.equal(moveFor([r, other], q, "c"), r);
+  assert.equal(moveOf([r, other], q, "c", true), r);
+  assert.equal(moveOf([r], stray, "c", true), null, "another man's miss is not its own");
+  assert.equal(escapeAt([r], [stray], "c", 2.3, true), r);
+  assert.equal(escapeAt([r], [q], "c", 2.7, true), null);
+  assert.ok(Math.abs(toldLead({ runFit: {} }, r) - 0.6) < 1e-9 && toldLead({}, r) > 0.4 && toldLead({}, r) <= 0.6);
+
+  const plant = (lead) => {
+    const spec = past("juke", 0.6);
+    Object.assign(spec.moves[0], { on: "d", at: 0.4 + lead });
+    const G = stage(spec);
+    G.until(0.95);
+    const R = G.m("a").runner.run;
+    assert.equal(R.by, G.who.d.id);
+    return R.t0;
+  };
+  assert.ok(plant(0.75) > plant(0.3) + 0.03, "a later meeting holds the plant back");
 });

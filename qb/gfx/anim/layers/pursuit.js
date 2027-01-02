@@ -211,7 +211,7 @@ export default function make() {
     E.on = false;
     if (solid && set && !onQb && !T && s.phase === "yac") return findRunEscape(F, s);
     if (!(ESCAPE > 0) || !body || set || onQb || T || s.phase !== "yac") return;
-    const q = escapeAt(s.moves, misses, cid, s.t);
+    const q = escapeAt(s.moves, misses, cid, s.t, solid);
     if (!q) return;
     if (q !== E.q && !(E.q && E.q.t0 === q.t0 && E.q.id === q.id && E.q.kind === q.kind && E.of === s.offense)) {
       const C = itemOf(F, cid);
@@ -255,7 +255,7 @@ export default function make() {
     if (!L) return;
     let q = null;
     for (let i = L.length - 1; i >= 0; i--) { const o = L[i]; if (o && o.id === cid && o.t0 <= s.t && s.t - o.t0 < 0.7 && runEscape(s, o)) { q = o; break; } }
-    if (!q || (misses && misses.some((r) => r && r.t0 <= s.t && r.t0 >= q.t0 - 0.05))) return;
+    if (!q || (misses && misses.some((r) => r && r.t0 <= s.t && r.t0 >= q.t0 - 0.05 && (q.on == null || r.id === namedBy(q))))) return;
     if (!(E.q && E.q.t0 === q.t0 && E.q.kind === q.kind && E.of === s.offense)) {
       const C = itemOf(F, cid);
       if (!C) return;
@@ -309,7 +309,7 @@ export default function make() {
     // A quarterback's misses are recorded as the two meet, and his other
     // moves are the player's own cuts.
     const steered = !!r && body && !!s.qb && who === s.qb.id && !!s.free && !s.optionKeep;
-    const q = r ? moveOf(s.moves, r, who) : null, early = !!r && ESCAPE > 0 && body && !steered;
+    const q = r ? moveOf(s.moves, r, who, solid) : null, early = !!r && ESCAPE > 0 && body && !steered;
     const known = r && Number.isFinite(r.dir) ? r.dir : NaN;
     const head = m.anim.started && !cut ? m.anim.heading : Number.isFinite(p.facing) ? p.facing : I.face;
     if (r && M.t0 === t0 && M.of === s.misses && M.had) { dir = M.dir; side = M.side; far = M.far; fling = M.reach; as = M.as; }

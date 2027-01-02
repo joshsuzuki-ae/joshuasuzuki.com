@@ -4,6 +4,7 @@
 // paths of the two men stand in where they don't.
 import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
 import { CONTACT } from "../../../../js/sim/contact.js";
+import { moveFor, namedBy } from "../bump/pass.js";
 
 export const FAR = 30; // yards off beyond which a chaser runs as he did
 // Yards between the two when a tackle is made, on earlier and measured bodies.
@@ -174,12 +175,14 @@ export const guessShare = (o) => lerp(TIMED && !o.set && !o.screen && !o.qb ? 0.
 // The move the carrier made to beat the miss `r`, or null. An escape may
 // begin most of a second before the miss is recorded. Records need not
 // be in order of time.
-export function moveOf(list, r, who) {
+// `named`: moves that name the man they beat are matched by him.
+export function moveOf(list, r, who, named = false) {
   if (!list || !list.length) return null;
-  let best = null, score = 9;
+  let best = named ? moveFor(list, r, who) : null, score = 9;
+  if (best) return best;
   for (let i = 0; i < list.length; i++) {
     const q = list[i];
-    if (!q || q.id !== who) continue;
+    if (!q || q.id !== who || (named && q.on != null)) continue;
     const lead = r.t0 - q.t0, same = !r.kind || q.kind === r.kind;
     if (!(lead > -0.4 && lead < (same ? 1.25 : 0.4))) continue;
     const c = Math.abs(lead) + (same ? 0 : 1);
@@ -190,7 +193,7 @@ export function moveOf(list, r, who) {
 
 // The escape `who` is in the middle of at `t`, before any miss has
 // answered it. Null without one.
-export function escapeAt(moves, misses, who, t) {
+export function escapeAt(moves, misses, who, t, named = false) {
   if (!moves || !moves.length) return null;
   let best = null;
   for (let i = 0; i < moves.length; i++) {
@@ -198,9 +201,10 @@ export function escapeAt(moves, misses, who, t) {
     if (q && q.id === who && q.t0 <= t && t - q.t0 < 0.9 && (!best || q.t0 >= best.t0)) best = q;
   }
   if (!best) return null;
+  const foe = named ? namedBy(best) : null;
   if (misses) for (let i = 0; i < misses.length; i++) {
     const r = misses[i];
-    if (r && r.t0 <= t && r.t0 >= best.t0 - 0.05) return null;
+    if (r && r.t0 <= t && r.t0 >= best.t0 - 0.05 && (foe == null || r.id === foe)) return null;
   }
   return best;
 }
