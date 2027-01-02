@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { command, step } from "../qb/js/sim/engine.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import * as T from "../qb/fp/js/camera/replay-tape.js";
 import { bakeHelmet, restoreShifts, HELMET_CAM } from "../qb/fp/js/camera/replay-helmet.js";
 import { SIGHT } from "../qb/fp/js/camera/helmet-sight.js";
@@ -43,13 +44,21 @@ function kept(date, book, at, move) {
   return { s, frames, play: T.readPlay(s, frames) };
 }
 
+// Runs `fn` on snaps without solid bodies, where a man can still run
+// through the quarterback.
+function unsolid(fn) {
+  const was = SOLID.on;
+  SOLID.on = false;
+  try { return fn(); } finally { SOLID.on = was; }
+}
+
 // Plays on which a man runs straight through the lens.
 const crossing = ([date, book, at, who], move) => ({ ...kept(date, book, at, move), who });
-const CROSSING = [
+const CROSSING = unsolid(() => [
   { ...pinned(PINS.crossThrown.slice(0, -1)), who: PINS.crossThrown.at(-1) },
   crossing(PINS.crossEscape, { type: "escape", dir: 1 }),
   crossing(PINS.crossStep, { type: "move", x: 0.3, y: 1, manual: true }),
-];
+]);
 
 // How far each man is drawn off his true place at frame i.
 function shiftsAt(cam, play, i) {
