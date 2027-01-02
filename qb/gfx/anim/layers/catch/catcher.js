@@ -14,12 +14,15 @@ import { BENDS, rivalShare, paceX, paceY } from "./drawn.js";
 import { createFeet, resetFeet, feetOn, keepIn, stepFeet, pivot, rollOut, layFeet } from "./feet.js";
 import { createDive, resetDive, beginDive, stepDive, layDive } from "./dive.js";
 import { createApart, resetApart, stepApart, apartOn, shedRate } from "./apart.js";
+import { partOf, leaveDuel } from "./contest.js";
+import { joinRec, recStyle, recPicked, recGoing, recTurn, recMeet, recHands, recReach, recEnded, recMiss, recTrunk, recLost, recSpread, recTug, recPull, REC } from "./contest-rec.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, handOn, poleOf, stash, layArm, clearBody } from "./body.js";
 
 const TUCK = 0.26; // seconds from both hands into the carry
 const MISS = 0.75; // seconds a missed attempt lasts
 const ROOM = 0.5; // arm lengths the hands keep in front of a shoulder
-const missLen = (C) => (C.style === "swat" ? 0.45 : C.miss === "off" ? MISS : C.miss === "taken" ? 0.45 : 0.6);
+const missLen = (C) => (C.duel && C.duel.on ? recMiss(C.duel, missOf(C)) : missOf(C));
+const missOf = (C) => (C.style === "swat" ? 0.45 : C.miss === "off" ? MISS : C.miss === "taken" ? 0.45 : 0.6);
 // Whether he turns after the ball once it is past him.
 const follows = (C, f) => f.loose && !C.lane && C.miss !== "taken" && (!C.def || C.style !== "swat");
 const STAYS = new Set(["celebrate", "clap", "pump"]);
@@ -59,6 +62,7 @@ export function resetCatcher(C) {
   C.bend.b[0] = C.bend.b[1] = null;
   C.aim = null; C.aims = C.cover = C.coverAt = C.yieldTo = C.room = 0; C.told = "";
   resetApart(C.apart); resetFeet(C.feet); resetDive(C.dive);
+  if (C.duel) leaveDuel(C);
   C.beaten = false; C.past = 0;
   C.screen = false; C.rolls = C.keepTo = 0; C.way = 0; C.off = NaN; C.at = null; C.spread = 0; C.aimY = C.aimX = C.aimZ = C.aimR = 0; C.aimP = 0.1; C.posed = C.looked = C.relSet = C.rebuilt = false; C.t = 0;
   C.trunk.shift[0] = C.trunk.shift[1] = C.trunk.shift[2] = 0; C.trunk.lift = C.trunk.knee = C.trunk.hips = 0;
@@ -130,7 +134,8 @@ function read(C, m, F, f) {
   const ex = f.along * f.ux - f.across * f.uy, ey = f.along * f.uy + f.across * f.ux;
   g.stray = ex * rx + ey * ry;
   g.speed = Math.max(sp, now * 0.8); g.src = wrap(src - line);
-  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T; g.flip = f.flip; g.true = f.own;
+  g.foe = f.foe ? Math.max(0, f.foeD - f.wide) : f.foeD; g.T = f.T;
+  if (C.duel && C.duel.on && recStyle(C, C.duel)) g.foe = Math.min(g.foe, 0.6); g.flip = f.flip; g.true = f.own;
   g.lifts = BENDS && !C.def && f.rec === m.it && f.rival < 0.15 && C.far < 1.9 && !C.beaten;
   C.lat = -dx * ry + dy * rx;
   // Which catch it is hangs on where the simulation has him, one step on,
@@ -231,6 +236,7 @@ function pick(C, m, F, f) {
   C.lead = (C.def ? (C.lane ? 0.3 : Math.min(S.lead, 0.33)) : S.lead) * vary;
   C.secure = S.secure * (1.1 - 0.2 * f.dice2);
   C.keep = Math.max(S.keep, C.secure);
+  if (C.duel && C.duel.on && !C.def) recPicked(C, C.duel);
 }
 
 // Hit `at` seconds into securing it, he clamps it in and keeps both hands on.
@@ -300,6 +306,12 @@ function going(C, m, F, f, dt, cut) {
   C.left = Math.max(0, (C.lane ? C.meetT : f.T) - f.now);
   C.ix = I.x; C.iy = I.y;
   predict(C, m, F, f);
+  const J = f.duel && f.duel.live && !C.def ? joinRec(C, m, F, f) : null;
+  if (J) {
+    const fresh = J.fresh;
+    recGoing(C, J, m, f, dt, cut);
+    if (fresh && C.locked && C.hands < 0.1 && C.left > 0.25) C.locked = false;
+  }
   if (!C.locked) {
     read(C, m, F, f);
     pick(C, m, F, f);
@@ -352,6 +364,7 @@ function going(C, m, F, f, dt, cut) {
   // Over the shoulder the chest opens far enough to reach out beside
   // him and no further, so the ball stays ahead of his run.
   if (S === OVER) want = Math.sign(want) * clamp(Math.abs(want), 0.8, 0.98);
+  if (J) want += recTurn(C, J, want, dt, snap);
   const sp = C.g.speed;
   // A throw caught almost as it leaves leaves no time to set the body.
   const quick = 1 - smooth(0.2, 0.45, C.span);
@@ -419,6 +432,7 @@ function going(C, m, F, f, dt, cut) {
     gx += C.draw[0]; gy += C.draw[1];
     for (let i = 0; i < 3; i++) C.meet[i] += C.draw[i];
   }
+  if (J) { REC.g[0] = gx; REC.g[1] = gy; recMeet(C, J, REC.g); gx = REC.g[0]; gy = REC.g[1]; }
   const n = Math.hypot(gx, gy);
   if (n > cap) { gx *= cap / n; gy *= cap / n; }
   if (!C.def) {
@@ -455,6 +469,7 @@ function going(C, m, F, f, dt, cut) {
   const L = handsLead(C), u = clamp(1 - left / L, 0, 1);
   // (Eased where they are posed.)
   let hands = clamp((L - left) / clamp(L - 0.07, 0.06, 0.21), 0, 1);
+  if (J) hands = recHands(C, J, L, left, hands);
   // No reaching at air.
   const near = C.lane ? 1 - smooth(1.5, 2.2, C.far) : C.def ? 1 - smooth(1.1 + f.wide, 1.7 + f.wide, C.far) : 1 - smooth(2.6, 4, C.far);
   hands *= near;
@@ -466,12 +481,14 @@ function going(C, m, F, f, dt, cut) {
     C.live = toward(C.live, ok, dt / 0.15, dt / 0.2);
     C.eyes = toward(C.eyes, eyes, dt / 0.18, dt / 0.3);
     C.body = toward(C.body, body, rise, dt / 0.3);
-    C.hands = toward(C.hands, hands, dt / Math.min(0.16, 0.6 * L), dt / 0.25);
+    C.hands = toward(C.hands, hands, dt / (J ? clamp(left * 0.6, 0.07, 0.14) : Math.min(0.16, 0.6 * L)), dt / 0.25);
   }
   const swat = C.style === "swat";
   const x = clamp(u / (swat ? 0.95 : 0.97), 0, 1);
   C.reach = swat ? smooth(0, 1, x) : 0.5 * smooth(0, 1, x) + 0.5 * x * (1.5 - 0.5 * x);
+  if (J) C.reach = recReach(C, J, u, C.reach);
   C.lock = 1 - smooth(lead(C, 0.14), lead(C, 0.42), left);
+  if (J) C.lock = Math.max(C.lock, J.w * (1 - smooth(0.15, 0.4, left)));
   if (quick > 0) C.lock = lerp(C.lock, 1, quick);
   C.twist = snap && cut ? twist : C.twist + (twist - C.twist) * damp(0.06, dt);
   C.fresh = false;
@@ -481,19 +498,22 @@ function going(C, m, F, f, dt, cut) {
 function ended(C, m, F, f, dt) {
   const I = m.intent;
   C.t = 0; C.left = 0; C.face0 = C.face; C.aim = null; C.aims = 0;
+  const J = C.def ? null : partOf(C) || (f.duel && f.duel.live ? joinRec(C, m, F, f) : null);
   if (!f.air && f.taker === m.id && I.ball.held) {
     C.mode = "held"; C.past = 0;
     for (let i = 0; i < 3; i++) { C.meet[i] = f.meet[i] + (f.whole ? C.draw[i] : 0); C.vel[i] = f.vel[i]; }
     C.set = false; C.stays = C.def;
     C.keepS = C.style === "swat" ? STYLES.contest : C.S;
     settleOn(C, m, F, f);
+    if (J) recEnded(C, J, m, F, f);
     C.two0 = C.two; C.hands0 = C.hands * C.live;
     if (!C.def && free(I) && !C.screen) easeTurn(C, I, dt);
     return;
   }
   C.mode = "miss"; C.set = false;
   // It came loose where it was drawn, bent in to his hands.
-  if (BENDS && !C.lane && !f.air) for (let i = 0; i < 3; i++) f.meet[i] += C.draw[i];
+  if (J) recEnded(C, J, m, F, f);
+  if (BENDS && !C.lane && !f.air && !(J && J.w > 0)) for (let i = 0; i < 3; i++) f.meet[i] += C.draw[i];
   C.miss = f.air ? "past" : f.taker ? "taken" : f.touched ? "off" : "past";
   if (C.hands * C.live < 0.05) C.mode = "out";
   C.hands0 = C.hands;
@@ -596,7 +616,16 @@ function driftBack(C, I, t, ok, dt) {
   return n;
 }
 
-function apply(C, m) {
+// A defender who took the ball in a contest (contest-move.js).
+export function takeHeld(C, m, F, f, at) {
+  C.mode = "held"; C.past = 0; C.t = 0; C.left = 0; C.face0 = C.face; C.aim = null; C.aims = 0;
+  for (let i = 0; i < 3; i++) { C.meet[i] = at[i]; C.vel[i] = f.vel[i]; }
+  C.set = false; C.stays = C.def;
+  settleOn(C, m, F, f);
+  C.two0 = C.two; C.hands0 = C.hands * C.live;
+}
+
+export function apply(C, m) {
   const I = m.intent;
   I.x += C.ox + C.apart.x; I.y += C.oy + C.apart.y;
   if (C.turned) I.face = wrap(I.face + C.turned);
@@ -639,6 +668,7 @@ export function resume(C, m, F, f) {
   C.mode = "held"; C.t = f.since; C.hands = 1; C.hands0 = 1; C.two0 = 1; C.one = -1; C.two = 1;
   C.keepS = C.style === "swat" ? STYLES.contest : C.S;
   settleOn(C, m, F, f);
+  if (!C.def && f.duel && f.duel.live && joinRec(C, m, F, f)) recEnded(C, C.duel, m, F, f);
   // Taken without having gone for it, his hands still meet it there.
   if (f.seen) { C.rebuilt = false; C.hands0 = 0.3; C.body = 0; C.eyes = 0; }
   const off = wrap(C.src - C.line) * C.S.open;
@@ -689,6 +719,7 @@ function recall(C, m, F, f) {
   C.mode = "held"; C.t = since; C.hands = 1; C.hands0 = 1; C.two0 = 1; C.one = -1; C.two = 1;
   C.keepS = C.S; C.face0 = C.face;
   settleOn(C, m, F, f);
+  if (partOf(C)) recEnded(C, C.duel, m, F, f);
   const T = tackleAt(s);
   if (T && T.t0 - s.catchFrom.t < 0.2) coverUp(C, T.t0 - s.catchFrom.t);
   if (since >= C.keep + TUCK) { resetCatcher(C); return false; }
@@ -861,6 +892,12 @@ export function poseTrunk(C, m, F, f, dt) {
           if (C.miss === "off") pitch += 0.15 * smooth(0.3, 0.7, u);
         }
       }
+    }
+    if (C.duel && C.duel.on && !C.def) {
+      const T = REC.trunk;
+      T.twist = twist; T.hips = hips; T.pitch = pitch; T.roll = roll; T.sx = sx; T.sy = sy; T.sz = sz;
+      recTrunk(C, C.duel, m, hip, T);
+      twist = T.twist; pitch = T.pitch; roll = T.roll; sx = T.sx; sy = T.sy; sz = T.sz;
     }
     if (fw > 0) {
       // The lean his feet call for.
@@ -1052,8 +1089,9 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
     // nearer the spot beside the helmet.
     const over = S === OVER, follow = over && !C.beaten ? 0.6 - 0.4 * C.room : 0.6;
     // (A defender stretches a little further for a ball that bends less to him.)
-    const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : C.def && C.g.true ? 0.16 : 0.06 + 0.1 * C.past) * A * C.lock, room);
-    if (over) reachOut(goal, sx, A, C.lock);
+    const duel = C.duel && C.duel.on ? C.duel.w : 0;
+    const goal = fit(sk, mix(ideal, raw, 0.4 + follow * C.lock), C.size, C.two, C.one, 0.7 * C.lock, (over ? 0.2 : C.def && C.g.true ? 0.16 : 0.06 + 0.1 * C.past + 0.1 * duel) * A * C.lock, room);
+    if (over) reachOut(goal, sx, A, C.lock * (1 - duel));
     // Just short of a ball that gets by him.
     if (C.past > 0) {
       const d = sub(raw, goal), n = len(d), give = Math.max(0, 0.36 * A - n) * C.past * C.lock;
@@ -1063,7 +1101,7 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
       }
     }
     // Caught off the release, the hands meet it out in front.
-    if (C.quick > 0) goal[2] = lerp(goal[2], Math.max(goal[2], 0.55 * A), C.quick);
+    if (C.quick > 0) goal[2] = lerp(goal[2], Math.max(goal[2], 0.55 * A), C.quick * (1 - duel));
     if (m.cut || !C.relSet) C.rel = goal;
     else {
       // Locked on, the hands hold their spot while the chest turns under them.
@@ -1126,6 +1164,7 @@ function poseReach(C, m, F, f, dt, pose, only = false) {
       C.two = Math.min(C.two0, 1 - 0.7 * smooth(0.05, 0.35, t));
       spread = 0.03 * k; curl = lerp(-0.15, 0.3, smooth(0.05, 0.25, t));
     }
+    if (C.duel && C.duel.on) { r = recLost(C, C.duel, m, inv, C.c0, r, A); spread = recSpread(C, C.duel, spread); }
     if (C.style !== "swat") { C.rel = m.cut || t === 0 ? r : mix(C.rel, r, damp(0.03, dt)); r = C.rel; }
     if (C.spread) spread = lerp(C.spread, spread, smooth(0, 0.1, t));
     c = avoid(C, m, F, add(mid, qv(lv, r)), dt);
@@ -1213,8 +1252,12 @@ export function holdCatch(C, m, F, dt, size, below) {
   // Round the front of the facemask from above.
   ctrl[2] = Math.max(ctrl[2], lerp(ctrl[2], z.head + 0.24, smooth(0, 0.2, c0[1])));
   // A high ball is held up a moment before it comes down.
-  const x = clamp(ti / into, 0, 1), lead0 = S.dip ? 0.4 : C.style === "point" ? 0 : 0.25, u = x * (1.6 - 0.6 * x) * lead0 + (1 - lead0) * smooth(0, 1, x);
+  const x = clamp(ti / into, 0, 1), lead0 = S.dip ? 0.4 : C.style === "point" ? 0 : 0.25;
+  let u = x * (1.6 - 0.6 * x) * lead0 + (1 - lead0) * smooth(0, 1, x);
+  const J = partOf(C);
+  if (J && J.tug) u = lerp(recTug(C, J, x, u), u, own);
   let r = bez(c0, ctrl, secure, u);
+  if (J && J.tug && own < 0.5) r = recPull(C, J, m, inv, r, A);
   if (t > 0) r = mix(r, clearBody(sk, r, size, 0.3), smooth(0, 0.12, t) * (1 - smooth(0.4, 1, u)));
   let c = add(mid, qv(lv, r));
 
