@@ -408,7 +408,7 @@ const fightOf = (d, r) => CATCH_BODY.fight * (gapOf(d, r) / 0.6);
 // Where `d` gets to in `n` steps going for (tx, ty), round the receiver
 // who runs from `r` to (rx, ry).
 function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt) {
-  const g = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, kin: null, by: false };
+  const g = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, kin: null };
   const left = n * dt;
   const o = { x: r.x, y: r.y, vx: (rx - r.x) / left, vy: (ry - r.y) / left };
   const top = topOf(d);
@@ -422,8 +422,6 @@ function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt) {
     g.y += g.vy * s;
     o.x += o.vx * s;
     o.y += o.vy * s;
-    // The receiver has run past him.
-    if ((g.x - o.x) * (tx - rx) + (g.y - o.y) * (ty - ry) < 0) g.by = true;
   }
   return g;
 }
@@ -455,12 +453,8 @@ function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
   let top = -Infinity;
   let crowd = false;
   for (const q of ghosts) if (q !== G && len(q.x - R.x, q.y - R.y) < 1.8) crowd = true;
-  // Where the receiver runs past him, the side he is left on.
-  const past = g > 0.3 && Math.abs(angleDiff(base, atan2(gy, gx))) > 1.4;
-  let by = false;
-  for (let i = 0; i < TURNS.length + (past && by ? 1 : 0); i++) {
-    const turn = i < TURNS.length ? TURNS[i] : angleDiff(base, atan2(gy, gx));
-    const a = base + turn;
+  for (let i = 0; i < TURNS.length; i++) {
+    const a = base + TURNS[i];
     const ux = cos(a);
     const uy = sin(a);
     M.ux = ux;
@@ -489,11 +483,7 @@ function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
     else if (M.play === "breakup") spare = handOf(d) - off;
     else if (M.play === "contest") spare = gapOf(d, r) + B.touch - gap;
     else spare = handOf(d) + 0.25 - off;
-    let score = Math.min(spare, 0.25) * 4 - Math.min(Math.abs(turn), 1.4) * 0.5 - len(end.x - S.x, end.y - S.y) * 0.5;
-    if (end.by) {
-      by = true;
-      score -= 1.2;
-    }
+    let score = Math.min(spare, 0.25) * 4 - Math.abs(TURNS[i]) * 0.5 - len(end.x - S.x, end.y - S.y) * 0.5;
     // In a contest, the shoulder nearer the ball.
     if (M.play === "contest") score -= Math.max(0, off - 0.8) * 1.5;
     let jam = 0;
@@ -503,7 +493,7 @@ function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
       top = score;
       best = { ux, uy, ex, ey, spare, off, gap };
     }
-    if (i === 0 && spare > 0.15 && !jam && !by && (M.play !== "contest" || off < 0.9)) break;
+    if (i === 0 && spare > 0.15 && !jam && (M.play !== "contest" || off < 0.9)) break;
   }
   if (!best) return null;
   M.ux = best.ux;
@@ -922,7 +912,14 @@ export function arriveCatch(state, rng) {
   const odds = oddsAt(b.target.y - state.los);
   const rolls = M && M.rolls ? M.rolls : fixedDice(state);
   const G = replay(rolls);
-  const was = resolveCatch(M && M.rolls ? view(state, state.receivers, shadow(state, M)) : state, G, odds);
+  const own = M && M.rolls ? shadow(state, M) : null;
+  // The window the grade reads is the one their own runs left.
+  if (own && b.aim && Object.keys(M.pace).length) {
+    let w = Infinity;
+    for (const q of own) w = Math.min(w, len(q.x - b.aim.x, q.y - b.aim.y));
+    state.catchWindow = w;
+  }
+  const was = resolveCatch(own ? view(state, state.receivers, own) : state, G, odds);
   for (let i = G.used(); i > 0; i--) rng.next();
   let res = { ...was };
   delete res.near;

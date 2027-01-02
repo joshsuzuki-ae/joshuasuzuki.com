@@ -6132,7 +6132,7 @@ function startYac(state, carrier, res) {
   for (const d of state.defense) d.faceTarget = null;
   if (state.physics === 2) {
     for (const r of state.receivers) if (r.brk) dropBreaks(r, state.t);
-    if (state.ball.aim) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
+    if (state.ball.aim && !(state.solid && state.catchWindow !== undefined)) state.catchWindow = windowAround(state, state.ball.aim); // (for the grade)
     for (const p of state.offense) p.faceTarget = null;
     startCarry(state, carrier);
     trackBlocks(state);

@@ -9,9 +9,10 @@ export const CATCH_RULES = {
   on: true,
   fight: 0.8, // share of two free bodies' gap the target and his defender keep
   clear: 0.05, // yards more than that gap anyone else keeps off the target
-  share: 0.15, // share of a way round that the target takes
-  met: 0.4, // and of a real collision with a third man, so he shoves nobody aside
-  near: 0.6, // seconds before arrival from which cover-space.js leaves the catch alone
+  share: 0.15, // share of a crossing the target takes while the ball is far off
+  near: 0.6, // seconds before arrival from which he takes none of a way round
+  met: 0.4, // but this much of a hard collision with a third man, so he shoves nobody aside
+  hard: 3, // yd/s of closing that makes it hard
   hold: 0.25, // seconds after the catch that the pair may still be that close
 };
 
@@ -88,13 +89,18 @@ export function catchRule(state, a, b, how, out) {
     return true;
   }
   const left = ball.T - (state.t - ball.releaseT);
-  // The other man does most of the steering round. Once they meet, the
-  // target takes his part of the knock.
+  // With time to get back on his line he takes a little of a way round.
+  // A hard collision he shares whenever it comes.
   const gap = gapOf(a, b) + R.clear;
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  const soon = gap + 0.25;
-  const g = dx * dx + dy * dy < soon * soon ? R.met : R.share;
+  let g = left > R.near ? R.share : 0;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d2 = dx * dx + dy * dy;
+  if (d2 < 1.4) {
+    const d = Math.sqrt(d2) || 1e-4;
+    const close = -((b.vx - a.vx) * dx + (b.vy - a.vy) * dy) / d;
+    if (close > R.hard && d - gap < close / 30) g = R.met;
+  }
   out.gap = gap;
   out.give = first ? g : 1 - g;
   // cover-space.js steers defenders round him until the last moments.
