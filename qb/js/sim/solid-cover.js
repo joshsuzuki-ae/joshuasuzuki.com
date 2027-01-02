@@ -196,7 +196,8 @@ export function coverRule(state, a, b, how, out) {
       return chaseStyle(out, CHASE.room);
     }
   }
-  if (air && (atCatch(state, a) || atCatch(state, b))) return false;  if (A && B) {
+  if (air && (atCatch(state, a) || atCatch(state, b))) return false;
+  if (A && B) {
     out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
     return true;
   }
