@@ -44,7 +44,7 @@ export function createWork(host, claims) {
     let W = readers.get(p.id);
     if (!W) {
       const read = createReader({ sim: { state: () => s, a: p, b: {}, scale } });
-      W = { p, read, role: setOf(p, s), job: { id: null, man: null, mode: "", P: null, A: null, x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, held: false, qx: 0, qy: 0, hip: 0, mate: null, passers: null, over: 0, why: "", far: 1.5, spare: false, given: false, side: 0 },
+      W = { p, read, role: setOf(p, s), job: { id: null, man: null, mode: "", P: null, A: null, x: 0, y: 0, vx: 0, vy: 0, ax: 0, ay: 0, held: false, qx: 0, qy: 0, hip: 0, mate: null, passers: null, over: 0, why: "", far: 1.5, spare: false, given: false, side: 0, quit: false },
         more: (hash(String(p.id) + s.los) % 100) / 600, rest: 0, since: 0, lost: null, lostAt: -9, air: -1, by: null };
       readers.set(p.id, W);
     }
@@ -109,18 +109,19 @@ export function createWork(host, claims) {
       if (hipAt(s, d) > 0.2) continue;
       const g = hypot2(d.x - x, d.y - y) / scale;
       // Not round the far side of another pair.
-      let cost = g + (a.pos === "OL" ? 0 : 1) + (r.edge ? 0.4 : 0);
-      if (blocked(W.p, a, d, x, y)) cost += 1.5;
+      const cost = g + (a.pos === "OL" ? 0 : 1) + (r.edge ? 0.4 : 0);
       if (cost < bd) { bd = cost; best = d; }
     }
     return best;
   }
-  function blocked(p, a, d, x, y) {
-    const dx = d.x - x, dy = d.y - y, l2 = dx * dx + dy * dy || 1;
+  // Whether a third blocker stands in the way to that rusher's open side.
+  function crowded(p, a, d, x, y) {
+    const sd = x < a.x ? -1 : 1, tx = a.x + sd * 0.9 * scale, ty = (a.y + d.y) / 2;
+    const dx = tx - x, dy = ty - y, l2 = dx * dx + dy * dy || 1;
     for (const o of s.offense) {
       if (o === p || o === a || o === s.qb || !o.block) continue;
-      const u = ((o.x - x) * dx + (o.y - y) * dy) / l2;
-      if (u > 0.1 && u < 0.95 && hypot2(x + dx * u - o.x, y + dy * u - o.y) / scale < 0.7) return true;
+      const u = Math.max(0, Math.min(1, ((o.x - x) * dx + (o.y - y) * dy) / l2));
+      if (hypot2(x + dx * u - o.x, y + dy * u - o.y) / scale < 0.8) return true;
     }
     return false;
   }
@@ -128,7 +129,7 @@ export function createWork(host, claims) {
   function take(W, d, mode, given) {
     const J = W.job;
     if (J.id !== d.id || J.mode !== mode) release(W, "");
-    J.id = d.id; J.man = d; J.mode = mode; J.given = given; J.why = "";
+    J.quit = false; J.id = d.id; J.man = d; J.mode = mode; J.given = given; J.why = "";
     claims.set(d.id, W.p.id);
     W.by = mode === "help" ? holder(s, d) : null;
     W.since = s.t;
@@ -162,11 +163,12 @@ export function createWork(host, claims) {
       const rec = doublesAt(s, p), want = rec || (k.dbl && !replayed(s) ? k.dbl : null);
       if (!r || !a || (r.phase !== "engaged" && r.phase !== "approach")) release(W, live ? "shed" : "over");
       else if (!look(cur.id) || (r.phase === "engaged" && !shown.get(cur.id))) release(W, "over");
-      else if (live && want && want !== cur.id) release(W, "swap");
+      else if (live && want && want !== cur.id && (rec || J.given)) release(W, "swap");
+      else if (live && J.quit && rec !== cur.id) release(W, "far");
       else if (live && hypot2(cur.x - x, cur.y - y) / scale > (J.given ? 4 : REACH[W.role] + 0.8)) release(W, "far");
       else if (live) {
         if (rec === cur.id) J.given = true;
-        const f = !rec && W.role !== "back" && s.t - W.since > 0.5 ? loose(W, x, y, look) : null;
+        const f = !rec && p.pos === "OL" && s.t - W.since > 0.5 ? loose(W, x, y, look) : null;
         if (f) { release(W, "swap"); W.rest = s.t + 0.15; }
       }
     } else if (cur && J.mode === "meet") {
@@ -178,9 +180,11 @@ export function createWork(host, claims) {
     if (J.id === null && J.spare && live && s.t >= W.rest) {
       const rec = doublesAt(s, p), want = rec || (k.dbl && !replayed(s) ? k.dbl : null), d = want ? s.byId[want] : null;
       const ok = d && holder(s, d) && look(d.id) && (d.rush.phase === "engaged" || d.rush.phase === "approach") && (claims.get(d.id) ?? p.id) === p.id;
-      if (ok && (d.rush.phase === "engaged" ? !!shown.get(d.id) : W.role !== "back")) take(W, d, "help", true);
-      // A back kept in stays by the quarterback unless sent.
-      else if (W.role !== "back" && s.t >= LOOKS[W.role]) {
+      // Sent too far off, or past another man, he waits for his own feet to bring him.
+      const reach = ok && (!!rec || (hypot2(d.x - x, d.y - y) / scale < 2.8 && !crowded(p, holder(s, d), d, x, y) && !(d.id === W.lost && s.t - W.lostAt < 1)));
+      if (reach && (d.rush.phase === "engaged" ? !!shown.get(d.id) : W.role !== "back")) take(W, d, "help", true);
+      // Backs and tight ends kept in wait where they are unless sent.
+      else if (p.pos === "OL" && s.t >= LOOKS[W.role] && (!ok || s.t - W.lostAt < 3)) {
         const f = loose(W, x, y, look);
         const n = f ? null : nearest(W, x, y, look);
         if (f) take(W, f, "meet", false);
@@ -194,7 +198,7 @@ export function createWork(host, claims) {
       J.P = at(d.id);
       J.x = D.x / scale; J.y = D.y / scale; J.vx = D.vx / scale; J.vy = D.vy / scale;
       J.side = J.given && k.dbl === d.id && k.dblSide ? k.dblSide : 0;
-      J.far = W.role === "back" ? 1.1 : J.mode === "meet" ? 1.2 : 1.5;
+      J.far = p.pos !== "OL" ? 0.9 : J.mode === "meet" ? 1.2 : 1.5;
       if (J.mode === "help") {
         const a = (W.by = (after && W.by) || holder(s, d)), A = look(a.id) || a;
         J.A = at(a.id);
@@ -213,7 +217,7 @@ export function createWork(host, claims) {
     wants(st, p, L, look) {
       if (!works(st) || st.phase !== "live" || st.t < EARLY || !spare(st, p) || gone(st)) return false;
       const k = p.block, d = k.dbl && st.byId[k.dbl];
-      if (!d || !d.rush || setOf(p, st) !== "guard" || !look(d.id)) return false;
+      if (!d || !d.rush || p.pos !== "OL" || setOf(p, st) !== "guard" || !look(d.id)) return false;
       return hypot2(d.x - L.x, d.y - L.y) / scale < 3.5;
     },
     drop(id) { const W = readers.get(id); if (W) { if (s) release(W, ""); readers.delete(id); } },

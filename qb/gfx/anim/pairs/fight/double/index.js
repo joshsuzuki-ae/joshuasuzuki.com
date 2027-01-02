@@ -22,8 +22,8 @@ const DT = 1 / 60;
 //   his teammate. hips: least yards between their hips.
 // room, head, mate: yards left between trunks and about helmets.
 // go, acc: how fast he closes. lens: yards kept from the quarterback.
-// chip: seconds he holds a loose rusher.
-export const TUNE = { view: 1.05, lo: 0.85, least: 0.7, hi: 1.4, gap: 0.58, tuck: 0.25, hips: 0.82, room: 0.0, head: 0.05, mate: 0.0, lean: 0.66, hip: 0.87, go: 3.2, acc: 16, lens: 1.7, chip: 0.6 };
+// chip: seconds he holds a loose rusher. third: room kept from others.
+export const TUNE = { view: 1.05, lo: 0.85, least: 0.7, hi: 1.4, gap: 0.58, tuck: 0.25, hips: 0.82, room: 0.0, head: 0.05, mate: 0.0, lean: 0.66, hip: 0.87, go: 3.2, acc: 16, lens: 1.7, chip: 0.6, third: 0.25 };
 
 const fol = (x = 0) => ({ x, v: 0 });
 function to(o, g, w, z = 1) {
@@ -31,6 +31,7 @@ function to(o, g, w, z = 1) {
   return o.x;
 }
 const CHEST = [0, 0.2, 0.06];
+const ready0 = (job) => job.held;
 const num = (v) => (v > 0 ? (v < 1 ? v : 1) : 0);
 
 export function createDouble(P, seed) {
@@ -45,7 +46,7 @@ export function createDouble(P, seed) {
   };
   const c0 = [0, 0, 0], c1 = [0, 0, 0];
   let id = null, mode = "", side = 0, on = false, age = 0, axis = 0, cvx = 0, cvy = 0, px = 0, py = 0, gx = 0, gy = 0, gvx = 0, gvy = 0, had = false, started = false;
-  let J = null, lurch = 0, lurchX = 0, lurchY = 0, short = 0, tuck = TUNE.tuck, waySide = 0, wayId = null, met = 0, size = 1, ex = 0, ey = -1;
+  let J = null, lurch = 0, lurchX = 0, lurchY = 0, short = 0, trying = 0, jam = 0, tuck = TUNE.tuck, waySide = 0, wayId = null, met = 0, size = 1, ex = 0, ey = -1;
 
   function chestOf(Q, out, x, y) {
     if (Q) return Q.atTo(out, 4, CHEST);
@@ -119,7 +120,7 @@ export function createDouble(P, seed) {
       chestOf(O, c0, job.x, job.y);
       const fresh = id === null;
       if (fresh) {
-        id = job.id; mode = job.mode; had = false; met = 0; F.D.x = TUNE.gap; F.D.v = 0; F.ox.x = F.oy.x = F.ox.v = F.oy.v = 0;
+        id = job.id; mode = job.mode; had = false; met = 0; trying = 0; jam = 0; F.D.x = TUNE.gap; F.D.v = 0; F.ox.x = F.oy.x = F.ox.v = F.oy.v = 0;
         cvx = job.vx; cvy = job.vy; side = 0; wayId = null;
         if (o.w < 0.05) { px = x; py = y; o.vx = vx; o.vy = vy; }
       }
@@ -185,6 +186,9 @@ export function createDouble(P, seed) {
       const push = M ? num(M.push) : 0, brace = sat(to(F.brace, M ? num(M.on) : 0, 10));
       const slip = sat(to(F.slip, mode === "help" ? ramp(job.hip, 0.35, 0.95) : 0, 10));
       const calm = (1 - 0.5 * ramp(job.over, 0.1, 0.6)) * (1 - 0.6 * slip);
+      // Unable to get to him, he gives it up.
+      if (ready0(job) && !on) trying += DT; else if (on) trying = 0;
+      if (mode === "help" && (trying > 1.1 || jam > 0.5)) job.quit = true;
       if (on) {
         age += DT;
         beat.step(push, calm);
@@ -271,9 +275,15 @@ export function createDouble(P, seed) {
         if (e2 > cap) { ex2 *= cap / e2; ey2 *= cap / e2; }
         px += ex2; py += ey2;
       }
+      if (has && C.O) {
+        // Nor into the rusher, wherever his own ground holds him.
+        let rx = px - C.cx, ry = py - C.cy;
+        const rl = hypot2(rx, ry) || 1, least = (0.55 + Math.sin(TUNE.lean) * 0.47 * k) * size;
+        if (rl < least) { const push = Math.min(least - rl, 3.5 * DT); rx /= rl; ry /= rl; px += rx * push; py += ry * push; }
+      }
       if (has) {
         const lx = px - I.x, ly = py - I.y, ll = hypot2(lx, ly), over = ll - job.far - 0.15;
-        if (over > 0) { const pull = Math.min(over, 3 * DT) / ll; px -= lx * pull; py -= ly * pull; }
+        if (over > 0) { const pull = Math.min(over, 2 * DT) / ll; px -= lx * pull; py -= ly * pull; }
       }
       if (!has && e < 0.12) want = 0; else if (!has) want = 1;
       if (!has && (o.back += DT) > 0.9) want = 0;
@@ -355,12 +365,22 @@ export function createDouble(P, seed) {
       const give = need;
       if (give > 0) { ox += dx * Math.min(give, 0.5); oy += dy * Math.min(give, 0.5); }
     }
+    let deep = 0;
     if (span) for (const q of around) {
       if (q.id === id || (q.P && q.P === A)) continue;
-      const v = shove(span, q.span, -F.ox.x, -F.oy.x, 0.04);
-      if (v) { ox += v[0] * q.gain; oy += v[1] * q.gain; }
+      const v = shove(span, q.span, -F.ox.x, -F.oy.x, TUNE.third);
+      if (!v) continue;
+      ox += v[0] * 1.2; oy += v[1] * 1.2;
+      // Anybody else in his way stops him.
+      const w = shove(span, q.span, 0, 0, TUNE.third * 0.6);
+      if (w) {
+        deep = Math.max(deep, w[2]);
+        const l = hypot2(w[0], w[1]), cap = Math.min(1, (3 * DT) / (l || 1));
+        px += w[0] * cap; py += w[1] * cap;
+      }
     }
-    const l = hypot2(ox, oy); if (l > 0.6) { ox *= 0.6 / l; oy *= 0.6 / l; }
+    jam = deep > 0.12 ? jam + DT : Math.max(0, jam - DT);
+    const l = hypot2(ox, oy); if (l > 0.8) { ox *= 0.8 / l; oy *= 0.8 / l; }
     to(F.ox, ox, l > hypot2(F.ox.x, F.oy.x) ? 22 : 8); to(F.oy, oy, l > hypot2(F.ox.x, F.oy.x) ? 22 : 8);
   }
 

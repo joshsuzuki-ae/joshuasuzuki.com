@@ -163,7 +163,7 @@ export function createWatch(host) {
       const rim = I.job ? 3.8 : 2.6;
       if (Math.abs(x - I.x) > rim || Math.abs(y - I.y) > rim) continue;
       const P = shown.get(o.id);
-      if (P) around.push({ id: o.id, P, span: span(o.id, P), feet: [P.p[14], P.p[24]], gain: sets.has(o.id) ? 0.6 : 1 });
+      if (P) around.push({ id: o.id, P, span: span(o.id, P), feet: [P.p[14], P.p[24]], gain: sets.has(o.id) ? (sets.get(o.id).c.double && sets.get(o.id).c.double.going !== null ? 1.3 : 0.6) : 1 });
       else if (!(o.down > 0)) around.push({ id: o.id, span: spotSpan(x, y, o === s.qb ? 0.45 : 0.28), gain: o === s.qb ? 1.2 : 0.8 });
     }
     I.foes = foes; I.around = around;
