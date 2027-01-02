@@ -4,7 +4,7 @@ import { clamp, lerp, smooth } from "../locomotion/math.js";
 import { isSolid, bumpAt, swerveAt, reachAt, touchAt, fightAt, fightHelpAt, afootSince } from "../solid-read.js";
 import { tackleAt, meshOf, blockAt } from "../sim-read.js";
 import { inTackle } from "./pursuit/read.js";
-import { BUMP, kindOf, createHit, beginHit, followHit, endOf, createAsk, clearAsk, askHit, createSwerve, resetSwerve, stepSwerve, askSwerve, createEase, resetEase, easeAsk } from "./bump/shape.js";
+import { BUMP, kindOf, driven, createHit, beginHit, followHit, endOf, createAsk, clearAsk, askHit, createSwerve, resetSwerve, stepSwerve, askSwerve, createEase, resetEase, easeAsk } from "./bump/shape.js";
 import { createRoom, resetRoom, keepRoom } from "./bump/room.js";
 import { createFeet, resetFeet, stepFeet, layBody, headingOf, createReach, resetReach } from "./bump/body.js";
 
@@ -153,12 +153,14 @@ export default function createLayer() {
     let head = headingOf(m);
     // A carrier piles in along the way he was running.
     const carrier = kind === "pile" && r.a === m.id;
+    const drive = driven(r, s);
     if (carrier) {
-      const d = r.da || {}, ux = I.vx - (d.vx || 0), uy = I.vy - (d.vy || 0);
+      // A back's change of velocity is still to come as they meet.
+      const d = (drive ? null : r.da) || {}, ux = drive && age > 0.1 ? 0 : I.vx - (d.vx || 0), uy = drive && age > 0.1 ? 0 : I.vy - (d.vy || 0);
       if (Math.hypot(ux, uy) > 1.5 && ux * r.nx + uy * r.ny > 0) head = Math.atan2(uy, ux);
       else head = Math.atan2(r.ny, r.nx);
     }
-    beginHit(H, r, m.id, head, (m.seed & 1) ? 1 : -1, p.side === "D", running);
+    beginHit(H, r, m.id, head, (m.seed & 1) ? 1 : -1, p.side === "D", running, drive);
     H.share = share; H.k = H.goal = H.goal * share;
     // Met part way through, it eases in.
     if (!snap && age > 0.08) H.late = age;
@@ -226,13 +228,14 @@ export default function createLayer() {
         if (BUMP.swerve > 0) w = swerveAt(s, m.id, t, 0.3);
       }
       const A = clearAsk(B.A), ball = m.grip.on > 0.5;
-      let kind = "", shoved = false, top = -1;
+      let kind = "", shoved = false, top = -1, drive = false, half = BUMP.ease;
       for (const H of B.hits) {
         if (!H.on) continue;
         followHit(H, t, dt, snap);
         if (t - H.t0 > endOf(H) || t < H.t0 - 1e-6) { H.on = false; continue; }
         askHit(A, H, t, ball);
         if (H.kind === "shoved") shoved = true;
+        if (H.drive) { drive = true; half = lerp(BUMP.sharp, BUMP.ease, smooth(0.3, 0.6, t - H.t0)); }
         if (H.k > top) { top = H.k; kind = H.kind; }
       }
       const v = stepSwerve(B.swerve, w, t, dt, snap), sw = B.swerve.on;
@@ -255,7 +258,7 @@ export default function createLayer() {
       let want = freeOf(m, F, s, t, T, piling(B));
       const tied = block || freed ? own : 0;
       if (own > 0 && !block && !freed) want *= 1 - own;
-      if (tied > 0) want *= lerp(1, shoved ? BUMP.tied : 0, own);
+      if (tied > 0) want *= lerp(1, shoved ? (drive ? BUMP.struck : BUMP.tied) : 0, own);
       if (!block && !shoved && m.owned <= 0 && (m.intent.why === "contact" || m.intent.why === "block") && (blockAt(s, m.id, s.t) || inFight(s, m.id, s.t))) want = 0;
       if (first) { B.w = want; B.tied = tied; resetReach(B.mem); resetEase(B.E); B.S.low = 0; }
       else {
@@ -269,17 +272,18 @@ export default function createLayer() {
       }
       armsFree(m, B, s, t, dt, first);
       const H0 = B.hits[0], H1 = B.hits[1], one = H0.on ? H0.who : null, two = H1.on ? H1.who : null;
-      keepRoom(B.room, A, m, F, one, two, H0.on && H0.kind === "pile" ? one : H1.on && H1.kind === "pile" ? two : null, dt, first);
+      keepRoom(B.room, A, m, F, one, two, H0.on && H0.kind === "pile" ? one : H1.on && H1.kind === "pile" ? two : null, dt, first, drive);
       const G = m.runner && m.runner.run, steps = !(G && G.seen && G.act) && !(m.qb && m.qb.on);
       stepFeet(B.S, m, A, B.w * (1 - B.tied) * (steps ? 1 : 0), dt, B.tied < 0.1 && B.w > 0.5 && steps);
       A.reach[0] *= B.w; A.reach[1] *= B.w;
-      easeAsk(B.E, A, B.w, dt, first);
+      easeAsk(B.E, A, B.w, dt, first, half);
       B.kind = kind || (sw ? "swerve" : "");
       B.on = B.w > 1e-3;
       if (!B.on && !B.S.busy && !reaching && !B.E.busy) return;
       if (m.pace && kind) m.pace.wary = 0.3;
       B.mem.dt = snap ? 1 : dt;
       const o = A.who != null && B.tied < 0.5 ? F.man(A.who) || F.last(A.who) : null;
+      B.mem.drive = drive ? 1 : Math.max(0, B.mem.drive - dt / 0.3);
       layBody(m, A, B.S, 1, B.tied, B.free, o && !o.intent.eyes ? o : null, B.mem);
       if (kind && A.w * B.w > 0.3 && B.tied < 0.5 && (!m.layer || m.layer === "loco" || m.layer === "cover" || m.layer === "trench" || m.layer === "pursuit")) m.layer = "bump";
     },

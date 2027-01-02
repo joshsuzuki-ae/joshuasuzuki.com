@@ -30,7 +30,7 @@ function between(a, b) {
 
 // `one`, `two`: the men he collided with; `into`: the one he means to
 // drive into. Edits A in place.
-export function keepRoom(R, A, m, F, one, two, into, dt, snap) {
+export function keepRoom(R, A, m, F, one, two, into, dt, snap, drive = false) {
   const k = m.frame.k || 1, f = m.frame, torso = m.sk.torso || 0.55;
   // The hips stay near where the simulation has him.
   let dx = A.dx * BUMP.shift, dy = A.dy * BUMP.shift;
@@ -52,7 +52,7 @@ export function keepRoom(R, A, m, F, one, two, into, dt, snap) {
     if (d > 1.6) continue;
     // Room left before the two trunks meet.
     const mine = id === one || id === two;
-    const room = Math.max(0, d - (id === into ? BUMP.into : mine ? BUMP.room * 0.8 : BUMP.room));
+    const room = Math.max(0, d - (id === into ? (drive ? BUMP.into + 0.06 : BUMP.into) : mine ? BUMP.room * 0.8 : drive ? BUMP.press : BUMP.room));
     crowd = Math.max(crowd, mine ? 0 : 1 - smooth(0.45, 0.8, d));
     let along = dx * nx + dy * ny;
     if (along > 0) {
@@ -71,7 +71,7 @@ export function keepRoom(R, A, m, F, one, two, into, dt, snap) {
   if (snap) { R.lx = ex; R.ly = ey; R.step = step; R.crowd = crowd; }
   else {
     // Held back quickly, given back gently.
-    const b = 1 - Math.exp(-dt / (Math.hypot(ex, ey) > Math.hypot(R.lx, R.ly) ? 0.05 : 0.12));
+    const b = 1 - Math.exp(-dt / (Math.hypot(ex, ey) > Math.hypot(R.lx, R.ly) ? (drive && into != null ? 0.015 : 0.05) : 0.12));
     R.lx += (ex - R.lx) * b; R.ly += (ey - R.ly) * b;
     R.step += (step - R.step) * (1 - Math.exp(-dt / 0.08));
     R.crowd += (crowd - R.crowd) * (1 - Math.exp(-dt / 0.06));

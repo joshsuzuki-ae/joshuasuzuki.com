@@ -278,7 +278,8 @@ test("in press one hand goes to the receiver's chest once he is in reach, and st
   let y = S.los + 3, gap = 3, on = -1, held = 0, d;
   for (let i = 0; i < 80; i++) {
     S.t += DT;
-    const since = S.t - open, v = since < 0 ? 1 : Math.min(5, 1 + since * 8), close = gap > 1.3 ? 3.5 : 0;
+    // He eases out of his closing pace, as a body does.
+    const since = S.t - open, v = since < 0 ? 1 : Math.min(5, 1 + since * 8), close = Math.min(3.5, (gap - 1.3) * 8);
     y += v * DT; gap = Math.max(1.3, gap - close * DT);
     const side = Math.min(1, Math.max(0, since / 0.3));
     Object.assign(cb, { x, y, vx: 0, vy: v, facing: wrap(DOWN - Math.min(3, Math.max(0, since) * 10)), cover });

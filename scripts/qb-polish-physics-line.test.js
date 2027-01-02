@@ -170,3 +170,24 @@ test("linemen on screens keep out of one another before the catch", () => {
   }
   assert.ok(close <= 1, `${close} of 8`);
 });
+
+test("after the catch held pairs make way for the shovel's man", () => {
+  let through = 0, caught = 0;
+  for (let i = 0; i < 12; i++) {
+    const s = until(snap(i, "shovel", "gunTrey", { ...FP, runCredibility: 0.9 }), 0.8);
+    throwFirst(s);
+    let near = 9;
+    until(s, 30, () => {
+      if (s.phase !== "yac" || s.tackle || s.t - s.yacStart > 1) return;
+      const c = s.byId[s.carrier];
+      for (const b of open(s)) {
+        const d = s.byId[b.on];
+        near = Math.min(near, apart(c, s.byId[b.by]), apart(c, d));
+        assert.ok(Math.abs(d.vx) < 3.2, `a pair slides at ${d.vx.toFixed(1)} yd/s`);
+      }
+    });
+    if (s.catchKind === "complete") caught++;
+    if (near < 0.4) through++;
+  }
+  assert.ok(caught >= 8 && through <= 1, `${through} of ${caught} ran through a pair`);
+});
