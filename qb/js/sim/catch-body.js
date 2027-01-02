@@ -7,7 +7,8 @@
 // then closes the last of the way for real: his hand on the ball to break
 // it up or take it, his body on the receiver to contest it. One who can't
 // get there is credited with nothing, and the receiver plays the ball alone.
-// Other defenders converging on the spot take spots of their own.
+// Other defenders converging on the spot take spots of their own. On a
+// catch that is made, each of them keeps beside the ball's path.
 //
 // The plan is kept on the ball as `b.meet`.
 
@@ -43,6 +44,10 @@ export const CATCH_BODY = {
   showFrom: 1.25, // and only a man this near the ball puts a hand in then
   apart: 0.95, // a second defender's spot from the first one's
   wide: 0.85, // and from the receiver
+  // On a catch that is made the ball goes by him, never through him.
+  clear: 0.6, // yards his middle keeps off the ball's path (0: off)
+  clearShow: 0.78, // and then off the receiver, so there is room beside it
+  clearAcc: 14, // yd/s^2 he bends his run across with
   // What counts as contact when the ball arrives.
   hand: 0.92, // most yards from his middle to a ball he knocks away
   hold: 0.7, // and to one he catches
@@ -539,10 +544,11 @@ const fightOf = (d, r) => CATCH_BODY.fight * (gapOf(d, r) / 0.6);
 
 // Where `d` gets to in `n` steps going for (tx, ty), round the receiver
 // who runs from `r` to (rx, ry).
-const TRY = { x: 0, y: 0, vx: 0, vy: 0, kin: null };
+const TRY = { x: 0, y: 0, vx: 0, vy: 0, kin: null, by: 9 };
 const PAST = { x: 0, y: 0, vx: 0, vy: 0 };
-function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt, top, gap) {
+function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt, top, gap, b = null, side = 0) {
   const g = TRY;
+  g.by = 9;
   const o = PAST;
   const left = n * dt;
   g.x = d.x;
@@ -557,7 +563,9 @@ function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt, top, gap) {
   for (let i = 0; i < n; i += h) {
     const s = Math.min(h, n - i) * dt;
     close(g, tx, ty, ex, ey, (n - i) * dt, s, CATCH_BODY.burst, top);
+    if (b && side) letBy(b, g, side, (n - i) * dt, s);
     keepOff(g, o, gap, s, CATCH_BODY.burst);
+    if (b) g.by = Math.min(g.by, sweptBy(b, g, (n - i) * dt, s));
     g.x += g.vx * s;
     g.y += g.vy * s;
     o.x += o.vx * s;
@@ -642,6 +650,137 @@ function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
   M.gx = best.ex;
   M.gy = best.ey;
   return best;
+}
+
+// ------------------------------------------------------------ letting it by
+
+// The ball's path in its own terms: `al` yards past the catch point along
+// it (under nothing before it), `off` yards to its left.
+const WAY = { ux: 0, uy: 1, vh: 20 };
+function wayOf(b) {
+  const fx = b.target.x - b.from.x;
+  const fy = b.target.y - b.from.y;
+  const l = len(fx, fy) || 1;
+  WAY.ux = fx / l;
+  WAY.uy = fy / l;
+  WAY.vh = Math.max(4, l / Math.max(0.1, b.T));
+  return WAY;
+}
+const alongOf = (b, x, y) => (x - b.target.x) * WAY.ux + (y - b.target.y) * WAY.uy;
+const offOf = (b, x, y) => (y - b.target.y) * WAY.ux - (x - b.target.x) * WAY.uy;
+const offWay = (b, x, y) => len(Math.max(0, alongOf(b, x, y)), offOf(b, x, y));
+
+// Nearest the ball comes to `p` over the next `s` seconds.
+function sweptBy(b, p, left, s) {
+  const ax = -WAY.vh * left - alongOf(b, p.x, p.y);
+  const ay = -offOf(b, p.x, p.y);
+  const va = p.vx * WAY.ux + p.vy * WAY.uy;
+  const vo = p.vy * WAY.ux - p.vx * WAY.uy;
+  const dx = (WAY.vh - va) * s;
+  const dy = -vo * s;
+  if (ax - dx > 1.5 || ax + dx < -1.5) return 9;
+  return passes(ax, ay, ax + dx, ay + dy);
+}
+
+// Bends `p`'s run so the ball passes on his far side, he on `side` of it.
+function letBy(b, p, side, left, dt) {
+  const B = CATCH_BODY;
+  const W = B.clear;
+  const al = alongOf(b, p.x, p.y);
+  const va = p.vx * WAY.ux + p.vy * WAY.uy;
+  let k = (al + WAY.vh * left) / Math.max(4, WAY.vh - va);
+  if (k < -0.03) return;
+  k = clamp(k, 0, left);
+  const at = al + va * k;
+  if (at >= W) return;
+  const need = at > 0 ? Math.sqrt(W * W - at * at) : W;
+  const have = (offOf(b, p.x, p.y) + (p.vy * WAY.ux - p.vx * WAY.uy) * k) * side;
+  if (have >= need) return;
+  const add = Math.min((need - have) / Math.max(0.08, k * 0.8), B.clearAcc * dt) * side;
+  p.vx -= WAY.uy * add;
+  p.vy += WAY.ux * add;
+}
+
+// Turns the way (ux, uy) from (rx, ry) round the receiver, `g` out, until
+// it is clear of the ball's path on `side`. False when no turn is.
+function roundClear(b, rx, ry, ux, uy, g, side, O) {
+  const W = CATCH_BODY.clear + 0.04;
+  const a0 = atan2(uy, ux);
+  // Which way round leads out to that side.
+  const out = atan2(WAY.ux * side, -WAY.uy * side);
+  const turn = angleDiff(a0, out) < 0 ? -1 : 1;
+  for (let i = 0; i <= 24; i++) {
+    const a = a0 + turn * i * 0.13;
+    const cx = cos(a);
+    const cy = sin(a);
+    const x = rx + cx * g;
+    const y = ry + cy * g;
+    if (offWay(b, x, y) < W || offOf(b, x, y) * side < 0) continue;
+    O.x = cx;
+    O.y = cy;
+    return true;
+  }
+  return false;
+}
+const O = { x: 0, y: 0 };
+
+// The side the receiver is running in from across the path, or 0. A man
+// who waits there is squeezed between him and the ball.
+function sweptSide(b, r, R) {
+  const from = offOf(b, r.x, r.y);
+  const to = offOf(b, R.x, R.y);
+  if (Math.abs(from) < 1 || Math.abs(from) - Math.abs(to) < 1) return 0;
+  return from > 0 ? 1 : -1;
+}
+
+// Moves the spot of a defender who only contests a catch that is made to
+// beside the ball's path, on whichever side he can get to.
+function clearSpot(b, M, d, r, R, G, n, dt, ghosts) {
+  const B = CATCH_BODY;
+  const P = b.target;
+  const left = n * dt;
+  wayOf(b);
+  const fight = fightOf(d, r);
+  const speed = topOf(d);
+  spotFor(b, M, R.x, R.y, S);
+  paceFor(M, R.vx, R.vy, d, S, left, E);
+  const mine = offOf(b, S.x, S.y) >= 0 ? 1 : -1;
+  M.side = mine;
+  if (offWay(b, S.x, S.y) >= B.clear && tryRun(d, r, S.x, S.y, R.x, R.y, E.x, E.y, n, dt, speed, fight, b).by >= B.clear) return;
+  const ux0 = M.ux;
+  const uy0 = M.uy;
+  const a0 = atan2(uy0, ux0);
+  const most = handOf(d) + 0.25;
+  M.show = Math.max(M.show, B.clearShow);
+  const swept = sweptSide(b, r, R);
+  let top = -Infinity;
+  for (let side = -1; side <= 1; side += 2) {
+    if (!roundClear(b, R.x, R.y, ux0, uy0, M.show, side, O)) continue;
+    const a1 = atan2(O.y, O.x);
+    const on = angleDiff(a0, a1) < 0 ? -1 : 1;
+    for (let j = 0; j < 3; j++) {
+      const a = a1 + on * j * 0.4;
+      const ux = cos(a);
+      const uy = sin(a);
+      const x = inX(R.x + ux * M.show);
+      const y = inY(R.y + uy * M.show);
+      if (offWay(b, x, y) < B.clear) continue;
+      S.x = x;
+      S.y = y;
+      paceFor(M, R.vx, R.vy, d, S, left, E);
+      const end = tryRun(d, r, x, y, R.x, R.y, E.x, E.y, n, dt, speed, fight, b, side);
+      let score = -Math.max(0, B.clear - end.by) * 12 - Math.abs(angleDiff(a0, a)) * 0.4 - Math.max(0, len(end.x - P.x, end.y - P.y) - most) * 3;
+      // Unless he is running in with him.
+      if (side === swept && offOf(b, d.x, d.y) * side < 1.2) score -= 1.5;
+      for (const q of ghosts) if (q !== G) score -= Math.max(0, 0.9 - len(q.x - x, q.y - y));
+      if (score > top) {
+        top = score;
+        M.ux = ux;
+        M.uy = uy;
+        M.side = side;
+      }
+    }
+  }
 }
 
 // The target where he will be, and any teammate who may end nearer the ball.
@@ -780,7 +919,9 @@ function plan(state, n, dt) {
     M.play = null;
     M.gx = M.gy = 0;
   }
-  if (!scr) spread(state, M, ghosts, R);
+  const by = B.clear > 0 && res.kind === "complete" && !scr;
+  if (by && M.def) clearSpot(b, M, d, r, R, G, n, dt, ghosts);
+  if (!scr) spread(state, M, ghosts, R, by);
   // Only the runs of men moved from here are needed at arrival.
   if (M.def || M.others.length) {
     M.runs = [];
@@ -790,7 +931,7 @@ function plan(state, n, dt) {
 }
 
 // Separate spots for the other defenders coming to the same place.
-function spread(state, M, ghosts, R) {
+function spread(state, M, ghosts, R, by) {
   const B = CATCH_BODY;
   const b = state.ball;
   const r = state.byId[R.id];
@@ -835,9 +976,52 @@ function spread(state, M, ghosts, R) {
     }
     x = inX(x);
     y = inY(y);
+    let side = 0;
+    if (by && moved) {
+      wayOf(b);
+      const now = offOf(b, d.x, d.y);
+      const then = offOf(b, x, y);
+      side = (Math.abs(then) > 0.3 || Math.abs(now) < 0.15 ? then : now) >= 0 ? 1 : -1;
+      const swept = sweptSide(b, r, R);
+      const squeezed = side === swept && now * side < 1.2 && offWay(b, x, y) < 1.2;
+      if (squeezed) side = -side;
+      if (squeezed || offWay(b, x, y) < B.clear + 0.04) {
+        const rad = Math.max(least, len(x - rx, y - ry));
+        const spot = besideFor(b, rx, ry, x - rx, y - ry, rad, side, taken);
+        if (spot) {
+          x = spot.x;
+          y = spot.y;
+          side = spot.side;
+        }
+      }
+    }
     taken.push({ x, y });
-    if (moved) M.others.push({ id: g.id, ox: x - rx, oy: y - ry });
+    if (moved) M.others.push(side ? { id: g.id, ox: x - rx, oy: y - ry, side } : { id: g.id, ox: x - rx, oy: y - ry });
   }
+}
+
+// A spot for a second defender beside the ball's path and clear of the
+// others': on `side` if there is one, else across, else further back.
+function besideFor(b, rx, ry, ox, oy, rad, side, taken) {
+  const B = CATCH_BODY;
+  let first = null;
+  for (const sd of [side, -side]) {
+    if (!roundClear(b, rx, ry, ox, oy, rad, sd, O)) continue;
+    const x = inX(rx + O.x * rad);
+    const y = inY(ry + O.y * rad);
+    if (taken.every((q) => len(x - q.x, y - q.y) >= B.apart)) return { x, y, side: sd };
+    if (!first) first = { x, y, side: sd };
+  }
+  if (!first) return null;
+  const off = Math.max(B.clear + 0.04, offOf(b, first.x, first.y) * first.side) * first.side;
+  let al = alongOf(b, first.x, first.y);
+  for (let i = 0; i < 4; i++) {
+    al -= B.apart * 0.5;
+    first.x = inX(b.target.x + WAY.ux * al - WAY.uy * off);
+    first.y = inY(b.target.y + WAY.uy * al + WAY.ux * off);
+    if (taken.every((q) => len(first.x - q.x, first.y - q.y) >= B.apart) && len(first.x - rx, first.y - ry) >= rad * 0.9) break;
+  }
+  return first;
 }
 
 // ------------------------------------------------------------ each step
@@ -983,6 +1167,14 @@ export function catchBodyStep(state, dt, saves = null) {
   if (d) {
     held(M, d, dt);
     spotFor(b, M, rx, ry, S);
+    const fly = Math.max(dt, b.T - since);
+    if (M.side) {
+      wayOf(b);
+      if (offWay(b, S.x, S.y) < B.clear && roundClear(b, rx, ry, M.ux, M.uy, M.show, M.side, O)) {
+        S.x = inX(rx + O.x * M.show);
+        S.y = inY(ry + O.y * M.show);
+      }
+    }
     paceFor(M, r.vx, r.vy, d, S, left, E);
     // Round the receiver's body when the straight way cuts across it.
     const cx = d.x - r.x;
@@ -1001,6 +1193,7 @@ export function catchBodyStep(state, dt, saves = null) {
       const ty = r.y + (ry - r.y) * (part / left) + sin(a) * rad;
       close(d, tx, ty, E.x, E.y, Math.max(part, 0.12), dt, B.burst, topOf(d));
     } else close(d, S.x, S.y, E.x, E.y, left, dt, B.burst, topOf(d));
+    if (M.side) letBy(b, d, M.side, fly, dt);
     keepOff(d, r, gap, dt, B.burst);
     if (len(d.vx, d.vy) < 4) face(d, b.from.x, b.from.y, dt);
     if (M.reach < 0 && left <= B.hands) raise(state, M, d, saves);
@@ -1025,6 +1218,10 @@ export function catchBodyStep(state, dt, saves = null) {
     S.y = inY(ry + o.oy);
     paceFor(M, r.vx, r.vy, q, S, left, E);
     close(q, S.x, S.y, E.x, E.y, left, dt, B.burst * 0.8, topOf(q));
+    if (o.side) {
+      wayOf(b);
+      letBy(b, q, o.side, Math.max(dt, b.T - since), dt);
+    }
     keepOff(q, r, gapOf(q, r) + 0.08, dt, B.burst);
     if (d) keepOff(q, d, gapOf(q, d) + 0.1, dt, B.burst);
     hold(M, q);
