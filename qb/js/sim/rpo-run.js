@@ -40,6 +40,7 @@ import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
 import { planLine, lineFoe, lineMan } from "./line-engine.js";
+import { ROOM, carried, solidNow } from "./backfield-room.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -351,6 +352,9 @@ function backAt(B, t) {
   return AT;
 }
 
+const backWas = (B, t, out) => Object.assign(out, backAt(B, t));
+const fitted = (state) => ROOM.rpo.on && solidNow(state);
+
 const SELL = { speed: 0, brake: 0.6, turn: 1, free: true, planned: true };
 // One step of the back. False when something else moves him.
 export function rpoBackStep(state, r, dt) {
@@ -381,6 +385,7 @@ export function rpoBackStep(state, r, dt) {
   if (state.t <= m.at + 1e-6) {
     // (His place now is where the last step left him.)
     const p = backAt(B, state.t);
+    if (state.backfield && carried(state, r, p.x, p.y, dt, backWas, B, state.t, m.at)) return true;
     const vx = (p.x - r.x) / dt;
     const vy = (p.y - r.y) / dt;
     if (hypot(vx - r.vx, vy - r.vy) > 1 || hypot(vx, vy) > 8) {
@@ -400,7 +405,7 @@ export function rpoBackStep(state, r, dt) {
   }
   if (state.optionKeep && !rpoSells(state, r)) return false;
   const left = hypot(B.sx - r.x, B.sy - r.y);
-  if (P.fam !== "option" && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
+  if ((P.fam !== "option" || (state.optionKeep && fitted(state))) && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
   if (left < 0.3 || state.t > m.at + RPO.sellFor * 1.8) {
     brake(r, dt, 0.8);
     return true;
@@ -423,12 +428,30 @@ function roomOn(state, r, vx, vy) {
       if (g < near) near = g;
     }
   }
+  if (fitted(state)) {
+    // And a defender in his way, other than the end who comes for him.
+    const D = state.defense;
+    for (let i = 0; i < D.length; i++) {
+      const o = D[i];
+      if (Math.abs(o.x - r.x) > 6 || Math.abs(o.y - r.y) > 6 || o.down > 0 || (o.id === state.conflictId && state.optionKeep)) continue;
+      for (let k = 1; k <= 4; k++) {
+        const h = k * RPO.room.look;
+        const g = hypot(r.x + vx * h - o.x - o.vx * h, r.y + vy * h - o.y - o.vy * h);
+        if (g < near) near = g;
+      }
+    }
+  }
   return near;
 }
 // The fake with a lineman in its way: he takes the nearest clear way by
 // and holds it.
+const FITTED = { ...RPO.room };
 function roomStep(state, r, B, left, dt) {
-  const M = RPO.room;
+  let M = RPO.room;
+  if (fitted(state)) {
+    FITTED.gap = ROOM.rpo.gap;
+    M = FITTED;
+  }
   const since = state.t - state.mesh.at;
   let W = B.way;
   if (!W) {
@@ -509,7 +532,7 @@ function passStep(state, r, B, dt) {
     B.sx = r.x + side * Math.max(0.4, ((B.sx - r.x) * side) / l) * RPO.sell;
     B.sy = r.y + Math.max(0.7, (B.sy - r.y) / l) * RPO.sell;
   }
-  ease(r, side * K.pace, clamp((q.y - K.under - r.y) * 3, -1, 1), K.acc, dt);
+  ease(r, side * K.pace, clamp((q.y - (fitted(state) ? ROOM.rpo.under : K.under) - r.y) * 3, -1, 1), K.acc, dt);
   return true;
 }
 
@@ -723,11 +746,12 @@ function crashOn(state, d, dt) {
   const dx = tx - d.x;
   const dy = ty - d.y;
   const g = hypot(dx, dy) || 1;
-  const v = clamp((g - C.room) * C.slow, -2, C.speed);
-  const ride = clamp(1 - (g - C.room) / 2, 0, 1);
+  const room = fitted(state) ? ROOM.rpo.room : C.room;
+  const v = clamp((g - room) * C.slow, -2, C.speed);
+  const ride = clamp(1 - (g - room) / 2, 0, 1);
   let wy = (dy / g) * v + vy * ride;
   const low = underLine(state, d);
-  if (d.y > low - 0.3 && g > C.room + 0.5) wy = Math.min(wy, clamp((low - d.y) * 5, -C.speed, 0));
+  if (d.y > low - 0.3 && g > room + 0.5) wy = Math.min(wy, clamp((low - d.y) * 5, -C.speed, 0));
   ease(d, (dx / g) * v + vx * ride, wy, C.acc, dt);
 }
 // The depth at which the crashing end goes by behind the linemen ahead of him.

@@ -20,6 +20,7 @@ import { runsRoute, planRoute, relayRoute, routeAhead, spaceRoutes } from "./rou
 import { coverSteer } from "./cover-move.js";
 import { shaped } from "./pocket.js";
 import { planFakeCover, PACOVER } from "./play-action-cover.js";
+import { carried } from "./backfield-room.js";
 
 export const PA = {
   // Shot plays hold the drop and the beats out, so verticals get deep and
@@ -940,6 +941,10 @@ export function fakeStep(state, r, dt) {
     if (r.status === "check" && t >= F.go) r.status = "route";
   }
   curveAt(F.path, t, W);
+  if (state.backfield && carried(state, r, W.x, W.y, dt, curveAt, F.path, t, t < F.t ? F.t : Infinity)) {
+    r.faceTarget = null;
+    return true;
+  }
   let vx = (W.x - r.x) / dt;
   let vy = (W.y - r.y) / dt;
   const sp = hypot(vx, vy);

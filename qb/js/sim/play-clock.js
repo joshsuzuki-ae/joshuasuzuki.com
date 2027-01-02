@@ -1,4 +1,6 @@
 import { fitFake, fakeLegs, fakeDropAt, fakeRoll } from "./play-action.js";
+import { carried } from "./backfield-room.js";
+import { stepRoom } from "./backfield-keep.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot } from "./math.js";
 import { createRng } from "./rng.js";
@@ -275,6 +277,7 @@ const DROP_TOP = 8; // yd/s, the most a drop ever asks of him
 // the clock has already advanced by dt.
 export function dropStep(state, p, t, dt) {
   dropAt(state, t, AT);
+  if (state.backfield && p === state.qb && carried(state, p, AT.x, AT.y, dt, dropAt, state, t, state.mesh && state.mesh.t > t ? state.mesh.t : Infinity)) return;
   let vx = (AT.x - p.x) / dt;
   let vy = (AT.y - p.y) / dt;
   const sp = hypot(vx, vy);
@@ -502,6 +505,15 @@ export function pocketStep(state, qb, dt) {
     h = nextMove(state, qb, t);
     if (!h) return false;
     state.feet.at = Math.max(state.feet.at, h.t1 + FEET.rest);
+    if (state.backfield) {
+      // Not into a body.
+      const k = stepRoom(state, qb, h.dx, h.dy);
+      if (k < 1) {
+        if (hypot(h.dx, h.dy) * k < 0.15) return false;
+        h.dx *= k;
+        h.dy *= k;
+      }
+    }
     state.hitches.push({ ...h });
     state.hitch = h;
   }
