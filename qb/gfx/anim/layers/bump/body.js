@@ -1,17 +1,17 @@
 // Lays a collision's reaction over a finished pose. Feet on the turf stay
 // where they are; a foot moves off its spot only while it is in the air.
-import { clamp, lerp, wrap, smooth, qexp, qaxis, qnlerp } from "../../locomotion/math.js";
+import { clamp, lerp, wrap, smooth, spring, qexp, qaxis, qnlerp } from "../../locomotion/math.js";
 import { forwardBone, forwardLegs, rotateGlobal, solveLeg } from "../../locomotion/rig.js";
 import { fkOf, P, Q, toWorldTo, toLocalTo, handQ, setArm } from "../../skeleton.js";
-import { ARM, hipYaw, chestYaw, poleOf, stash } from "../catch/body.js";
+import { ARM, hipYaw, chestYaw, poleOf, stash, layArm } from "../catch/body.js";
 
 const R = new Float64Array(4);
-const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)];
+const feet = new Float64Array(6), clear = new Float64Array(2), fq = [new Float64Array(4), new Float64Array(4)];
 const kept = new Float32Array(24), legs = new Float32Array(12);
 const W3 = [0, 0, 0];
 // What each reaching arm remembers from frame to frame.
-export const createReach = () => ({ dt: 0, a: [0, 1].map(() => ({ w: 0, rel: 0, out: 0, y: 0, on: false })) });
-export function resetReach(M) { for (const a of M.a) { a.w = 0; a.on = false; } }
+export const createReach = () => ({ dt: 0, bend: { b: [null, null], dt: 0 }, a: [0, 1].map(() => ({ w: 0, rel: 0, out: 0, y: 0, on: false, off: false, who: null, s: { x: 0, v: 0 }, r: { x: 0, v: 0 } })) });
+export function resetReach(M) { for (const a of M.a) { a.w = a.s.x = a.s.v = 0; a.on = a.off = false; a.who = null; } M.bend.b[0] = M.bend.b[1] = null; }
 
 function turn(rig, pose, fk, b) {
   rotateGlobal(pose, fk, b, R);
@@ -27,10 +27,10 @@ const GAIN = 1 / (0.3 + 0.3 * 0.85 + 0.25 * 0.73 + 0.15 * 0.62);
 
 // ---- Feet.
 const createFoot = () => ({ x: 0, y: 0, lift: 0, u: -1, fx: 0, fy: 0, tx: 0, ty: 0, dur: 0.2, wait: 0, air: 0 });
-export const createFeet = () => ({ f: [createFoot(), createFoot()], busy: false });
+export const createFeet = () => ({ f: [createFoot(), createFoot()], busy: false, low: 0 });
 export function resetFeet(S) {
   for (const o of S.f) { o.x = o.y = o.lift = o.wait = 0; o.u = -1; }
-  S.busy = false;
+  S.busy = false; S.low = 0;
 }
 
 // How far the foot of the pose beneath is off the turf, 0..1.
@@ -59,7 +59,7 @@ export function stepFeet(S, m, A, w, dt, may) {
     } else {
       const dx = gx - o.x, dy = gy - o.y, d = Math.hypot(dx, dy);
       if (o.air > 0 && d > 1e-5) {
-        const go = Math.min(d, 1.3 * dt * o.air);
+        const go = Math.min(d, 1.1 * dt * o.air);
         o.x += (dx / d) * go; o.y += (dy / d) * go;
         o.wait = 0;
       } else if (d > 1e-5) {
@@ -94,6 +94,7 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
     feet[i * 3] = g[L.ft * 3] + rx(o.x, o.y);
     feet[i * 3 + 1] = g[L.ft * 3 + 1] + o.lift * leg;
     feet[i * 3 + 2] = g[L.ft * 3 + 2] + rz(o.x, o.y);
+    clear[i] = Math.max(0, Math.min(g[L.ft * 3 + 1] - L.ankleH, g[L.ba * 3 + 1] - L.ballH) - 0.04 * leg);
     for (let k = 0; k < 4; k++) fq[i][k] = gq[L.ft * 4 + k];
   }
   let pins = null;
@@ -143,14 +144,17 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
     const over = g[L.th * 3 + 1] - feet[j + 1] - Math.sqrt(Math.max(0, r * r - d * d));
     if (over > 0) lower = Math.max(lower, over * ground);
   }
-  lower = Math.min(lower, 0.12 * leg) * smooth(0, 0.05, Math.hypot(px, pz) + Math.abs(hips) * 0.2 + Math.hypot(S.f[0].x, S.f[0].y) + Math.hypot(S.f[1].x, S.f[1].y));
+  lower = Math.min(lower, 0.12 * leg) * smooth(0, 0.08, Math.hypot(px, pz) + Math.abs(hips) * 0.2 + Math.hypot(S.f[0].x, S.f[0].y) + Math.hypot(S.f[1].x, S.f[1].y));
+  lower = S.low = mem.dt >= 1 ? lower : S.low + (lower - S.low) * (1 - Math.exp(-mem.dt / 0.04));
   if (lower > 0) { pose.p[1] -= lower; forwardLegs(rig, pose, fk); }
   const moved = Math.hypot(px, pz) + sink + lower + Math.abs(hips) * 0.2 + Math.hypot(lx, lz) * 0.3 + Math.hypot(S.f[0].x, S.f[0].y, S.f[1].x, S.f[1].y);
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i];
-    // A foot in the air goes part of the way with the hips.
-    const go = 0.6 * smooth(0.05, 0.25, (feet[i * 3 + 1] - L.ankleH) / leg);
-    feet[i * 3] += px * go; feet[i * 3 + 1] -= (sink + lower) * go; feet[i * 3 + 2] += pz * go;
+    // A foot in the air goes part of the way with the hips, and keeps
+    // most of its clearance so that it never drags.
+    const up = feet[i * 3 + 1] - L.ankleH, go = 0.6 * smooth(0.05, 0.25, up / leg);
+    const down = (sink + lower) * go, room = 0.4 * clear[i];
+    feet[i * 3] += px * go; feet[i * 3 + 1] -= down > 0 ? (down * room) / (down + room) : 0; feet[i * 3 + 2] += pz * go;
     if (moved < 0.02) {
       for (let k = 0; k < 12; k++) legs[k] = q[L.th * 4 + k];
       solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], hips * 0.7, fq[i]);
@@ -183,15 +187,15 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
   }
 
   // Arms.
-  const bal = clamp(A.bal * w, 0, 1), tuck = clamp(A.tuck * w, 0, 1);
+  const bal = clamp(A.bal * w, 0, 1);
   for (let i = 0; i < 2; i++) {
     const mine = free[i] * loose, sg = i ? -1 : 1, up = ARM[i][1], lo = ARM[i][2];
-    const reach = aim(m, i, target, clamp(A.reach[i] * w, 0, 1) * mine, A.brace, cy, mem);
+    const reach = aim(m, i, target, clamp(A.reach[i] * w, 0, 1) * mine, A.brace, cy, mem, A.who);
     if (mine <= 1e-3 && reach <= 1e-3) continue;
-    const b = bal * mine * (1 - reach), t = A.tuckArm === i ? tuck * mine : 0;
+    const b = bal * mine * (1 - reach), t = clamp(A.tuck[i] * w, 0, 1) * mine;
     if (b > 1e-3) {
       // Out to the side and a little forward, elbow opening.
-      about(rig, pose, fk, up, fx, 0, fz, sg * 0.75 * b);
+      about(rig, pose, fk, up, fx, 0, fz, sg * 0.65 * b);
       about(rig, pose, fk, up, sx, 0, sz, -0.3 * b * (i ? 0.7 : 1.2));
       forwardBone(rig, q, fk, lo);
       about(rig, pose, fk, lo, sx, 0, sz, 0.3 * b);
@@ -204,16 +208,17 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
       about(rig, pose, fk, lo, sx, 0, sz, -0.5 * t);
     }
     if (b > 1e-3 || t > 1e-3) for (const k of ARM[i]) forwardBone(rig, q, fk, k);
-    if (reach > 1e-3) reachFor(m, i, reach, cy, mem.a[i]);
+    if (reach > 1e-3) { mem.bend.dt = mem.dt; reachFor(m, i, reach, cy, mem.a[i], mem.bend); }
   }
   fkOf(sk, pose, fk);
 }
 
 // Follows where arm i would meet the other man. Returns how far it reaches.
-function aim(m, i, o, w, brace, cy, mem) {
+function aim(m, i, o, w, brace, cy, mem, who) {
   const a = mem.a[i], dt = mem.dt, snap = dt >= 1;
+  if (who != null && who !== a.who) { a.who = who; a.off = false; }
   let goal = 0;
-  if (o && w > 1e-3) {
+  if (o && w > 1e-3 && !a.off) {
     const sk = m.sk, fk = m.fk, S = sk.sides[i], L = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a), og = o.fk.gp;
     W3[0] = (og[24] + og[54]) / 2; W3[1] = (og[25] + og[55]) / 2 - 0.08 * o.sk.torso; W3[2] = (og[26] + og[56]) / 2;
     toWorldTo(W3, o.frame, W3); toLocalTo(W3, m.frame, W3);
@@ -221,32 +226,35 @@ function aim(m, i, o, w, brace, cy, mem) {
     const dx = W3[0] - sh[0], dz = W3[2] - sh[2], d = Math.hypot(dx, dz);
     // Only where an arm goes without crossing the chest.
     const rel = wrap(Math.atan2(dx, dz) - cy) * S.sg, gap = d - 0.2 * k;
-    goal = w * smooth(-0.8, -0.3, rel) * (1 - smooth(1.6, 2.2, rel)) * (1 - smooth(L * 1.1, L * 1.8, gap));
-    const r = clamp(rel, -0.35, 1.7), out = clamp(gap - S.palmLen * 0.6, L * 0.55, L * 0.9);
+    const can = smooth(-0.8, -0.3, rel) * (1 - smooth(1.2, 1.9, rel)) * (1 - smooth(L * 1.1, L * 1.8, gap));
+    // Once he is out of reach the hand comes home for good.
+    if (a.on && !snap && can < 0.35) a.off = true;
+    else if (a.on || can > 0.5) goal = w * can;
+    const r = clamp(rel, -0.35, 1.3), out = clamp(gap - S.palmLen * 0.6, L * 0.6, L * 0.9);
     const y = clamp(W3[1] - sh[1], -0.4 * L, 0.1 * L) - (brace ? 0.05 : 0.08) * L;
-    if (!a.on || snap) { a.rel = r; a.out = out; a.y = y; a.on = true; }
-    else {
-      const e = 1 - Math.exp(-dt / 0.06);
-      a.rel += (r - a.rel) * e; a.out += (out - a.out) * e; a.y += (y - a.y) * e;
+    if (goal > 1e-3) {
+      if (!a.on || snap) { a.rel = a.r.x = r; a.r.v = 0; a.out = out; a.y = y; a.on = true; }
+      else {
+        const e = 1 - Math.exp(-dt / 0.1);
+        a.rel = spring(a.r, a.r.x + clamp(r - a.r.x, -0.35, 0.35), 0.06, dt); a.out += (out - a.out) * e; a.y += (y - a.y) * e;
+      }
     }
   }
-  a.w = snap ? goal : a.w + clamp(goal - a.w, -dt / 0.22, dt / 0.16);
-  if (a.w <= 1e-3) { a.w = 0; a.on = false; }
+  if (snap) { a.s.x = goal; a.s.v = 0; a.w = goal; }
+  else a.w = clamp(spring(a.s, goal, goal > a.s.x ? 0.045 : 0.07, dt), 0, 1);
+  if (a.w <= 4e-3 && goal <= 1e-3) { a.w = a.s.x = a.s.v = 0; a.on = false; mem.bend.b[i] = null; }
   return a.w;
 }
 
 // A hand onto the near side of another man's trunk.
-function reachFor(m, i, w, cy, a) {
+function reachFor(m, i, w, cy, a, bend) {
   const sk = m.sk, fk = m.fk, pose = m.pose, S = sk.sides[i], L = S.arm.lu + S.arm.ll, sh = P(fk, S.arm.a);
   const yaw = cy + a.rel * S.sg, dx = Math.sin(yaw), dz = Math.cos(yaw), side = 0.06 * L * S.sg;
   const wrist = [sh[0] + dx * a.out + dz * side, sh[1] + a.y, sh[2] + dz * a.out - dx * side];
   const q = handQ(S, [dx * 0.6, 0.8, dz * 0.6], [dx, -0.4, dz]);
-  const pole = [S.sg * Math.cos(cy) * 0.7, -1, -S.sg * Math.sin(cy) * 0.7];
-  stash(pose, i, kept);
-  setArm(sk, pose, fk, i, wrist, q, { hand: q, curl: 0.05, soft: 0.03 });
-  const B = ARM[i], e = w * w * (3 - 2 * w);
-  for (let j = 1; j < 6; j++) qnlerp(pose.q, B[j] * 4, kept, j * 4, pose.q, B[j] * 4, e);
-  for (const b of B) forwardBone(sk.rig, pose.q, fk, b);
+  // The elbow goes out to the side of the reach and down.
+  const pole = [dz * S.sg * 0.7, -1, -dx * S.sg * 0.7];
+  layArm(sk, pose, fk, i, wrist, q, pole, 0.05, w, null, bend);
 }
 
 export const headingOf = (m) => m.frame.face + hipYaw(m.fk);

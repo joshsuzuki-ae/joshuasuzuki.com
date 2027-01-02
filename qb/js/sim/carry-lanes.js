@@ -19,7 +19,7 @@ export const LANES = {
   open: 0.75, // yards of daylight beside him that make a gap fully open
   stray: 0.16, // what each yard off the called hole costs, in yards of daylight
   // On the way.
-  look: 0.1, // seconds between looks
+  look: 0.15, // seconds between looks
   ahead: 0.85, // seconds ahead he reads
   want: 0.32, // yards of daylight he likes to keep
   clean: 0.02, // and the least he takes as a way through
@@ -29,11 +29,19 @@ export const LANES = {
   home: 1.6, // yd/s back to his track
   early: 0.5, // seconds out of the mesh before he can be hit
   // Into the pile.
-  crowd: [0.5, 0.03], // chance the front is crowded on a short gain, and on a long one
-  crowdTo: [3, 9], // the gains between which that falls
-  tight: 0.7, // yards he looks either way when it is crowded
-  stuck: 0.15, // share of other carries on which, shut in, he runs into it
-  drive: 1.8, // yd/s a block is driven back into him
+  crowd: [0.9, 0.05], // chance the hole shuts on him on a short gain, and on a long one
+  crowdTo: [4, 9], // the gains between which that falls
+  stuck: 0.3, // share of other carries on which, shut in, he runs into it
+  drive: 2.2, // yd/s a block is driven back into him
+  shut: 1.8, // yd/s across that block is driven into his hole
+  squeeze: 2, // yd/s the blocks beside it close in
+  wall: 1.6, // yards off that block they close in to
+  tight: 2.4, // most yards between that block and the next body either side for him to run into it
+  slack: 0.8, // yards more than that which can still shut before he gets there
+  wide: 3, // yards of room beside a block as he reads it beyond which he takes that way
+  reach: 1.8, // farthest off the called hole he goes for a block to run into
+  square: 0.6, // yards off his track a man may be for him to run into him
+  veer: 0.15, // most yards he shifts off his track going into him
   keep: [0.38, 0.55], // share of his pace left after a hard hit, and a soft one
   stop: 14, // yd/s per second the hit takes off him
   hold: 0.2, // seconds he stays checked
@@ -49,7 +57,7 @@ export const LANES = {
   waitMost: 0.45, // seconds he waits at most before the nearest man has him
   // How much a pair still works its man off his track.
   part: 0.7,
-  partCrowded: 0,
+  gap: 1.1, // yards two defenders keep between them unless both are blocked
   // Moves at a man who misses.
   moveAt: 0.32, // seconds before the miss that the move begins
   moveBy: 0.55, // yards he steps away
@@ -84,7 +92,7 @@ function front(state, fit, rb, t) {
       y = lerp(p.y, q.y - 0.8, u);
     }
     if (y < los - 3 || y > los + 4) continue;
-    out.push({ x, y, g: gapOf(rb, p), w: m.rec >= 0 || q ? 1 : 0.7, foe: false, id: p.id, on: m.on, held: m.rec >= 0, line: m.unit === "line" && m.job !== "pull" });
+    out.push({ x, y, g: gapOf(rb, p), w: m.rec >= 0 || q ? 1 : 0.7, id: p.id, on: m.on, held: m.rec >= 0 });
   }
   for (const d of fit.foes) {
     if (d.lvl > 1) continue;
@@ -93,7 +101,7 @@ function front(state, fit, rb, t) {
     const x = q.x + q.vx * t * 0.8;
     const y = d.lvl && !d.by.length ? Math.max(los + 1.2, q.y - 1.5) : q.y + q.vy * t * 0.6;
     if (y > los + 5) continue;
-    out.push({ x, y, g: gapOf(rb, q), w: held ? 1 : 0.8, foe: !held });
+    out.push({ x, y, g: gapOf(rb, q), w: held ? 1 : 0.8 });
   }
   return out;
 }
@@ -124,7 +132,7 @@ export function readFront(state, fit, rb, runType, side, yards, lane, hole, line
   const B = front(state, fit, rb, t);
   const X = (l) => state.ballX + l * side;
   const short = clamp((L.crowdTo[1] - yards) / (L.crowdTo[1] - L.crowdTo[0]), 0, 1);
-  let crowded = g.chance(lerp(L.crowd[1], L.crowd[0], short) * (wide ? 0.4 : 1));
+  let crowded = g.chance(lerp(L.crowd[1], L.crowd[0], short) * (wide ? 0.25 : 1));
   const aim = lane.aim;
   const fy = Math.max(rb.y, state.los - 2.6);
   const fx = X(aim);
@@ -133,8 +141,6 @@ export function readFront(state, fit, rb, runType, side, yards, lane, hole, line
   const lo = Math.max(-3.5 * (fit.wide || 1), hole - back);
   let best = hole;
   let bs = -Infinity;
-  let room = 0;
-  const called = daylight(B, state.los, X(hole), fx, fy);
   for (let d = -back; d <= out + 1e-6; d += 0.2) {
     const h = hole + d;
     if (h < lo && d < 0) continue;
@@ -145,55 +151,62 @@ export function readFront(state, fit, rb, runType, side, yards, lane, hole, line
     if (s > bs) {
       bs = s;
       best = h;
-      room = c;
     }
   }
-  // A crowded front: he stays on the called track, on the heels of the
-  // block in front of it.
+  // A hole about to shut: he presses a narrow one near the called hole,
+  // beside the block that will be driven back into it.
   let mark = null;
   if (crowded) {
-    let bd = 2.4;
+    let bd = Infinity;
+    let at = hole;
+    const l0 = (rb.x - state.ballX) * side;
+    const go = rb.vx * side;
     for (const b of B) {
-      if (!b.line || !b.on || b.y > state.los + 2.5) continue;
-      const l = (b.x - state.ballX) * side;
-      const d = Math.abs(l - hole) + (b.held ? 0 : 0.6);
+      if (!b.on || b.y > state.los + 2) continue;
+      const p = state.byId[b.id];
+      // Where he will be when the back gets to him: a block's drift dies down.
+      const l = ((b.held ? p.x + p.vx * Math.min(0.45, t * 0.5) : b.x) - state.ballX) * side;
+      if (Math.abs(l - hole) > L.reach + 0.25) continue;
+      if (Math.abs(go) > 1 && (l - l0) * Math.sign(go) < 0 && (hole - l0) * Math.sign(go) > -0.5) continue;
+      // Not back across the way he is already going.
+      const most = b.held ? Math.min(beside(state, NOBODY, p, b.on, p.x, 0), beside(state, NOBODY, p, b.on, p.x + p.vx * 0.3, 0.3)) : L.tight;
+      if (most > L.wide) continue;
+      const way = Math.abs(hole - l) < 0.15 ? (l > aim ? -1 : 1) : hole > l ? 1 : -1;
+      const h = l + way * 0.25;
+      const d = Math.abs(h - hole) + Math.max(0, most - 2) * 1.2 + (b.held ? 0 : 1);
       if (d < bd) {
         bd = d;
         mark = b;
+        at = h;
       }
     }
-    if (mark) {
-      const l = (mark.x - state.ballX) * side;
-      best = l + (hole >= l ? 0.45 : -0.45);
-      room = -0.2;
-    } else crowded = false;
+    if (mark) best = clamp(at, hole - L.reach, hole + L.reach);
+    else crowded = false;
   }
   const moved = crowded ? 0 : best - hole;
   let kind = "press";
   if (moved > 1.1) kind = "bounce";
   else if (moved < -0.9) kind = "bend";
   else if (Math.abs(moved) > 0.35) kind = "cut";
-  const closed = !!mark;
   const cut = kind === "bounce" ? "bounce" : kind === "bend" ? "bend" : "bang";
   let dir = lane.dir;
   if (cut === "bend") dir = -g.range(0.2, 0.6);
   else if (cut === "bounce") dir = g.range(0.4, 0.9);
   else dir = clamp(lane.dir, -0.4, 0.6) * 0.7 + moved * 0.2;
-  return { cut, h: best, aim: cut === "bend" ? Math.max(aim, best + 0.8) : cut === "bounce" ? Math.min(aim, best - 1) : lerp(aim, best, 0.4), dir, read: { kind, closed, crowded, called, room, mark: mark ? mark.id : null, luck: g.next() / Math.max(0.25, 0.25 + 0.75 * short), keep: g.next(), tie: g.chance(0.5) ? 1 : -1 } };
+  return { cut, h: best, aim: cut === "bend" ? Math.max(aim, best + 0.8) : cut === "bounce" ? Math.min(aim, best - 1) : lerp(aim, best, crowded ? 0.9 : 0.4), dir, read: { kind, crowded, mark: mark ? mark.id : null, on: mark ? mark.on : null, luck: g.next() / Math.max(0.25, 0.25 + 0.75 * short), keep: g.next(), tie: g.chance(0.5) ? 1 : -1 } };
 }
 
-// Sets up the carry's own steering off its track. `o`: { sEnd, yards,
-// side, td, read }.
+// Sets up the carry's own steering off its track. `o`: { side, td, read }.
 export function startWay(state, rb, o) {
   if (!lanesOn(state)) return null;
   const r = o.read;
   const W = {
-    id: rb.id, on: !!r, side: o.side, yards: o.yards, td: o.td, sEnd: o.sEnd,
+    id: rb.id, on: !!r, side: o.side, td: o.td, v0: len(rb.vx, rb.vy),
     off: 0, w: 0, to: 0, nx: -1, ny: 0, k: 1, kTo: 1,
-    lookT: 0, holdT: 0, told: false, kind: r ? r.kind : "press", closed: r ? r.closed : false,
+    lookT: 0, holdT: 0, told: false, kind: r ? r.kind : "press",
     crowded: r ? r.crowded : false, luck: r ? r.luck : 0, keep: r ? r.keep : 0.5, tie: r ? r.tie : 1,
-    mark: r ? r.mark : null, into: null, intoT: 0, drive: null, driveT: 0, hit: -1, hitT: -9, hitId: null, hitWay: 0, hits: 0,
-    swerve: -1, shoves: [], tx: 0, ty: 0, intoG: null, over: false, ex: 0, ey: 0, seen: false, move: null, last: 0, tackler: null, misser: null, left: 9, swaps: 0, swapT: 0, waited: 0,
+    mark: r ? r.mark : null, into: null, intoT: 0, intoOff: 0, drive: null, driveT: 0, driveX: 0, tries: 0, hit: -1, hitT: -9, hitId: null, hitWay: 0, hits: 0,
+    swerve: -1, shoves: [], tx: 0, ty: 0, intoG: null, over: false, ex: 0, ey: 0, seen: false, move: null, last: 0, tackler: null, misser: null, swaps: 0, swapT: 0, waited: 0,
   };
   state.runWay = W;
   return W;
@@ -315,7 +328,6 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   const t = state.t;
   W.tackler = tackler;
   W.misser = misser;
-  W.left = left;
   if (!W.on) return 1;
   along(P, s, A);
   // Whatever moved him off where he meant to be is carried.
@@ -345,37 +357,79 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
       if (A.y >= state.los) break;
     }
     along(P, s, A);
-    noteLane(state, rb.id, gx, gy, W.kind, W.closed);
+    noteLane(state, rb.id, gx, gy, W.kind, false);
   }
 
-  const canHit = W.hits === 0 && since > L.early && ending > 0.3 && rb.y < state.los + 5;
-  const mayHit = W.hits === 0 && ending > 0.45 && rb.y < state.los + 4;
+  const canHit = W.hits === 0 && since > L.early && ending > 0.2 && rb.y < state.los + 5;
+  const mayHit = W.hits === 0 && ending > 0.3 && rb.y < state.los + 4;
 
-  // A crowded front: the block in front of him is driven back into him.
-  if (looking && mayHit && W.crowded && W.drive !== "" && !W.into && rb.y > state.los - 5) {
-    let pick = null;
-    let bd = 3;
-    for (let j = 0; j < nNear; j++) {
-      const b = NEAR[j];
-      if (b.p.side !== "O" || b.soft >= 1) continue;
-      const f = b.p.y - rb.y;
-      if (f < 0.9 || b.p.y < state.los - 2.2) continue;
-      along(P, Math.min(P.len, s + f * 1.1), A);
-      const d = Math.abs(b.p.x + b.p.vx * 0.3 - (A.x + W.nx * W.off)) + (b.p.id === W.mark ? -0.5 : 0) + (b.held ? 0 : 0.8) + f * 0.1;
-      if (d < bd) {
-        bd = d;
-        pick = b;
+  // A hole shutting: the block beside it is driven back into his track
+  // and the blocks either side close in. He runs into it only when that
+  // leaves him no open way beside it.
+  if (looking && mayHit && W.crowded && W.drive !== "" && !W.into) {
+    if (!W.drive) {
+      let pick = null;
+      let bd = 5;
+      for (let j = 0; j < nNear; j++) {
+        const b = NEAR[j];
+        if (b.p.side !== "O" || !b.held || b.p.pos === "WR" || b.group === tackler || b.group === misser) continue;
+        const f = b.p.y - rb.y;
+        if (f < 2 || b.p.y < state.los - 2.4 || b.p.y > state.los + 3) continue;
+        const tc = (f - 0.6) / (Math.max(3, pace) + L.drive * 0.6);
+        if (tc > ending - 0.05) continue;
+        const u = Math.min(0.5, tc);
+        const x = trackX(P, s, b.p.y - L.drive * u * 0.6 - 0.5, W.off);
+        const off = Math.abs(b.p.x + b.p.vx * u * 0.3 - x);
+        if (off > Math.min(1.5, 0.4 + L.shut * tc)) continue;
+        const now = beside(state, W, b.p, b.group, b.p.x, 0);
+        if (now > L.wide) continue;
+        const most = beside(state, W, b.p, b.group, lerp(b.p.x, x, 0.7), 0.2);
+        if (most > L.tight + Math.min(L.slack, tc * 1.8)) continue;
+        const d = off * 1.3 + Math.max(0, most - 2) * 1.5 + Math.max(0, now - 2.5) * 0.3 + (b.p.id === W.mark ? -0.4 : 0) + f * 0.08;
+        if (d < bd) {
+          bd = d;
+          pick = b;
+        }
       }
-    }
-    along(P, s, A);
-    if (pick) {
-      if (pick.held && W.drive !== pick.group && pick.p.y - rb.y < 5) {
+      if (pick) {
         W.drive = pick.group;
+        W.mark = pick.p.id;
         W.driveT = t;
-      }
-      const f = pick.p.y - rb.y;
-      if (f < 3.2 && Math.abs(pick.p.x - rb.x) < 0.6 + f * 0.7) commit(state, W, rb, pick, A.hx, A.hy);
+        W.tries++;
+        keepOn(state, pick.group);
+        for (const d of state.runFit.foes) {
+          const q = state.byId[d.id];
+          if (d.by.length && d.id !== pick.group && d.id !== tackler && Math.abs(q.x - pick.p.x) < 4.5 && Math.abs(q.y - pick.p.y) < 3) keepOn(state, d.id);
+        }
+      } else if (rb.y > state.los - 1.5) W.drive = "";
+      along(P, s, A);
     }
+    if (W.drive) {
+      let b = null;
+      for (let j = 0; j < nNear; j++) if (NEAR[j].p.id === W.mark) b = NEAR[j];
+      if (!b || !b.held || b.group !== W.drive) giveUp(state, W, rb);
+      else {
+        const f = b.p.y - rb.y;
+        const tc = Math.max(0, (f - 0.6) / Math.max(2, pace - b.p.vy));
+        const u = Math.min(0.5, tc);
+        const x = trackX(P, s, b.p.y + b.p.vy * u - 0.5, W.off);
+        const lat = b.p.x + b.p.vx * u - x;
+        const most = Math.max(beside(state, W, b.p, b.group, lerp(b.p.x, x, 0.5), Math.min(u, 0.3)), beside(state, W, b.p, b.group, b.p.x, 0) - 0.15);
+        along(P, s, A);
+        // And ahead of him the way he is running now.
+        const fore = b.p.x + b.p.vx * u - (rb.x + rb.vx * tc);
+        if (f < 2.7 && Math.abs(lat) < L.square && Math.abs(fore) < L.square + 0.4 && most < L.tight) commit(state, W, b);
+        else if (f < 1.6) giveUp(state, W, rb);
+        else if (f < 3.4 && Math.abs(lat) > 0.8 + tc * 2) giveUp(state, W, rb);
+        else if (f < 3.6 && most > L.tight + 0.4 + tc * 2.2) giveUp(state, W, rb);
+      }
+    }
+  }
+  if (W.drive && W.hits === 0) {
+    const m = state.byId[W.mark];
+    W.driveX = trackX(P, s, m.y + Math.min(0, m.vy) * 0.3 - 0.5, W.into ? W.intoOff : W.off);
+    along(P, s, A);
+    if (!mayHit && !W.into) W.drive = "";
   }
 
   // Looks for a way through.
@@ -401,12 +455,17 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     if (W.into) {
       const b = state.byId[W.into];
       const f = b.y - rb.y;
-      if ((!mayHit && !canHit) || f < 0.1 || t - W.intoT > 1.3) {
+      // A way opened beside him after all: he takes it.
+      const opened = f > 1.5 && beside(state, W, b, W.intoG, b.x, 0.15) > L.tight + 0.4;
+      if ((!mayHit && !canHit) || f < 0.1 || opened || t - W.intoT > 1.3) {
         W.into = null;
         W.drive = "";
       }
     }
-    if (!W.into) {
+    if (W.drive && !W.into) {
+      // He presses the hole while it shuts.
+      W.to = W.off;
+    } else if (!W.into) {
       const want = L.want;
       if (here >= want + 0.1 || ending < 0.35) {
         // Clear: back toward his track when that is clear too.
@@ -417,8 +476,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
         }
         if (W.swerve >= 0 && t > state.swerves[W.swerve].t0 + 0.3) endSwerve(state, W);
       } else {
-        const crowded = W.crowded && mayHit && W.drive !== "";
-        const range = crowded ? L.tight : L.most;
+        const range = L.most;
         let best = W.to;
         let bs = Math.min(here, want) * 4 + (here < 0 ? here * 6 : 0);
         let bc = here;
@@ -438,9 +496,9 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
           }
         }
         const f = block ? (block.p.x - rb.x) * A.hx + (block.p.y - rb.y) * A.hy : 9;
-        const shut = bc < (crowded ? L.clean + 0.2 : L.clean);
-        if (shut && mayHit && block && block.held && block.p.side === "O" && f < 3 && f > 0.6 && (crowded || W.luck < L.stuck)) {
-          commit(state, W, rb, block, A.hx, A.hy);
+        const shut = bc < L.clean && here < -0.15;
+        if (shut && mayHit && block && block.held && block.p.side === "O" && f < 3 && f > 0.6 && W.luck < L.stuck && Math.abs(block.p.x - rb.x) < 0.8 && beside(state, W, block.p, block.group, block.p.x, 0.2) < L.tight) {
+          commit(state, W, block);
         } else if (best !== W.to) {
           const by = best - W.to;
           W.to = best;
@@ -466,18 +524,12 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   }
 
   if (W.into) {
-    // Lowers his pads and takes the near half of him.
+    // Lowers his pads and keeps coming, hardly off his track.
     const b = state.byId[W.into];
     const f = Math.max(0, b.y - rb.y - 0.5);
     const u = Math.min(0.6, f / pace);
-    let d = s;
-    for (let i = 0; i < 12; i++) {
-      along(P, Math.min(P.len, d), A);
-      if (A.y >= b.y + b.vy * u - 0.5) break;
-      d += 0.4;
-    }
-    const lat = (b.x + b.vx * u - A.x) * W.nx;
-    W.to = clamp(lat + W.hitWay * 0.28, -2.4, 2.4);
+    const lat = (b.x + b.vx * u - trackX(P, s, b.y + b.vy * u - 0.5, 0)) * W.nx;
+    W.to = clamp(lat + W.hitWay * 0.2, W.intoOff - L.veer, W.intoOff + L.veer);
     along(P, s, A);
   }
 
@@ -494,7 +546,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     const uy = dy / d;
     const close = (rb.vx - p.vx) * ux + (rb.vy - p.vy) * uy;
     const fore = ux * A.hx + uy * A.hy;
-    if (canHit && close > 0.8 && fore > 0.35 && (W.into === p.id || (b.held && W.into && b.group === W.intoG) || (b.held && fore > 0.7 && W.luck < L.stuck))) {
+    if (canHit && close > 0.8 && fore > 0.35 && (W.into === p.id || (b.held && W.into && b.group === W.intoG) || (b.held && !W.into && fore > 0.7 && W.luck < L.stuck && beside(state, W, p, b.group, p.x, 0) < L.tight))) {
       pile(state, W, rb, b, ux, uy, close, A.hx, A.hy, v);
       break;
     }
@@ -544,7 +596,7 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     top = 3;
     acc = 12;
   } else if (W.into) {
-    top = 3.4;
+    top = 1.2;
   } else if (Math.abs(to) < Math.abs(W.off) && t > W.hitT + 0.7 && W.swerve < 0 && !W.into) {
     top = L.home;
     acc = 6;
@@ -558,10 +610,10 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   if (since < L.early + 0.1) {
     const tvx = A.hx * v;
     const tvy = A.hy * v;
-    const least = Math.max(0, v - 0.4);
+    const least = Math.max(0, v - 0.4, W.v0 - 0.65);
     const room = Math.sqrt(Math.max(0, least * least - tvy * tvy));
     // (Across is toward -x.)
-    if (want * -tvx < 0) want = Math.sign(want) * Math.min(Math.abs(want), Math.max(0, Math.abs(tvx) - room) + 0.3);
+    if (want * -tvx < 0) want = Math.sign(want) * Math.min(Math.abs(want), Math.max(0, Math.abs(tvx) - room));
   }
   // Less of it while the track itself is turning hard.
   const tv = v * W.k;
@@ -575,20 +627,91 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
   return W.k;
 }
 
-function commit(state, W, rb, b, hx, hy) {
+// Where across the field track P, shifted by `off`, reaches depth y.
+function trackX(P, s, y, off) {
+  let d = s;
+  for (let i = 0; i < 24; i++) {
+    along(P, Math.min(P.len, d), A);
+    if (A.y >= y || d >= P.len) break;
+    d += Math.max(0.3, (y - A.y) * 0.8);
+  }
+  return A.x - off;
+}
+
+// The wider of the two ways past p, were he at x `u` seconds on: yards
+// between middles to the next body either side.
+let wider = 1;
+const NOBODY = { tackler: null, misser: null };
+function beside(state, W, p, group, x, u) {
+  const fit = state.runFit;
+  const y = p.y + p.vy * u;
+  const F = fit.foes;
+  const M = fit.men;
+  // The man he has on him, behind and a little to one side, narrows that
+  // way by half of how far over he stands.
+  const q = group && group !== p.id ? state.byId[group] : p;
+  const lean = (q.x - p.x) * 0.5;
+  let l = 6;
+  let r = 6;
+  for (let k = 0; k < 2; k++) {
+    const n = k ? F.length : M.length;
+    for (let i = 0; i < n; i++) {
+      const e = k ? F[i] : M[i];
+      if (e.id === p.id || (k && (e.id === group || e.id === W.misser))) continue;
+      const o = state.byId[e.id];
+      const dy = o.y + o.vy * u - y;
+      if (dy < -2 || dy > 2.8 || o.down > 0) continue;
+      // A partner on the same block moves with him and shuts that side.
+      const own = !k && e.rec >= 0 && e.on === group;
+      const dx = own ? o.x - p.x : o.x + o.vx * u - x;
+      if (Math.abs(dx) < (own ? 0.6 : 0.3)) continue;
+      // The man about to tackle him fills a way only when he is in it.
+      // Nor does a man running past count for as much.
+      const loose = k ? e.id === W.tackler : e.rec < 0 && (e.job === "pull" || e.job === "lead");
+      const deep = Math.max(0, dy - 1.1, -1.2 - dy) * 1.3 + (loose ? 0.6 : 0);
+      if (dx < 0) l = Math.min(l, Math.max(0, -dx + Math.min(0, lean)) + deep);
+      else r = Math.min(r, Math.max(0, dx - Math.max(0, lean)) + deep);
+    }
+  }
+  // +1 when the way to his left (-x) is the wider.
+  wider = l > r ? 1 : -1;
+  return Math.max(l, r);
+}
+
+// That hole won't shut in time: he looks for another while there is room.
+function giveUp(state, W, rb) {
+  W.drive = W.tries < 2 && rb.y < state.los - 2.5 ? null : "";
+}
+
+// A pair stays in its block until the back is on it.
+function keepOn(state, id) {
+  if (id === state.runFit.tackler) return;
+  for (const m of state.runFit.men) {
+    if (m.rec < 0 || m.on !== id) continue;
+    const age = state.t - m.since;
+    if (m.until) m.until = Math.max(m.until, age + 1.8);
+    m.cake = 0;
+    if (m.leave) m.leave = Math.max(m.leave, age + 1.8);
+  }
+}
+
+function commit(state, W, b) {
   const t = state.t;
   W.into = b.p.id;
   W.intoG = b.group;
   W.intoT = t;
-  W.hitWay = wayRound(W, rb, b, hx, hy);
+  W.intoOff = W.off;
+  // Afterwards he comes off it on the side with more room.
+  beside(state, W, b.p, b.group, b.p.x, 0.2);
+  W.hitWay = wider;
   endSwerve(state, W);
   const lastL = state.carryLanes[state.carryLanes.length - 1];
-  if (lastL && lastL.id === rb.id && t - lastL.t0 < 0.3) {
+  if (lastL && lastL.id === W.id && t - lastL.t0 < 0.3) {
     lastL.closed = true;
     lastL.kind = "press";
     lastL.x = b.p.x;
     lastL.y = b.p.y;
-  } else if (W.told) noteLane(state, rb.id, b.p.x, b.p.y, "press", true);
+  } else if (W.told) noteLane(state, W.id, b.p.x, b.p.y, "press", true);
 }
 
 function pile(state, W, rb, b, ux, uy, close, hx, hy, v) {
@@ -659,23 +782,39 @@ export function wayWent(W, rb, dt) {
 
 // The share of the usual push off the carrier's track a pair takes, and
 // what is added to it. For run-block.js pair().
-const PART = { x: 0, y: 0 };
+// `own` and `ownY` are the shares of the pair's own drift across and
+// downfield that give way to it.
+const PART = { x: 0, y: 0, own: 0, ownY: 0 };
 export function wayPart(state, W, rb, d, q, c, left) {
   const L = LANES;
-  let k = W.crowded && W.hits === 0 && W.drive !== "" ? L.partCrowded : L.part;
+  PART.own = PART.ownY = 0;
+  let k = L.part;
   if (!W.on || left < 0.45 || (W.hits && state.t - W.hitT > 0.5)) k = 1;
   if (W.into && W.intoG === d.id) k = 0;
   PART.x = c.x * k;
   PART.y = c.y * k;
-  if (W.drive === d.id && W.hits === 0 && left > 0.2) {
-    // Driven back toward where the back is going.
-    const m = state.byId[W.into && d.by.includes(W.into) ? W.into : d.by[0]];
-    const tx = rb.x + rb.vx * 0.3 - m.x;
-    const ty = rb.y + rb.vy * 0.3 - m.y;
-    const l = len(tx, ty) || 1;
-    const u = clamp((state.t - W.driveT) / 0.3, 0, 1) * (L.drive / 3);
-    PART.x = (clamp(tx / l, -0.7, 0.7)) * u;
-    PART.y = -1.2 * u;
+  if (W.drive && W.hits === 0 && left > 0.15) {
+    const u = clamp((state.t - W.driveT) / 0.2, 0, 1);
+    const m = state.byId[W.mark];
+    if (W.drive === d.id) {
+      // Driven back into the hole, a little to one side of his track.
+      const to = W.driveX + (W.into ? W.hitWay * 0.15 : 0);
+      // Back only once he is near, and not deep into the backfield.
+      const soon = left < 1.4;
+      const back = L.drive * clamp(((soon ? 6.5 : 4.5) - (m.y - rb.y)) / 2, 0, 1) * clamp((m.y - state.los + (soon ? 1.5 : 1)) / 0.8, 0, 1);
+      PART.own = PART.ownY = u;
+      PART.x = (clamp((to - m.x) * 4, -L.shut, L.shut) * u) / 3;
+      PART.y = (-back * u) / 3;
+    } else if (Math.abs(q.y - m.y) < 3.5 && Math.abs(q.x - W.driveX) < 5.5) {
+      // The blocks either side close in on it.
+      const way = W.driveX > q.x ? 1 : -1;
+      let edge = q.x;
+      for (const id of d.by) edge = way > 0 ? Math.max(edge, state.byId[id].x) : Math.min(edge, state.byId[id].x);
+      const far = (W.driveX - edge) * way;
+      PART.own = PART.ownY = u;
+      PART.x = (way * clamp((far - L.wall) * 3.5, -0.8, L.squeeze) * u) / 3;
+      PART.y = (clamp((m.y + 0.9 - q.y) * 2, -1.8, 1.2) * u) / 3;
+    }
   }
   return PART;
 }
@@ -687,7 +826,7 @@ export function wayRoom(state, W, p, held, foe, room, left) {
   if (p.id === W.hitId && state.t - W.hitT < 0.5) return 0;
   if (W.into === p.id) return 0;
   if (left < 0.4) return room;
-  if (held) return W.crowded && !W.hits && W.drive !== "" ? 0 : 0.8;
+  if (held) return W.drive && !W.hits ? 0 : 0.8;
   return 0.9;
 }
 
@@ -735,6 +874,12 @@ export function inTheWay(state, q, x, y) {
   return n;
 }
 
+// What choosing `d` to make the tackle costs while he is in the block
+// about to be driven back into the carrier.
+export function spared(read, d) {
+  return read && read.on === d.id ? 8 : 0;
+}
+
 // Seconds `q` needs to get within reach of (x, y).
 function needs(state, q, x, y, held) {
   const dx = x - q.x;
@@ -759,7 +904,7 @@ export function takeOver(state, W, rb, q, c, left) {
   let best = null;
   let bt = mine - 0.25;
   for (const d of fit.foes) {
-    if (d.id === q.id || d.id === W.misser || d.id === state.conflictId) continue;
+    if (d.id === q.id || d.id === W.misser || d.id === state.conflictId || d.id === W.drive) continue;
     const o = state.byId[d.id];
     if (o.down > 0 || (W.move && W.move.id === d.id)) continue;
     if (Math.abs(o.x - x) > 12 || Math.abs(o.y - y) > 12) continue;
@@ -802,7 +947,7 @@ export function wayMove(state, W, rb, q, way, lead) {
   const g = dice(state, `miss:${state.misses.length}`);
   const side = -way; // the carrier goes away from him
   const kind = side < 0 && g.chance(0.36) ? "stiff" : g.pick(["juke", "juke", "spin", "cut"]);
-  state.moves.push({ id: rb.id, kind, side, t0: state.t, t1: state.t + lead + 0.35 });
+  state.moves.push({ id: rb.id, kind, side, t0: state.t, t1: state.t + lead + 0.35, on: q.id, at: state.t + lead });
   const by = kind === "stiff" ? 0.25 : kind === "spin" ? 0.45 : LANES.moveBy;
   W.move = { kind, side, to: W.off + side * by, t1: state.t + lead + 0.25, id: q.id };
   W.to = W.move.to;
@@ -842,6 +987,7 @@ export const TRAFFIC = {
   most: 0.8, // most radians he bends off his way
   turn: 1.6, // times his usual turn while he does
   check: 0.7, // share of his pace kept when there is no way round
+  every: 3, // steps between looks for a body to bend round, and between spreads
   // Pursuit.
   fan: 1.5, // yards beside the first pursuer's line the next ones take
   fanFrom: [3, 9], // yards from the carrier over which that opens up
@@ -868,9 +1014,9 @@ const foesOf = (state, c) => (c.side === "O" ? state.defense : state.offense);
 // Whether this carry is one of ours: not the quarterback's, not a screen's.
 export const trafficOn = (state, c) => T.on && LANES.on && state.solid === 1 && !!state.carryLanes && !!c && c !== state.qb && !!c.carry && !c.carry.screen;
 
-export function wayOf(c) {
+function wayOf(c) {
   const k = c.carry;
-  return k.thruWay || (k.thruWay = { of: null, side: 0, t0: 0, until: 0, bend: 0, off: 0, rec: -1, noted: -9, shut: false, tight: false, escT: 0 });
+  return k.thruWay || (k.thruWay = { of: null, side: 0, until: 0, bend: 0, want: 0, off: 0, rec: -1, noted: -9, shut: false, tight: false, slow: false, escT: 0 });
 }
 
 // Whether a chaser is held in a block after the catch.
@@ -1040,6 +1186,9 @@ function roomBeside(c, b, ux, uy, sd, t) {
   return Math.min(r, Math.min(wx, FIELD_WIDTH - wx) - 1.5);
 }
 
+// Whether this step is one of those looked on.
+const due = (t, dt) => Math.round(t / dt) % T.every === 0;
+
 // The heading a carrier takes round the bodies on his way along (tx, ty).
 // Fills `out`: x, y heading, on whether he is bending, pace share kept.
 export function bendRound(state, c, k, tx, ty, v, dt, out) {
@@ -1052,67 +1201,72 @@ export function bendRound(state, c, k, tx, ty, v, dt, out) {
   out.y = uy;
   out.on = false;
   out.pace = 1;
-  let want = 0;
-  if (bodies(state, c, 7)) {
-    const sp = Math.max(3.5, v);
-    // Judged between where he is going and where he means to.
-    let hx = ux;
-    let hy = uy;
-    if (v > 2) {
-      hx = ux + c.vx / v;
-      hy = uy + c.vy / v;
-      const h = len(hx, hy) || 1;
-      hx /= h;
-      hy /= h;
-    }
-    const s = clearAlong(hx, hy, sp, T.ahead);
-    let b = s.b;
-    if (W.of !== null) {
-      // Keep to the side taken round the same man until past him.
-      let kept = null;
-      for (let i = 0; i < nB; i++) if (B[i].p.id === W.of) kept = B[i];
-      if (kept && kept.x * hx + kept.y * hy > -0.3 && t < W.until) b = kept;
-      else endBend(state, W);
-    }
-    if (b && (W.of !== null || s.clear < T.by)) {
-      const f = b.x * hx + b.y * hy;
-      const closing = Math.max(1.5, sp - (b.vx * hx + b.vy * hy));
-      const tc = clamp(f / closing, 0, T.ahead);
-      const lat = -(b.x + b.vx * tc) * hy + (b.y + b.vy * tc) * hx;
-      if (W.of === null) {
-        const left = roomBeside(c, b, hx, hy, 1, tc);
-        const right = roomBeside(c, b, hx, hy, -1, tc);
-        // Toward upfield when it is even.
-        const up = hx * k.dir; // left vector's upfield part
-        const score = -lat * 2 + (Math.min(left, 1.5) - Math.min(right, 1.5)) * 1.2 + up * 0.4;
-        W.side = score >= 0 ? 1 : -1;
-        W.of = b.p.id;
-        W.t0 = t;
-        W.until = t + tc + 0.6;
-        W.off = 0;
-        const room = W.side > 0 ? left : right;
-        const need = Math.max(0.2, b.g + T.by - W.side * -lat);
-        const px = c.x + b.x + b.vx * tc - hy * W.side * (b.g + T.by);
-        const py = c.y + b.y + b.vy * tc + hx * W.side * (b.g + T.by);
-        const shut = room < 0;
-        const outward = (c.x < FIELD_WIDTH / 2 ? -1 : 1) * -hy * W.side > 0;
-        note(state, c, W, px, py, shut ? "press" : need > 0.8 ? (outward ? "bounce" : "cut") : "bend", shut);
-        W.rec = state.swerves.length;
-        state.swerves.push({ id: c.id, of: b.p.id, t0: t, t1: t + tc + 0.2, side: W.side, off: Math.round(need * 100) / 100 });
-        W.tight = shut;
+  if (due(t, dt)) {
+    let want = 0;
+    W.slow = false;
+    if (bodies(state, c, 7)) {
+      const sp = Math.max(3.5, v);
+      // Judged between where he is going and where he means to.
+      let hx = ux;
+      let hy = uy;
+      if (v > 2) {
+        hx = ux + c.vx / v;
+        hy = uy + c.vy / v;
+        const h = len(hx, hy) || 1;
+        hx /= h;
+        hy /= h;
       }
-      // How far across he still has to get.
-      const need = b.g + T.by + W.side * lat;
-      if (need > 0 && f > 0) {
-        want = W.side * Math.min(T.most, atan2(need, Math.max(0.8, f)));
-        // Measured off the heading he means to take.
-        want += atan2(ux * hy - uy * hx, ux * hx + uy * hy);
-        if (want * W.side < 0) want = 0;
-        want = clamp(want, -T.most, T.most);
+      const s = clearAlong(hx, hy, sp, T.ahead);
+      let b = s.b;
+      if (W.of !== null) {
+        // Keep to the side taken round the same man until past him.
+        let kept = null;
+        for (let i = 0; i < nB; i++) if (B[i].p.id === W.of) kept = B[i];
+        if (kept && kept.x * hx + kept.y * hy > -0.3 && t < W.until) b = kept;
+        else endBend(state, W);
       }
-      if (W.tight && f < 2.5) out.pace = T.check;
-    }
-  } else if (W.of !== null) endBend(state, W);
+      if (b && (W.of !== null || s.clear < T.by)) {
+        const f = b.x * hx + b.y * hy;
+        const closing = Math.max(1.5, sp - (b.vx * hx + b.vy * hy));
+        const tc = clamp(f / closing, 0, T.ahead);
+        const lat = -(b.x + b.vx * tc) * hy + (b.y + b.vy * tc) * hx;
+        if (W.of === null) {
+          const left = roomBeside(c, b, hx, hy, 1, tc);
+          const right = roomBeside(c, b, hx, hy, -1, tc);
+          // Toward upfield when it is even.
+          const up = hx * k.dir; // left vector's upfield part
+          const score = -lat * 2 + (Math.min(left, 1.5) - Math.min(right, 1.5)) * 1.2 + up * 0.4;
+          W.side = score >= 0 ? 1 : -1;
+          W.of = b.p.id;
+          W.until = t + tc + 0.6;
+          W.off = 0;
+          const room = W.side > 0 ? left : right;
+          const need = Math.max(0.2, b.g + T.by - W.side * -lat);
+          const px = c.x + b.x + b.vx * tc - hy * W.side * (b.g + T.by);
+          const py = c.y + b.y + b.vy * tc + hx * W.side * (b.g + T.by);
+          const shut = room < 0;
+          const outward = (c.x < FIELD_WIDTH / 2 ? -1 : 1) * -hy * W.side > 0;
+          note(state, c, W, px, py, shut ? "press" : need > 0.8 ? (outward ? "bounce" : "cut") : "bend", shut);
+          W.rec = state.swerves.length;
+          state.swerves.push({ id: c.id, of: b.p.id, t0: t, t1: t + tc + 0.2, side: W.side, off: Math.round(need * 100) / 100 });
+          W.tight = shut;
+        }
+        // How far across he still has to get.
+        const need = b.g + T.by + W.side * lat;
+        if (need > 0 && f > 0) {
+          want = W.side * Math.min(T.most, atan2(need, Math.max(0.8, f)));
+          // Measured off the heading he means to take.
+          want += atan2(ux * hy - uy * hx, ux * hx + uy * hy);
+          if (want * W.side < 0) want = 0;
+          want = clamp(want, -T.most, T.most);
+        }
+        if (W.tight && f < 2.5) W.slow = true;
+      }
+    } else if (W.of !== null) endBend(state, W);
+    W.want = want;
+  }
+  if (W.slow) out.pace = T.check;
+  const want = W.want;
   W.bend += clamp(want - W.bend, -5 * dt, 5 * dt);
   if (Math.abs(W.bend) < 0.02) return out;
   W.off += Math.abs(sin(W.bend)) * v * dt * 0.6;
@@ -1349,6 +1503,11 @@ export function moveBlocked(state, c, head, side) {
 export function beginPass(state, c, d, head, side, kind) {
   const m = state.moves[c.carry.move];
   m.t1 += 0.15;
+  // Whom the move is meant to beat, and about when.
+  m.on = d.id;
+  const g = len(d.x - c.x, d.y - c.y) || 1e-3;
+  const closing = Math.max(3, ((c.vx - d.vx) * (d.x - c.x) + (c.vy - d.vy) * (d.y - c.y)) / g);
+  m.at = state.t + clamp((g - 0.8) / closing, T.lead, 0.75);
   d.chase.passBy = { t: state.t, hx: cos(head), hy: sin(head), side: -side, gap: kind === "stiff" || kind === "spin" ? T.passArm : T.pass, done: false };
 }
 
@@ -1471,8 +1630,8 @@ export function carryLaneStep(state, dt, how) {
     if (c && c.carry && c.carry.thruWay && c.carry.thruWay.of !== null) endBend(state, c.carry.thruWay);
     return;
   }
-  if (how !== "play" || state.phase !== "yac") return;
+  if (how !== "play" || state.phase !== "yac" || !due(state.t, dt)) return;
   const c = state.byId[state.carrier];
   if (!trafficOn(state, c) || !c.carry.own) return;
-  if (T.space > 0) spreadOut(state, c, dt);
+  if (T.space > 0) spreadOut(state, c, dt * T.every);
 }
