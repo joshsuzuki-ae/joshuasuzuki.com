@@ -2,9 +2,9 @@
 //
 // The walk has 1.6 s (CLOCK_PLANS in js/app/call-flow.js) and a receiver
 // may have 20 yards to cover. Each man turns and sets off in his own time
-// at a jog. Where the quarterback has only a short way and time enough
-// (shotgun, after a relay heard out) the walk runs straight through, and
-// whoever lines up wide makes up the ground out of sight. Otherwise the
+// at a jog. Where the quarterback has only a short way (shotgun) the walk
+// runs straight through, and whoever lines up wide makes up the ground out
+// of sight, or runs it if the quarterback is looking his way. Otherwise the
 // middle of the way is left out behind a soft dim of the picture, and
 // everyone is seen stepping onto his spot. The play clock is untouched.
 // No DOM or WebGL here.
@@ -34,6 +34,8 @@ export const BREAK = Object.freeze({
   through: 4.6, // fastest the quarterback walks when the walk runs through
   walkLine: 5.6, walkSkill: 6.8, // and anyone else
   hop: 1.8, // least ground made up out of sight
+  brisk: 2.5, briskMore: 0.6, // a skipped walk through sets off sooner and takes up to this much longer
+  briskSkill: 7.8, // and lets receivers run this fast
   nearer: 1.4, // yards nearer the line a shotgun huddle stands
 });
 
@@ -129,14 +131,16 @@ export function breakClock(flow, B) {
     return B.heard;
   }
   if (flow.stage === "break") {
-    // Skipped partway through the call to break: on from where they were.
+    // Skipped partway through the call to break: the walk under way goes
+    // on, and what was left of the relay is added to it.
     if (!B.fixed) {
       B.fixed = true;
-      plan(B, B.heard > 0 ? (B.early - B.heard < 0.15 ? B.early : B.heard) : 0);
+      if (B.laid < 0) plan(B, 0);
+      else if (B.early - B.heard >= 0.15) B.owed = B.early - B.heard;
     }
-    return B.early + Math.min(B.walk, flow.breakT);
+    return B.early - B.owed + Math.min(B.walk + B.owed, flow.breakT);
   }
-  if (B.heard > 0 && !B.fixed) { B.early = B.heard = 0; B.laid = -1; B.total = jog; }
+  if (B.laid >= 0 && !B.fixed) { B.early = B.heard = 0; B.laid = -1; B.total = jog; }
   return -1;
 }
 
@@ -159,7 +163,7 @@ const legTop = (D, T, a, b) => D / Math.max(0.1, T - (a + b) / 2);
 
 export function createBreak(s, jog = 1.6, eyes = true, half = 0.84) {
   const seed = (Math.round(s.los * 10) * 31 + Math.round(s.ballX * 10) * 7 + (s.down || 1) * 131 + ((s.setup && s.setup.seed) | 0)) | 0;
-  const B = { of: s.offense, men: [], by: new Map(), qb: null, jog, walk: jog, early: 0, heard: 0, fixed: false, total: jog, t: -1, cut: false, cutAt: 0, through: false, laid: -1, dip: 0, eyes, half, yaw: DOWNFIELD };
+  const B = { of: s.offense, men: [], by: new Map(), qb: null, jog, walk: jog, early: 0, heard: 0, owed: 0, fixed: false, total: jog, t: -1, cut: false, cutAt: 0, through: false, laid: -1, dip: 0, eyes, half, yaw: DOWNFIELD, look: NaN, brisk: false, was: -1 };
   const q = huddleSpot(s, s.qb);
   const line = s.offense.filter((p) => p.pos === "OL").sort((a, b) => a.x - b.x);
   // Linemen take turns from a shuffled order, so no two start together.
@@ -173,7 +177,7 @@ export function createBreak(s, jog = 1.6, eyes = true, half = 0.84) {
     const back = !qb && !big && inBackfield(s, p);
     const m = { id: p.id, qb, big, back, x0: h.x, y0: h.y, x1: p.x, y1, D: Math.hypot(dx, y1 - h.y), f0: h.facing, f1: Number.isFinite(p.facing) ? p.facing : DOWNFIELD,
       ox: D > 1e-3 ? dx / D : 0, oy: D > 1e-3 ? dy / D : 1, ix: 0, iy: 1, swing: 0, swing0: 0, swingW: 0, side: 1, r: u, w, z, far: clamp(D / 16, 0, 1), rank: big ? order.indexOf(p) / Math.max(1, line.length - 1) : 0,
-      t0: 0, tT: 0.5, tT0: 0.5, go: 0, v: 0, land: 0, end: 0, span: 0, late: 0, whole: false, hopAt: 0, top: 0, ra: 0.4, rb: 0.5, hx: 0, hy: 1, flank: false,
+      t0: 0, tT: 0.5, tT0: 0.5, go: 0, v: 0, land: 0, end: 0, span: 0, late: 0, whole: false, hopAt: 0, top: 0, ra: 0.4, rb: 0.5, hx: 0, hy: 1, flank: false, chased: false, free: false, open: false, c0: 0, cx: 0, cy: 0, cD: 0, cT: 0, cv: 0, cTop: 0, ca: 0, cb: 0,
       x: h.x, y: h.y, vx: 0, vy: 0, face: h.facing, lead: h.facing, moving: false, there: false, going: false, hopped: false, u: 0 };
     // The way out. A back, whose spot is near the huddle, keeps ahead of the line.
     m.flank = back && s.qb.y < s.los - 3;
@@ -213,9 +217,9 @@ function stagger(m, spread, quick = 1) {
 }
 
 const UP = 0.45, DOWN = 0.55;
-function wholeLeg(m, end) {
+function wholeLeg(m, end, k = 1) {
   m.end = end; m.span = Math.max(0.5, end - m.go);
-  m.ra = Math.min(UP, m.span * 0.35); m.rb = Math.min(DOWN, m.span * 0.4);
+  m.ra = Math.min(UP * k, m.span * 0.35); m.rb = Math.min(DOWN * k, m.span * 0.4);
   m.top = legTop(m.D, m.span, m.ra, m.rb);
 }
 
@@ -224,7 +228,14 @@ export function plan(B, early) {
   if (B.laid === early) return B;
   B.laid = B.early = early;
   B.walk = B.jog; B.total = early + B.jog;
+  B.brisk = false;
   B.through = through(B);
+  if (!B.through && early < BREAK.early - 0.05) {
+    B.walk = B.jog + clamp(BREAK.brisk - B.total, 0, BREAK.briskMore); B.total = early + B.walk;
+    B.brisk = true;
+    B.through = through(B);
+    if (!B.through) B.brisk = false;
+  }
   if (B.through) return B;
   B.walk = B.jog + BREAK.more; B.total = early + B.walk;
   const arrive = clamp(B.total * BREAK.arrive, BREAK.arriveLeast, BREAK.arriveMost);
@@ -232,7 +243,7 @@ export function plan(B, early) {
   const spread = BREAK.stagger * clamp(B.cutAt / 1.6, 0.75, 1.3), quick = B.cutAt < 1.6 ? 0.84 : 1;
   for (const m of B.men) {
     stagger(m, spread, quick);
-    m.whole = false; m.swing = m.swing0; m.hopAt = B.cutAt;
+    m.whole = m.chased = false; m.swing = m.swing0; m.hopAt = B.cutAt;
     m.end = B.total - m.late; m.span = m.end - B.cutAt;
     m.hx = m.ix; m.hy = m.iy; m.top = m.land;
     m.rb = Math.min(0.45, m.span * 0.7);
@@ -246,21 +257,31 @@ const seen = (B, qx, qy, x, y) => Math.abs(wrap(Math.atan2(y - qy, x - qx) - B.y
 function through(B) {
   const Q = B.qb;
   if (!Q || !B.eyes) return false;
-  for (const m of B.men) { stagger(m, BREAK.stagger * 1.1); if (m.big) { m.t0 += 0.12; m.go += 0.15; } }
-  Q.go = 0.1;
+  const brisk = B.brisk;
+  for (const m of B.men) {
+    if (brisk) {
+      // The row behind the line leaves at once, ahead of the tackles.
+      stagger(m, BREAK.stagger * 0.8, 0.9);
+      if (m.big) m.go -= 0.1 * m.tT - 0.08 * Math.min(1, Math.abs(m.x0 - Q.x0) / 2.5);
+      else if (!m.back) { m.t0 *= 0.3; m.go *= 0.3; }
+      continue;
+    }
+    stagger(m, BREAK.stagger * 1.1); if (m.big) { m.t0 += 0.12; m.go += 0.15; }
+  }
+  Q.go = brisk ? 0.05 : 0.1;
   wholeLeg(Q, B.total - 0.03);
   if (Q.top > BREAK.through) return false;
   for (const m of B.men) {
-    m.whole = true; m.swing = m.swingW; m.hopAt = Infinity;
+    m.whole = true; m.chased = false; m.swing = m.swingW; m.hopAt = Infinity;
     if (m.qb) continue;
-    wholeLeg(m, B.total - m.late * 0.6);
+    wholeLeg(m, B.total - m.late * (brisk ? 0.3 : 0.6), brisk ? 0.75 : 1);
     if (m.back) {
       // Lets the line go by, then steps in beside the quarterback.
       m.go = Math.max(m.go, B.total * 0.4);
       wholeLeg(m, B.total - 0.05);
       continue;
     }
-    if (m.top > (m.big ? BREAK.walkLine : BREAK.walkSkill)) {
+    if (m.top > (m.big ? BREAK.walkLine + (brisk ? 0.8 : 0) : brisk ? BREAK.briskSkill : BREAK.walkSkill)) {
       if (m.big || m.back) return false;
       m.whole = false;
       if (!hop(B, m)) return false;
@@ -287,11 +308,13 @@ const toGo = (m, left) => { const l = Math.max(0, left); return l < m.rb ? (m.to
 // his spot.
 function hop(B, m) {
   const Q = B.qb, dx = m.x1 - m.x0, dy = m.y1 - m.y0;
-  m.top = BREAK.walkSkill * 0.85; m.rb = 0.5;
-  m.end = B.total - 0.05;
+  const brisk = B.brisk, first = brisk ? 0.3 : 0.5, soon = brisk ? 0.5 : 0.8;
+  m.top = brisk ? BREAK.briskSkill * 0.9 : BREAK.walkSkill * 0.85; m.rb = brisk ? 0.4 : 0.5;
+  m.end = B.total - (brisk ? 0.03 : 0.05);
+  if (brisk) m.top = Math.min(m.top, (m.D - BREAK.hop - 0.5) / (m.end - m.go - 0.2));
   const l = Math.hypot(dx, Math.max(0.5, dy) * 0.8); m.hx = dx / l; m.hy = (Math.max(0.5, dy) * 0.8) / l;
   let best = -1, score = -Infinity;
-  for (let t = m.go + 0.5; t < m.end - 0.6; t += 0.05) {
+  for (let t = m.go + first; t < m.end - (brisk ? 0.45 : 0.6); t += 0.05) {
     along(Q, t, P);
     const d = gone(t - m.go, m.top), r = toGo(m, m.end - t);
     if (d + r > m.D - BREAK.hop) break;
@@ -299,13 +322,60 @@ function hop(B, m) {
     const off = (x, y) => Math.abs(wrap(Math.atan2(y - P.y, x - P.x) - B.yaw));
     const sc = Math.min(off(ax, ay), off(bx, by));
     if (sc > score) { score = sc; best = t; }
-    if (!seen(B, P.x, P.y, ax, ay) && !seen(B, P.x, P.y, bx, by) && t > m.go + 0.8) { best = t; score = 9; break; }
+    if (!seen(B, P.x, P.y, ax, ay) && !seen(B, P.x, P.y, bx, by) && t > m.go + soon) { best = t; score = 9; break; }
   }
   if (best < 0) return false;
   // Seen either way: he runs it whole if that is not far over.
-  if (score < B.half && legTop(m.D, m.span, m.ra, m.rb) < BREAK.walkSkill * 1.25) { m.whole = true; wholeLeg(m, B.total - 0.03); return true; }
-  m.hopAt = best; m.swing = m.swing0;
+  if (score < B.half && legTop(m.D, m.span, m.ra, m.rb) < (brisk ? BREAK.briskSkill * 1.2 : BREAK.walkSkill * 1.25)) { m.whole = true; wholeLeg(m, B.total - 0.03); return true; }
+  m.hopAt = best; m.swing = m.swing0; m.open = score < B.half + 0.06;
   return true;
+}
+
+const inView = (B, x, y) => Math.abs(wrap(Math.atan2(y - P.y, x - P.x) - B.look)) < B.half + 0.06;
+
+// Whether making up ground at `t` would be seen from where he looks now.
+function watched(B, m, t) {
+  along(B.qb, t, P);
+  const r = toGo(m, m.end - t);
+  if (inView(B, m.x1 - m.hx * r, m.y1 - m.hy * r)) return true;
+  if (m.chased) { chase(m, t, C); return inView(B, C.x, C.y); }
+  const d = gone(t - m.go, m.top);
+  return inView(B, m.x0 + m.ox * d, m.y0 + m.oy * d);
+}
+
+// Watched, he runs the rest of the way from where he is.
+const C = { x: 0, y: 0, v: 0 };
+function startChase(B, m, t) {
+  const d = gone(t - m.go, m.top);
+  m.chased = true; m.free = false; m.c0 = t; m.cx = m.x0 + m.ox * d; m.cy = m.y0 + m.oy * d;
+  m.cD = Math.hypot(m.x1 - m.cx, m.y1 - m.cy) || 1e-3;
+  m.cT = Math.max(0.5, B.total - 0.02 - t);
+  m.cv = pace(t - m.go, m.top);
+  m.ca = Math.min(0.35, m.cT * 0.3); m.cb = Math.min(0.4, m.cT * 0.3);
+  m.cTop = (m.cD - (m.cv * m.ca) / 2) / (m.cT - (m.ca + m.cb) / 2);
+}
+function chase(m, t, o) {
+  const x = clamp(t - m.c0, 0, m.cT), a = m.ca, b = m.cb, V = m.cTop, T = m.cT;
+  let d;
+  if (x < a) { o.v = m.cv + ((V - m.cv) * x) / a; d = ((m.cv + o.v) / 2) * x; }
+  else if (x > T - b) { const l = T - x; o.v = (V * l) / b; d = m.cD - (o.v * l) / 2; }
+  else { o.v = V; d = ((m.cv + V) / 2) * a + V * (x - a); }
+  o.x = m.cx + ((m.x1 - m.cx) * d) / m.cD; o.y = m.cy + ((m.y1 - m.cy) * d) / m.cD;
+  return o;
+}
+
+// Before his time to make up ground: if that would be seen, he runs on and
+// makes it up later, once out of sight.
+function mind(B, m, t) {
+  if (!m.chased) {
+    if (t < m.go || (t < m.hopAt - (B.brisk ? 1 : 0.5) && !m.open)) return;
+    if (watched(B, m, Math.max(t, m.hopAt))) startChase(B, m, t < m.hopAt ? t : Math.max(m.go, Math.min(m.hopAt, B.was)));
+    return;
+  }
+  if (m.free || t < m.hopAt || t > m.end - 0.3) return;
+  chase(m, t, C);
+  if (Math.hypot(m.x1 - C.x, m.y1 - C.y) - toGo(m, m.end - t) < BREAK.hop * 0.5) return;
+  if (!watched(B, m, t)) { m.hopAt = t; m.free = true; }
 }
 
 const turned = (m, t) => m.f0 + m.swing * smooth((t - m.t0) / m.tT);
@@ -314,12 +384,14 @@ const turned = (m, t) => m.f0 + m.swing * smooth((t - m.t0) / m.tT);
 // crossed the cut.
 export function stepBreak(B, t) {
   if (B.laid < 0) plan(B, B.early);
-  const was = B.cut;
+  const was = B.cut, live = B.through && Number.isFinite(B.look);
+  B.was = B.t;
   B.t = t;
   B.cut = t >= B.cutAt;
   B.dip = t < 0 || B.through ? 0 : BREAK.dim * (t < B.cutAt ? smooth((t - (B.cutAt - BREAK.dimOut)) / BREAK.dimOut) : 1 - smooth((t - B.cutAt) / BREAK.dimIn));
   for (const m of B.men) {
-    if (t < 0) { m.x = m.x0; m.y = m.y0; m.vx = m.vy = 0; m.face = m.lead = m.f0; m.moving = m.there = m.going = m.hopped = false; m.u = 0; continue; }
+    if (t < 0) { m.x = m.x0; m.y = m.y0; m.vx = m.vy = 0; m.face = m.lead = m.f0; m.moving = m.there = m.going = m.hopped = m.chased = m.free = false; m.u = 0; continue; }
+    if (live && !m.whole && !m.hopped) mind(B, m, t);
     m.going = t >= m.t0;
     let sp = 0;
     if (m.whole) {
@@ -331,6 +403,14 @@ export function stepBreak(B, t) {
       m.face = wrap(turned(m, t) + home * smooth((k - 0.6) / 0.4));
       m.lead = wrap(turned(m, t + 0.15) + home * smooth((k - 0.5) / 0.4));
       m.there = t >= m.end; m.hopped = false; m.u = k;
+    } else if (m.chased && !m.free) {
+      chase(m, t, C);
+      m.x = C.x; m.y = C.y; sp = t < m.c0 + m.cT ? C.v : 0;
+      m.vx = ((m.x1 - m.cx) / m.cD) * sp; m.vy = ((m.y1 - m.cy) / m.cD) * sp;
+      const k = clamp((t - m.go) / (m.c0 + m.cT - m.go), 0, 1), home = wrap(m.f1 - (m.f0 + m.swing));
+      m.face = wrap(turned(m, t) + home * smooth((k - 0.7) / 0.3));
+      m.lead = wrap(turned(m, t + 0.15) + home * smooth((k - 0.6) / 0.3));
+      m.there = t >= m.c0 + m.cT; m.hopped = false; m.u = 0.3 + 0.7 * smooth((t - m.c0) / (m.cT * 0.6));
     } else if (t < m.hopAt) {
       const v = B.through ? m.top : m.v, a = t - m.go, d = gone(a, v);
       sp = pace(a, v);

@@ -44,7 +44,8 @@ export function createHuddleWalk({ app, view, before, led = HUDDLE_BREAK_ON }) {
       if (B.laid < 0) B.yaw = view.yaw;
       const t = breakClock(flow, B);
       // The walk's own length. The play clock still ends where it would.
-      if (t >= 0 && flow.plan.jog && flow.plan.jog !== B.walk) flow.plan = { ...flow.plan, jog0: B.jog, jog: B.walk };
+      if (t >= 0 && flow.plan.jog && flow.plan.jog !== B.walk + B.owed) flow.plan = { ...flow.plan, jog0: B.jog, jog: B.walk + B.owed };
+      if (view.mode === "helmet") B.look = view.yaw;
       if (stepBreak(B, t)) {
         view.snapped = true;
         app.cut = true;
