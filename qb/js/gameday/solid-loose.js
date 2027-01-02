@@ -1,27 +1,35 @@
 // A pass knocked loose on a snap with solid bodies. It leaves from where
 // it was touched with the velocity the simulation gave it (s.ballTouch.out),
 // tumbles end over end, bounces and kicks off its points, and skids to a
-// stop. The whole run follows from the touch alone, so deadBall, the
-// incompletion tail, the sound of its bounces and the new renderer's ball
-// all agree, live and on a replay.
+// stop inside the time an incompletion is shown for. A high pop-up comes
+// down sooner than it would. The whole run follows from the touch alone,
+// so deadBall, the incompletion tail, the sound of its bounces and the
+// new renderer's ball all agree, live and on a replay.
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { isSolid, touchAt } from "../sim/solid-read.js";
+import { FLIGHT_BODY } from "../sim/ball-body.js";
 
 const REST = 0.12;
 const TAU = Math.PI * 2;
 const WALL = [-12, FIELD_WIDTH + 12, END_LINE_OWN - 13, END_LINE_OPP + 13];
-const SKID = 4.5; // rate the last skid dies at
 
 export const LOOSE = {
   on: true,
-  bounce: [0.4, 0.52], // share of its fall a bounce gives back
-  least: 1.9, // least upward speed off the first bounce
-  most: 3.8, // most off any bounce
-  keep: [0.55, 0.72], // share of ground speed kept through a bounce
+  bounce: [0.36, 0.46], // share of its fall a bounce gives back
+  least: 1.6, // least upward speed off the first bounce
+  most: 3, // most off any bounce
+  keep: [0.45, 0.6], // share of ground speed kept through a bounce
   kick: 0.7, // radians a bounce may turn it
-  fastest: 10, // most ground speed off a bounce
-  spin: [1.6, 3.2], // turns a second end over end
-  hurry: 0.7, // least share of its flight time a ball met early is shown for
+  fastest: 7, // most ground speed off a bounce
+  spin: [1.8, 3.2], // turns a second end over end
+  // It is down and still before the 1.15 s an incompletion is shown for
+  // are up (INCOMPLETION_TAIL_SEC). Seconds after the whistle:
+  hang: [0.52, 0.74], // a longer first fall is eased in under the second
+  down: 1.03, // last bounce over
+  rest: 1.13, // lying still
+  heavy: 1.2, // most a shortened fall is hurried, as a share of pace
+  lively: 1.25, // how much quicker than true a bounce comes back down
+  regain: 0.6, // seconds the drawn ball takes to make up its late start
   lag: 0.1, // as RELEASE in motion.js
 };
 
@@ -79,6 +87,16 @@ export function looseRun(k, from = null, late = 0) {
   return run;
 }
 
+// The first fall, brought down within `most` seconds: some of its rise
+// goes, and what is left of it comes down a little sooner.
+function shorten(vz, h, most) {
+  const fall = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * h)) / GRAVITY;
+  if (fall <= most) return { vz, g: GRAVITY, fall };
+  const c = clamp(fall / most, 1, LOOSE.heavy), g = GRAVITY * c * c;
+  const v = Math.min(vz * c, (0.5 * g * most * most - h) / most);
+  return { vz: v, g, fall: Math.max(0, (v + Math.sqrt(v * v + 2 * g * h)) / g) };
+}
+
 function build(k, from, late) {
   const r = diceOf(k.t, k.x, k.y, k.z, k.out.vx, k.out.vy);
   const force = clamp(Number.isFinite(k.force) ? k.force : 0.5, 0, 1);
@@ -87,31 +105,54 @@ function build(k, from, late) {
   let dir = Math.hypot(vx, vy) > 0.3 ? Math.atan2(vy, vx) : from ? Math.atan2(k.y - from.y, k.x - from.x) : r() * TAU;
   // Harder hits turn it over faster. A ball popped up may go over backwards.
   const pace = Math.hypot(vx, vy, vz);
-  let spin = TAU * (LOOSE.spin[0] + (LOOSE.spin[1] - LOOSE.spin[0]) * clamp(0.5 * force + pace / 24, 0, 1)) * (0.9 + 0.2 * r());
+  let spin = TAU * (LOOSE.spin[0] + (LOOSE.spin[1] - LOOSE.spin[0]) * clamp(0.5 * force + pace / 24, 0, 1)) * (0.9 + 0.15 * r());
   const way = vz > 1.5 && r() < 0.5 ? -1 : 1;
+  const h0 = z - REST, free = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * h0)) / GRAVITY;
+  const [soft, hard] = LOOSE.hang, over = Math.max(0, free - late - soft);
+  const first = shorten(vz, h0, over > 0 ? soft + (hard - soft) * (1 - Math.exp(-over / (hard - soft))) + late : Infinity);
+  vz = first.vz;
+  let g = first.g;
+  const last = LOOSE.down + late;
   const segs = [], hits = [];
   let t = 0, turned = 0;
-  for (let n = 0; n < 6; n++) {
-    const fall = Math.max(0, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * (z - REST))) / GRAVITY);
-    segs.push({ t, dur: fall, x, y, z, vx, vy, vz, dir, spin, turned, lean: (r() - 0.5) * (n ? 1.4 : 0.8), way: n && r() < 0.2 ? -way : way });
+  for (let n = 0; n < 5; n++) {
+    const fall = Math.max(0, (vz + Math.sqrt(vz * vz + 2 * g * (z - REST))) / g);
+    const S = { t, dur: fall, x, y, z, vx, vy, vz, g, dir, spin, turned, lean: (r() - 0.5) * (n ? 1.4 : 0.8), way: n && r() < 0.2 ? -way : way };
+    segs.push(S);
     x += vx * fall; y += vy * fall; z = REST; t += fall; turned += spin * fall;
-    const down = GRAVITY * fall - vz;
+    const down = g * fall - vz;
     hits.push({ t: t - late, x, y, hard: clamp(down / 7, 0.3, 1) });
     let up = Math.min(LOOSE.most, down * between(r, LOOSE.bounce));
-    if (n === 0) up = Math.max(up, LOOSE.least + 0.7 * r());
+    if (n === 0) up = Math.max(up, LOOSE.least + 0.5 * r());
+    // No longer in the air than is left for it.
+    const room = last - t;
+    g = GRAVITY * LOOSE.lively;
+    up = Math.min(up * Math.sqrt(LOOSE.lively), (0.5 * g) * Math.max(0, n === 0 && room > 0.42 ? room * 0.68 : room));
     let hs = Math.min(LOOSE.fastest, Math.hypot(vx, vy) * between(r, LOOSE.keep));
     // Off its point even a ball that dropped straight down kicks away.
     if (hs < 1 && n < 2) hs = 1 + 0.8 * r();
     dir += (r() - 0.5) * 2 * LOOSE.kick * (n < 2 ? 1 : 0.5);
     vx = Math.cos(dir) * hs; vy = Math.sin(dir) * hs; vz = up;
     spin = clamp(spin * 0.45 + down * 0.9 + hs * 0.6, 5, 14);
-    if (up < 0.9 || n === 4) break;
+    if (up < (n === 0 ? 0.5 : 0.8) || n === 4) break;
   }
   const ground = t;
-  const flat = Math.ceil(turned / Math.PI) * Math.PI;
+  // It comes off its last hop nearly flat, and skids to a stop.
+  const goal = Math.max(Math.PI, Math.round(turned / Math.PI) * Math.PI);
+  const S = segs[segs.length - 1], fit = S.dur > 0.05 ? (goal - S.turned) / S.dur : 0;
+  if (fit > 3 && fit < 22) { S.spin = fit; turned = goal; }
+  else if (turned > 0.5) {
+    const f = goal / turned;
+    for (const q of segs) { q.spin *= f; q.turned *= f; }
+    turned = goal;
+  }
+  const flat = Math.round(turned / Math.PI) * Math.PI;
+  const slide = clamp(LOOSE.rest + late - ground, 0.08, 0.4);
+  const hs = Math.hypot(vx, vy), most = Math.min(4, 9 * slide);
+  if (hs > most) { vx *= most / hs; vy *= most / hs; }
   const run = {
     x: k.x, y: k.y, z: k.z, vx: k.out.vx, vy: k.out.vy, vz: k.out.vz, late,
-    segs, hits, lands: hits[0].t, ground: ground - late, end: ground - late + 1.2, turned,
+    segs, hits, lands: hits[0].t, ground: ground - late, end: ground - late + slide, turned,
     skid: { x, y, vx, vy, dir },
     rest: [0, 0, REST],
     // Where it is `since` seconds in. Fills and returns o.
@@ -123,14 +164,14 @@ function build(k, from, late) {
       if (u < ground) {
         const e = u - S.t;
         o.x = S.x + S.vx * e; o.y = S.y + S.vy * e;
-        o.z = Math.max(REST, S.z + S.vz * e - 0.5 * GRAVITY * e * e);
-        o.vx = S.vx; o.vy = S.vy; o.vz = S.vz - GRAVITY * e;
+        o.z = Math.max(REST, S.z + S.vz * e - 0.5 * S.g * e * e);
+        o.vx = S.vx; o.vy = S.vy; o.vz = S.vz - S.g * e;
         o.dir = S.dir; o.tumble = S.turned + S.spin * e; o.seg = i; o.still = 0;
       } else {
-        const e = u - ground, c = Math.exp(-e * SKID), g = (1 - c) / SKID;
-        o.x = x + vx * g; o.y = y + vy * g; o.z = REST;
+        const e = u - ground, w = Math.min(1, e / slide), c = 1 - w, f = slide * (w - 0.5 * w * w);
+        o.x = x + vx * f; o.y = y + vy * f; o.z = REST;
         o.vx = vx * c; o.vy = vy * c; o.vz = 0;
-        o.dir = dir; o.tumble = turned + (flat - turned) * (1 - c); o.seg = segs.length; o.still = e;
+        o.dir = dir; o.tumble = turned + (flat - turned) * w; o.seg = segs.length; o.still = e;
       }
       o.x = clamp(o.x, WALL[0], WALL[1]); o.y = clamp(o.y, WALL[2], WALL[3]);
       o.loose = true;
@@ -153,25 +194,45 @@ export function lagOf(s, b = s.ball) {
   return Math.min(LOOSE.lag, 0.25 * (b.T || 0));
 }
 
-// When a touch `e` seconds into the flight is shown. The drawn ball
-// leaves the hand `lag` late, so one met right in front of the passer is
-// shown a moment later, once it has had time to get there.
-export function shownAt(e, lag) {
-  return lag > 0 ? Math.max(e, lag + LOOSE.hurry * e) : e;
+// The drawn ball leaves the hand `lag` after the simulation's. Where a
+// pass can be met anywhere along its way, it makes that up over the
+// first stretch of flight and from there keeps the simulation's time.
+// One clock for every throw, so a touch nobody foresaw is on time too.
+export const keepsTime = (s) => LOOSE.on && FLIGHT_BODY.on && isSolid(s);
+const regainOf = (T, lag) => Math.max(1e-3, Math.min(LOOSE.regain, T - lag));
+
+// How far along its arc the ball is drawn `t` seconds after release.
+export function flownAt(t, T, lag) {
+  if (!(lag > 0)) return clamp(t, 0, T);
+  const f = t - lag;
+  if (f <= 0) return 0;
+  const D = regainOf(T, lag);
+  if (f >= D) return Math.min(T, t);
+  const u = f / D;
+  return f + 1.5 * lag * (u - (u * u * u) / 3);
 }
-// When the drawn ball, left to itself, passes arc time `e`.
-export const passedAt = (e, T, lag) => lag + (e * (T - lag)) / T;
+// How fast that runs against the simulation's own clock.
+export function paceAt(t, T, lag) {
+  if (!(lag > 0)) return 1;
+  const D = regainOf(T, lag), u = clamp((t - lag) / D, 0, 1);
+  return 1 + ((1.5 * lag) / D) * (1 - u * u);
+}
+// When the drawn ball is `e` seconds along its arc.
+export function shownAt(e, T, lag) {
+  if (!(lag > 0)) return e;
+  const D = regainOf(T, lag);
+  if (e >= lag + D) return e;
+  let a = 0, b = D;
+  for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (flownAt(lag + m, T, lag) < e) a = m; else b = m; }
+  return lag + (a + b) / 2;
+}
 
-// How long after its own time a touch is shown.
-// Whether a touch in the lane may be held back. One in both hands down
-// the field may be caught, and a catch is never held back.
-export const mayWait = (kind, part) => kind === "bat" || part !== "hands";
-
+// How long after its own time a touch in the lane is shown.
 export function waitOf(s, k, b = s.ball) {
   if (Number.isFinite(k.wait)) return k.wait;
-  if (!k.lane || !k.out || !hasArc(b) || !mayWait(k.kind, k.part)) return 0;
+  if (!k.lane || !hasArc(b) || !keepsTime(s)) return 0;
   const e = k.t - b.releaseT;
-  return e > 0 ? shownAt(e, lagOf(s, b)) - e : 0;
+  return e > 0 ? Math.max(0, shownAt(e, b.T, lagOf(s, b)) - e) : 0;
 }
 
 // Seconds the touch was shown before the step that ended the flight;
@@ -196,41 +257,24 @@ export function looseBounces(state, b, k) {
   return b && b.duration > 0 ? hits.filter((h, i) => !i || h.t <= b.duration) : hits;
 }
 
-// How far along its arc the drawn ball is `el` seconds after the release,
-// so that at `show` it is at arc time `meet`. `from` and `was` are the
-// moment and arc time the catching up starts from. Past the meeting it
-// eases back to arriving on time.
-export function meetTime(el, T, meet, from, was = 0, show = meet) {
-  if (el >= show) return show < T ? Math.min(T, meet + ((T - meet) * (el - show)) / (T - show)) : T;
-  if (el <= from) return was;
-  return was + ((meet - was) * (el - from)) / Math.max(1e-6, show - from);
-}
-
-// A drawn path ({ T, lag, span, arcTime, at, vel }) retimed from `from`
-// on so that at `show` it is exactly on `arc` at `meet`. Whatever it was
-// off the arc by melts away on the way.
-export function meetPath(path, arc, meet, from, show = meet) {
+// A drawn path ({ T, lag, span, arcTime, at, vel }) on that clock. What
+// it was off the arc by stays as it was.
+export function timedPath(path, arc) {
   const T = arc.T, lag = path.lag || 0;
-  from = Math.max(lag, Math.min(from, show - 0.03));
-  show = Math.max(show, from + 0.02);
-  const was = Math.min(meet, path.arcTime(from));
-  const p0 = path.at(from), a0 = arc.at(was), off = [p0[0] - a0[0], p0[1] - a0[1], p0[2] - a0[2]];
-  const over = show - from, pace = (meet - was) / over, after = show < T ? (T - meet) / (T - show) : 1;
-  const arcTime = (t) => (t < from ? path.arcTime(t) : meetTime(t, T, meet, from, was, show));
+  if (!(lag > 0) || path.timed) return path;
+  const arcTime = (t) => flownAt(t, T, lag);
   return {
-    ...path, T, lag, span: path.span, meet, show, arcTime,
+    ...path, timed: true, arcTime,
     at(t) {
-      if (t < from) return path.at(t);
-      const p = arc.at(arcTime(t));
-      if (t < show) { const u = 1 - (t - from) / over, k = u * u; p[0] += off[0] * k; p[1] += off[1] * k; p[2] += off[2] * k; }
-      return p;
+      const p = path.at(t), was = path.arcTime(t), now = arcTime(t);
+      if (Math.abs(now - was) < 1e-9) return p;
+      const a = arc.at(was), b = arc.at(now);
+      return [p[0] + b[0] - a[0], p[1] + b[1] - a[1], p[2] + b[2] - a[2]];
     },
     vel(t) {
-      if (t < from) return path.vel(t);
-      const v = arc.vel(arcTime(t));
-      if (t >= show) return [v[0] * after, v[1] * after, v[2] * after];
-      const r = (-2 * (1 - (t - from) / over)) / over;
-      return [v[0] * pace + off[0] * r, v[1] * pace + off[1] * r, v[2] * pace + off[2] * r];
+      const v = path.vel(t), was = path.arcTime(t), now = arcTime(t), k = paceAt(t, T, lag), k0 = T / Math.max(1e-6, T - lag);
+      const a = arc.vel(was), b = arc.vel(now);
+      return [v[0] + b[0] * k - a[0] * k0, v[1] + b[1] * k - a[1] * k0, v[2] + b[2] * k - a[2] * k0];
     },
   };
 }

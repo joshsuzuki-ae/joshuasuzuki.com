@@ -60,6 +60,13 @@ export function gapTo(S, p, part = "", out = null) {
 // point of the surface.
 export function strike(S, p, dir, r, part) {
   const back = 1.5 * (S.tr / 0.2), q = [0, 0, 0], n = [0, 0, 0];
+  // Moved across onto the body first, no further than it takes to meet
+  // it squarely enough, so a grazing line and a near miss agree.
+  const mid = part === "helmet" ? S.head : core(S, p), c0 = [mid[0], mid[1], mid[2]];
+  const ax = p[0] - c0[0], ay = p[1] - c0[1], az = p[2] - c0[2], on = ax * dir[0] + ay * dir[1] + az * dir[2];
+  const side = [ax - dir[0] * on, ay - dir[1] * on, az - dir[2] * on], wide = Math.hypot(side[0], side[1], side[2]);
+  const most = (part === "helmet" ? S.hr : S.tr) * 0.75 + r * 0.5;
+  if (wide > most) { const k = (wide - most) / wide; p = [p[0] - side[0] * k, p[1] - side[1] * k, p[2] - side[2] * k]; }
   const steps = 48;
   let prev = back;
   for (let i = 0; i <= steps; i++) {

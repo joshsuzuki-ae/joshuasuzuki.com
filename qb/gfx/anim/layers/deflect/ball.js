@@ -1,6 +1,6 @@
 // The drawn ball around a touch on a snap with solid bodies. Wraps the
-// catch and loose stages of ../../ball.js: in flight the ball keeps the
-// simulation's time where someone in the lane meets it and comes onto
+// catch and loose stages of ../../ball.js: in flight the ball soon makes
+// up its late start, so it is where the simulation has it, and comes onto
 // the hand, helmet or pads drawn there; knocked loose, it leaves from
 // that point as the touch sent it.
 import { clamp, smooth, length, sub, mix, along, unit, turn, cross, square, pose as poseOf, endToward, blendPose } from "../../../football/flight.js";
@@ -8,9 +8,10 @@ import { flightPose } from "../../../football/spiral.js";
 import { restHeight } from "../../../football/loose.js";
 import { LENGTH, UP, hasArc, arcOf, seedFor, styleFor, game } from "../../../football/stage.js";
 import { isSolid } from "../../solid-read.js";
-import { looseTouch, looseRun, lateOf, waitOf, meetPath, lagOf } from "../../../../js/gameday/solid-loose.js";
-import { DEFLECT, deflects, laneTouch, drawnZ, throwVel, hitReach, meeting, reachShown } from "./read.js";
+import { looseTouch, looseRun, lateOf, waitOf, keepsTime, timedPath, shownAt, lagOf } from "../../../../js/gameday/solid-loose.js";
+import { DEFLECT, deflects, laneTouch, touchAhead, drawnZ, throwVel, hitReach, meeting, strikes } from "./read.js";
 import { createShape, shapeOf, strike } from "./shape.js";
+import { swerveFor, swerve, swerveVel, createRound, roundAt, lookRound } from "./clear.js";
 
 const EASE = 0.4; // seconds an offset at the touch takes to go
 const PAST = 0.3; // seconds the ball takes back to its line if not met
@@ -29,22 +30,21 @@ function meetOf(c, id, t) {
 export function deflectCatch(inner) {
   const W = Object.create(inner);
   W.aim = (c, shot, F) => {
-    if (deflects(c.s) && !F.flip) {
+    const on = deflects(c.s) && !F.flip;
+    if (on) {
+      if (keepsTime(c.s) && !shot.path.timed) { shot.path = timedPath(shot.path, shot.arc); F.end = F.base(c.b.T); }
       aimAt(c, shot, F);
-      shot.kept = F.since;
-      if (shot.path.meet !== undefined) F.end = F.base(c.b.T);
     }
     const over = inner.aim(c, shot, F);
-    if (shot.lane) { shot.lane.over = over; fit(c, shot, F, inner); }
+    if (on) {
+      if (shot.lane) { shot.lane.over = over; fit(c, shot, F, inner); }
+      if (DEFLECT.clear && c.dt > 0) lookAhead(c, shot, F, over, inner);
+    }
     return over;
   };
   W.path = (c, shot, F, over, tt) => {
-    const p = inner.path(c, shot, F, over, tt), A = shot.lane;
-    if (A) {
-      const k = share(A, tt);
-      if (k > 0) { p[0] += A.off[0] * k; p[1] += A.off[1] * k; p[2] = Math.max(0.12, p[2] + A.off[2] * k); }
-    }
-    return p;
+    const p = bent(inner.path(c, shot, F, over, tt), shot.lane, tt);
+    return shot.round && shot.round.list.length ? roundAt(shot.round, tt, p) : p;
   };
   W.size = (c, shot, F, over, at) => {
     const size = inner.size(c, shot, F, over, at), A = shot.lane;
@@ -57,51 +57,130 @@ export function deflectCatch(inner) {
     const o = (inner.fly && inner.fly(c, shot, F, out)) || out;
     if (deflects(c.s)) {
       const over = shot.lane ? shot.lane.over : Math.min(0.22, F.span * 0.5);
-      shot.laneSeen = { since: F.since, path: (tt) => W.path(c, shot, F, over, tt), size: o.size };
+      shot.laneSeen = { since: F.since, path: (tt) => W.path(c, shot, F, over, tt), size: o.size, pose: o.pose, vel: c.o.vel };
     }
     return o;
   };
+  let coming = null;
   W.arrival = (c, shot, out, hv) => {
+    coming = null;
     const k = laneTouch(c.s);
     if (!k || k.by !== c.who || k.out) return inner.arrival(c, shot, out, hv);
-    const { last, dt, b } = c, meet = k.t - b.releaseT, L = shot && shot.id === b.releaseT ? shot.laneSeen : null;
-    const ago = L ? clamp(L.since + dt - meet, 0, dt) : dt;
-    const from = L && meet >= L.since - 0.02 ? L.path(meet) : last.at;
+    const { last, dt, b } = c, meet = k.t - b.releaseT + waitOf(c.s, k), L = shot && shot.id === b.releaseT ? shot.laneSeen : null;
+    const late = L ? L.since + dt - meet : dt;
+    const take = { over: 0.22, wait: 0.05 + clamp(-late, 0, 0.15), keep: 1 };
+    if (L && late < -0.002 && late > -0.15) {
+      // Taken a moment before it is drawn there: on along its line.
+      coming = { L, meet, t: L.since, who: c.who, fix: sub(last.at, L.path(L.since)), end: L.path(meet) };
+      return { take, entry: null };
+    }
+    const ago = clamp(late, 0, dt);
+    const from = L && late >= -0.002 && meet >= L.since - 0.02 ? L.path(meet) : last.at;
     const gap = length(sub(from, along(out.at, hv, -ago)));
-    return { take: { over: 0.22, wait: 0.05, keep: 1 }, entry: { over: clamp(0.06 + gap * 0.15, 0.06, 0.18), sizeOver: 0.25, vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
+    return { take, entry: { over: clamp(0.06 + gap * 0.15, 0.06, 0.2), sizeOver: 0.25, vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
+  };
+  W.after = (c, h) => {
+    inner.after(c, h);
+    const A = coming;
+    if (!A) return;
+    if (c.fresh || c.who !== A.who || !c.last) { coming = null; return; }
+    A.t += c.dt;
+    const L = A.L, left = A.meet - A.t;
+    if (left > 0) {
+      const x = clamp((A.t - L.since) / Math.max(1e-3, A.meet - L.since));
+      const at = along(along(L.path(A.t), A.fix, 1 - x), sub(h.out.at, A.end), x);
+      h.out = { at, pose: h.out.pose, size: L.size };
+      c.o.vel = L.vel; c.o.flying = true; c.o.grip = 0; c.o.far = 1;
+      return;
+    }
+    coming = null;
+    const gap = length(sub(c.last.at, h.out.at));
+    h.entry = { again: true, over: clamp(0.05 + gap * 0.1, 0.05, 0.15), sizeOver: 0.25, vel: sub(L.vel || [0, 0, 0], h.hv), give: 0.05 * c.scale, place: gap < 3.5 };
   };
   return W;
 }
 
 const share = (A, tt) => (tt <= A.show ? smooth((tt - A.from) / Math.max(1e-3, A.show - A.from)) : 1 - smooth((tt - A.show) / PAST));
-const M0 = {};
+const M0 = {}, B0 = {};
 
-// Finds who will meet the ball and keeps the drawn ball on time for it.
+function bent(p, A, tt) {
+  if (A) {
+    const k = share(A, tt);
+    if (k > 0) { p[0] += A.off[0] * k; p[1] += A.off[1] * k; p[2] = Math.max(0.12, p[2] + A.off[2] * k); }
+  }
+  return p;
+}
+
+// Who the ball is about to strike in the body, of those drawn.
+function bodyAhead(c, F) {
+  const { s, b } = c, men = c.d.men || [];
+  let best = null;
+  for (let i = 0; i < men.length; i++) {
+    const p = men[i].it && men[i].it.p;
+    if (!p || p.down > 0) continue;
+    if (strikes(s, p, p.x, p.y, p.vx || 0, p.vy || 0, s.t - b.releaseT, 0.2, B0) && (!best || B0.e < best.e)) best = { id: p.id, e: B0.e };
+  }
+  return best;
+}
+
+// Finds who will meet the ball and follows that meeting as it moves.
 function aimAt(c, shot, F) {
   const { s, b } = c;
-  let A = shot.lane;
-  if (A && F.since > A.show + 0.03) return;
-  const r = hitReach(s, Math.max(s.t, b.releaseT + F.since));
-  if (!r) return;
-  const e = meeting(b, r, M0).e, show = reachShown(r, e, lagOf(s, b));
-  if (show <= F.since - 0.02) return;
-  const was = shot.kept ?? shot.lag;
-  if (!A || A.id !== r.id) {
-    if (show - Math.max(was, shot.lag) < 0.03) return;
-    shot.path = meetPath(shot.path, shot.arc, e, was, show);
-    A = shot.lane = { id: r.id, e, show, from: Math.max(shot.lag, Math.min(show - 0.05, Math.max(F.since - c.dt, show - DEFLECT.lead))), off: [0, 0, 0], D: null, set: false, over: 0.22 };
+  let A = shot.lane, id = null, e = 0;
+  const k = touchAhead(s, s.t);
+  if (k) { if (k.t - s.t < DEFLECT.lead + 0.1) { id = k.by; e = k.t - b.releaseT; } }
+  else {
+    const r = hitReach(s, s.t);
+    if (r) { id = r.id; e = meeting(b, r, M0, s.t).e; }
+    if (!r || (r.kind !== "lane" && e - F.since > 0.05)) {
+      const q = bodyAhead(c, F);
+      if (q && (!r || q.e < e)) { id = q.id; e = q.e; }
+    }
   }
+  if (A && A.id !== id) {
+    // Not to be met after all: back onto its line.
+    A.gone = true;
+    if (!id || length(A.off) * share(A, F.since) > 0.03) return;
+    A = shot.lane = null;
+  }
+  if (!id) return;
+  const show = shownAt(e, b.T, lagOf(s, b));
+  if (!A) {
+    if (show - F.since < 0.02) return;
+    shot.lane = { id, e, show, from: Math.max(shot.lag, Math.min(show - 0.05, Math.max(F.since - c.dt, show - DEFLECT.lead))), off: [0, 0, 0], D: null, set: false, gone: false, over: 0.22 };
+  } else { A.gone = false; A.e = e; A.show = Math.max(show, A.from + 0.03); }
 }
 
 function fit(c, shot, F, inner) {
   const A = shot.lane;
+  if (A.gone) { A.off = mix(A.off, [0, 0, 0], 1 - Math.exp(-c.dt * 8)); return; }
   if (F.since > A.show + 0.03) return;
   const D = meetOf(c, A.id, c.b.releaseT + A.show);
   if (!D) return;
   A.D = D;
-  const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), DEFLECT.bend * c.scale);
-  A.off = A.set ? mix(A.off, want, F.since >= A.show - c.dt * 1.5 ? 1 : 1 - Math.exp(-c.dt * 30)) : want;
+  // The way onto him begins once it is known where he will meet it.
+  if (!A.set) A.from = Math.max(A.from, Math.min(A.show - 0.05, F.since - c.dt));
+  // No further off its line than it has time to go cleanly.
+  const over = Math.max(0, A.show - A.from), body = (D.part === "helmet" || D.part === "body") && (D.style === "struck" || D.ahead || D.struck);
+  const most = Math.min(DEFLECT.bend, body ? Math.max(0.2, 28 * over * over) : Math.max(0.45, 40 * over * over)) * c.scale;
+  const want = capped(sub(D.at, inner.path(c, shot, F, A.over, A.show)), most);
+  // Followed no faster than keeps the line clean, closing in at the end.
+  const left = A.show - F.since;
+  A.off = A.set ? mix(A.off, want, left <= c.dt ? 1 : Math.max(1 - Math.exp(-c.dt * 10), c.dt / left)) : want;
   A.set = true;
+}
+
+// Bodies the drawn ball would pass through on its way.
+function lookAhead(c, shot, F, over, inner) {
+  const A = shot.lane && !shot.lane.gone ? shot.lane : null;
+  const stop = A ? A.show : c.b.T;
+  const R = (shot.round ||= createRound());
+  lookRound(R, c, (tt) => bent(inner.path(c, shot, F, over, tt), shot.lane, tt), F.since, stop, 0.22 * LENGTH * c.scale, (m) => {
+    if (m.id === F.tid || (A && m.id === A.id) || (c.qb && m.id === c.qb.id)) return true;
+    // Whoever plays the ball at the catch has it in his hands.
+    const C = m.catcher;
+    return !!(C && C.mode && !C.lane) || !!m.deflectAt;
+  });
 }
 
 // Where a touch is drawn when nobody published it.
@@ -151,12 +230,25 @@ function tumbleOf(run, p0) {
     segs.push(S);
     p = spin(S, g.dur);
   });
+  // Over the last hop it turns so as to come down nearly flat.
+  const S = segs[segs.length - 1], g = run.segs[run.segs.length - 1];
+  if (g.dur > 0.05) {
+    let best = S.rate, low = Infinity;
+    for (let i = -8; i <= 8; i++) {
+      const rate = S.rate * (1 + i * 0.07), up = Math.abs(spin({ ...S, rate }, g.dur).nose[2]) + 0.03 * Math.abs(i);
+      if (up < low) { low = up; best = rate; }
+    }
+    S.rate = best;
+    p = spin(S, g.dur);
+  }
   const flat = unit([p.nose[0], p.nose[1], 0], [Math.cos(run.skid.dir), Math.sin(run.skid.dir), 0]);
   const rest = poseOf(flat, mix(square(flat, p.lace), UP, 0.5));
+  // Still by the time it has skidded to a stop.
+  const lie = clamp(run.end - run.ground, 0.1, 0.4);
   return (q, u) => {
     if (q.seg < segs.length) return spin(segs[q.seg], Math.max(0, u - run.segs[q.seg].t));
-    const e = q.still, k = smooth(e / 0.3), base = blendPose(p, rest, k);
-    const fade = Math.exp(-e * 6) * (1 - smooth((e - 0.5) / 0.3)) * k;
+    const e = q.still, k = smooth(e / Math.min(0.2, lie)), base = blendPose(p, rest, k);
+    const fade = Math.exp(-e * 7) * (1 - smooth(e / lie)) * k;
     if (fade < 1e-3) return base;
     const across = unit(cross(base.nose, UP), [1, 0, 0]), rock = 0.2 * fade * Math.sin(e * 17);
     const nose = turn(base.nose, across, rock);
@@ -179,9 +271,25 @@ function onWay(c, fall, t) {
     o.vel = [0, 0, 0];
     return { stage: "loose", out: { at: W.from, pose: c.last ? c.last.pose : flightPose(fall.st, fall.arc.vel(0), 0, 1, fall.phase), size: fall.s0 } };
   }
-  const x = clamp((t - W.go) / Math.max(1e-3, fall.show - W.go)), d = sub(to, W.from), v = along([0, 0, 0], d, 1 / Math.max(1e-3, fall.show - W.go));
+  const over = Math.max(1e-3, fall.show - W.go), x = clamp((t - W.go) / over), d = sub(to, W.from);
+  let v = along([0, 0, 0], d, 1 / over), at = along(W.from, d, x);
+  if (W.path) {
+    // On along the line it was flying.
+    const tt = t + W.skew * x, p = W.path(tt);
+    at = along(along(p, W.fix, 1 - x), sub(to, W.end), x);
+    v = along([0, 0, 0], sub(W.path(tt + 0.005), p), 200);
+  }
   o.vel = v; o.flying = true; o.far = 1;
-  return { stage: "loose", out: { at: along(W.from, d, x), pose: flightPose(fall.st, fall.arc.vel(fall.hit), Math.max(0, t - fall.lag), fall.arc.T - fall.lag, fall.phase), size: fall.s0 } };
+  return { stage: "loose", out: { at, pose: flightPose(fall.st, fall.arc.vel(fall.hit), Math.max(0, t - fall.lag), fall.arc.T - fall.lag, fall.phase), size: fall.s0 } };
+}
+
+// Where the run has the ball `u` seconds after it was met, coming off
+// the point it was drawn met at.
+function runAt(fall, u, o) {
+  const q = fall.run.at(u - fall.late, fall.q), g = fall.gap;
+  const h = 1 - smooth(u / EASE), v = Math.max(0, 1 - u / fall.lands);
+  o[0] = q.x + g[0] * h; o[1] = q.y + g[1] * h; o[2] = q.z + g[2] * v;
+  return o;
 }
 
 // The loose stage, for every touch that knocks the ball loose.
@@ -213,26 +321,41 @@ export function deflectLoose(inner) {
         // Met right in front of the passer: the rest of the way there.
         const t0 = L ? L.since : show + sinceOf(c, k, late) + late - c.dt;
         const go = Math.min(show - 0.02, Math.max(t0, L ? t0 : Math.min(lag, show - 0.04)));
-        fall.way = { t0, go, from: last.at.slice(), held: !L };
+        fall.way = { t0, go, from: last.at.slice(), held: !L, path: L && mine.path.timed ? L.path : null, end: null };
+        if (fall.way.path) { fall.way.end = L.path(show); fall.way.skew = 0; fall.way.fix = sub(last.at, L.path(L.since)); }
       }
+      // The part of a step the game lets fall at the whistle is kept.
+      fall.carry = L && tail && tail.active ? clamp(L.since + c.dt - (show + sinceOf(c, k, late) + late), 0, 1 / 60) : 0;
     }
     const { run, late } = fall;
-    const since = sinceOf(c, k, late), u = since + late;
+    const since = sinceOf(c, k, late) + fall.carry, u = since + late;
     if (!fall.gap || u < 0) {
       let gap = sub(startOf(c, k, fall.L, fall.show), fall.p0);
+      if (k.lane && fall.L && (u >= 0 || fall.way)) {
+        // Met without warning: from where it was drawn flying.
+        const was = fall.L.path(Math.max(fall.L.since, fall.show)), off = sub(along(fall.p0, gap, 1), was), n = length(off);
+        const body = (k.part === "helmet" || k.part === "body") && k.kind !== "tip";
+        const most = (body ? (fall.way ? 0.15 + 5 * (fall.show - fall.L.since) : 0.3) : 0.5) * scale;
+        if (n > most) gap = sub(along(was, off, most / n), fall.p0);
+      }
       if (length(gap) > 3 * scale) gap = [0, 0, drawnZ(src, k.z, k.t, scale) - k.z];
       fall.gap = gap;
     }
     const gap = fall.gap;
     if (u < 0 && fall.way) return onWay(c, fall, fall.show + u);
-    const q = run.at(since, fall.q);
-    const h = 1 - smooth(u / EASE), v = Math.max(0, 1 - u / fall.lands);
-    const at = [q.x + gap[0] * h, q.y + gap[1] * h, q.z + gap[2] * v];
+    if (fall.swerve === undefined) {
+      // Out round whoever stands in its way.
+      fall.from = along(fall.p0, gap, 1);
+      fall.swerve = DEFLECT.clear && u < 0.1 ? swerveFor(c, (w, o) => runAt(fall, w, o), fall.from, fall.lands, 0.25 * LENGTH * scale, Math.max(0, u)) : null;
+    }
+    const at = runAt(fall, u, [0, 0, 0]), q = fall.q, v = Math.max(0, 1 - u / fall.lands);
+    if (fall.swerve) swerve(fall.swerve, fall.from, at, u);
     let size = c.readable(fall.size, at, eyesId !== null);
     if (fall.live) size = fall.s0 + (size - fall.s0) * smooth(u / fall.ease);
     const pose = fall.tumble(q, u);
     at[2] = Math.max(at[2], restHeight(pose.nose, size));
     o.vel = [q.vx, q.vy, q.vz - (v > 0 ? gap[2] / fall.lands : 0)];
+    if (fall.swerve) swerveVel(fall.swerve, o.vel, u);
     o.far = 1 - 0.6 * smooth((since - run.lands) / 1.0);
     if (since >= run.lands) c.dirt = Math.max(c.dirt, 0.5 * smooth((since - run.lands) / 0.6));
     return { stage: "loose", out: { at, pose, size }, entry: fall.live ? null : { over: 0.1, place: false } };
