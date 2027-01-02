@@ -10,7 +10,7 @@ const OFF = 1.52;
 // The share of any other size that distance makes up for.
 const FOLLOW = 0.5;
 // The distance the holds were authored at.
-export const AUTHORED = 1.09;
+const AUTHORED = 1.09;
 
 // How many times further off than authored a hold is laid out, for a ball
 // `size` long beside an arm `L` long.

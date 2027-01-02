@@ -89,9 +89,6 @@ const A = newLayout(), Bk = newLayout(), C = newLayout(), W = newLayout(), G = {
 //   ride, side, lean (radians the center lies left of the view)
 //   drop, hitch, stroke, mesh: the measured timing (timing.js), when told
 export function carry(K, S, o) {
-  // Drawn in ahead of a back who crowds the hold (ball-size-room.js).
-  const far = K.far;
-  if (S.room < 1) K.far = far * S.room;
   const t = S.t, since = t - S.snap, D = S.drop && S.drop.on ? S.drop : null, Hc = D ? S.hitch : null;
   // The drop: carried a touch lower and tighter, then set with a bounce.
   let dropping = D ? droppingAt(D, t) : S.set > 0 ? 1 - smooth(S.set - 0.25, S.set + 0.05, t) : 0;
@@ -262,7 +259,6 @@ export function carry(K, S, o) {
     mixLayout(o, o, A, smooth(0, 1, S.gather));
   }
 
-  K.far = far;
   if (S.cock > 0.001 && S.stroke) takeBack(K, S, o, Math.max(0, drift) * roam);
   else if (S.cock > 0.001) {
     cocked(K, S.lob, Bk);
