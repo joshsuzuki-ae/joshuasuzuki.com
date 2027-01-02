@@ -7,6 +7,9 @@
 //
 // A defender breaking on a ball in the air gets round others the way a
 // chaser does after the catch: late, close and at full pace.
+//
+// A teammate with no man of his own makes all the room for a man defender,
+// whose line is his receiver's.
 
 import { clamp } from "./geom.js";
 import { spaceAll, atCatch, mateShare, handsOn, keepsOff, onBall, pacedTo, CHASE, JOB } from "./cover-space.js";
@@ -21,6 +24,14 @@ export const COVER_RULES = {
   pressBy: 1.6, // and seconds after the snap by which it has to start
   after: 0.4, // seconds after a jam that the two may still brush quietly
   plaster: true, // whether a man defender rides his own man's hip in a scramble too
+};
+
+// Who gives way when a man defender crosses someone else before the throw.
+export const RIGHT_OF_WAY = {
+  on: true,
+  mate: 0, // share of a correction he takes against a teammate with no man of his own
+  cross: 0.78, // and against another receiver crossing him near the line
+  shallow: 6, // yards past the line that such a crossing is shared
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -187,6 +198,35 @@ function plasters(state, d, r) {
   return !!A && !!B && A.role === 0 && B.role === 0 && A.seek !== r.id && B.seek !== d.id && !(A.was !== null && A.was === B.was);
 }
 
+// Whether d is a coverage defender free to make room in a scramble.
+function loose(state, D, d) {
+  const s = d.solid;
+  return !!s && s.role === 0 && s.seek === null && !d.rush && !!d.ai && !!d.ai.assign && !!D.men[d.id] && !(d.down > 0) && !tied(state, d);
+}
+const stays = (state, d) => {
+  const a = d.ai.assign;
+  const r = a.t === "man" ? state.byId[a.targetId] : null;
+  return !!r && plasters(state, d, r);
+};
+
+// Two coverage defenders in a scramble. The one staying on his man keeps
+// his line and the other makes the room.
+function scrambleMates(state, a, b, out) {
+  const D = state.free ? state.free.def : null;
+  if (!D || D.awake === null || a.side !== "D" || !loose(state, D, a) || !loose(state, D, b)) return false;
+  const A = stays(state, a);
+  if (A === stays(state, b)) return false;
+  out.give = A ? RIGHT_OF_WAY.mate : 1 - RIGHT_OF_WAY.mate;
+  return true;
+}
+
+// The same before the scramble.
+function mates(A, B) {
+  if (A.job === JOB.man && B.job < JOB.man) return RIGHT_OF_WAY.mate;
+  if (B.job === JOB.man && A.job < JOB.man) return 1 - RIGHT_OF_WAY.mate;
+  return -1;
+}
+
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function coverRule(state, a, b, how, out) {
   const A = a.side === "D" ? covering(state, a) : null;
@@ -194,8 +234,10 @@ export function coverRule(state, a, b, how, out) {
   if (!A && !B) {
     // In a scramble too he rides his own man's hip. A swerve off him
     // carries the defender to the far side as his man breaks.
-    if (!state.scramble || a.side === b.side || !COVER_RULES.plaster || !active(state, how)) return false;
+    if (!state.scramble || !active(state, how)) return false;
     if (state.phase !== "live" || state.qbRunner || state.tucked || state.tackle || state.screen || state.runFit) return false;
+    if (a.side === b.side) return RIGHT_OF_WAY.on && scrambleMates(state, a, b, out);
+    if (!COVER_RULES.plaster) return false;
     const first = a.side === "D";
     if (!plasters(state, first ? a : b, first ? b : a)) return false;
     out.give = first ? COVER_RULES.giveHip : 1 - COVER_RULES.giveHip;
@@ -227,7 +269,8 @@ export function coverRule(state, a, b, how, out) {
   }
   if (air && (atCatch(state, a) || atCatch(state, b))) return false;
   if (A && B) {
-    out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
+    const way = !air && RIGHT_OF_WAY.on ? mates(A, B) : -1;
+    out.give = way >= 0 ? way : clamp(mateShare(state, a, b), 0.2, 0.8);
     return true;
   }
   const d = A ? a : b;
@@ -253,6 +296,10 @@ export function coverRule(state, a, b, how, out) {
     give = K.giveHip;
     if (keepsOff(state, d, r)) out.avoid = false;
     if (J && J.end >= 0 && state.t - J.end < K.after) out.kind = "";
+  } else if (!air && R.job === JOB.man && RIGHT_OF_WAY.on && r.status === "route" && r.y - state.los < RIGHT_OF_WAY.shallow) {
+    // Near the line a crossing receiver bends a little too. Left with all
+    // of it, the defender is run over and loses his man.
+    give = RIGHT_OF_WAY.cross;
   }
   out.give = A ? give : 1 - give;
   return true;

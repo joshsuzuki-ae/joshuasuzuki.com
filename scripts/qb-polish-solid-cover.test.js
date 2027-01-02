@@ -8,7 +8,7 @@ import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH, END_LINE_OPP, HASH_RIGHT } from "../qb/js/sim/field.js";
 import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep, CHASE, chaseAim, outletEnd } from "../qb/js/sim/cover-space.js";
-import { COVER_RULES, coverRule, coverStep } from "../qb/js/sim/solid-cover.js";
+import { COVER_RULES, RIGHT_OF_WAY, coverRule, coverStep } from "../qb/js/sim/solid-cover.js";
 import { ballSteer } from "../qb/js/sim/cover-move.js";
 import { createPair, settlePair } from "../qb/js/sim/solid-rules.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
@@ -405,4 +405,70 @@ test("a man defender pulls up over an outlet that has run out of room", () => {
   const was = arrive(false);
   assert.ok(now.seen && !was.seen);
   assert.ok(now.past < 0.5 && now.past < was.past - 0.5, `carried ${now.past} yd outside him against ${was.past}`);
+});
+
+const pairOf = (s, a, b) => settlePair(s, a, b, "play", { ...createPair(), gap: gapOf(a, b) });
+
+test("a teammate with no man of his own makes the room for a man defender", () => {
+  const s = until(snap("verts", "cover1", 2), 2.2);
+  const [d, e] = men(s).filter((m) => m.legs.room.job === JOB.man);
+  const o = men(s).find((m) => m.legs.room.job < JOB.man);
+  assert.equal(pairOf(s, d, o).give, 0);
+  assert.equal(pairOf(s, o, d).give, 1);
+  assert.ok(pairOf(s, d, o).avoid, "the two still steer clear");
+  assert.equal(pairOf(s, d, e).give, 0.5, "two man defenders share it");
+  RIGHT_OF_WAY.on = false;
+  try {
+    assert.ok(pairOf(s, d, o).give >= 0.2);
+  } finally {
+    RIGHT_OF_WAY.on = true;
+  }
+});
+
+test("in a scramble too a free teammate makes the room for a man defender", () => {
+  const s = createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover1", auto: true, scramble: true, freeScramble: true });
+  command(s, { type: "snap" });
+  for (const r of s.rushers) r.down = 99;
+  until(s, s.drop.setTime + 0.2);
+  command(s, { type: "move", x: -1, y: 0, manual: true, pace: 1 });
+  for (let i = 0; i < 180 && s.phase === "live" && s.ballX - s.qb.x <= 10; i++) step(s);
+  command(s, { type: "move", x: 0, y: 0, manual: true });
+  until(s, s.t + 0.5);
+  const M = s.free.def.men;
+  const free = s.defense.filter((q) => !q.rush && q.ai && q.ai.assign && M[q.id]);
+  const d = free.find((q) => q.ai.assign.t === "man" && M[q.id].chase === null && !M[q.id].force && s.byId[q.ai.assign.targetId].status === "route");
+  const o = free.find((q) => q.ai.assign.t !== "man");
+  assert.equal(pairOf(s, d, o).give, 0);
+  assert.equal(pairOf(s, o, d).give, 1);
+  M[d.id].chase = s.t;
+  assert.ok(!coverRule(s, d, o, "play", createPair()), "not once he has left his man to chase");
+});
+
+test("a man defender gets through a slant crossing him near the line", () => {
+  const worst = (on) => {
+    RIGHT_OF_WAY.on = on;
+    try {
+      let sum = 0;
+      for (const seed of [107, 108, 109, 110, 111, 112]) {
+        const s = createSnap({ seed, knobs: { ...KNOBS, rushTime: 50 }, los: 35, ballX: HASH_RIGHT, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" });
+        command(s, { type: "snap" });
+        const r = s.receivers.find((q) => q.route && q.route.key === "flat");
+        const d = s.defense.find((q) => q.ai && q.ai.assign && q.ai.assign.t === "man" && q.ai.assign.targetId === r.id);
+        until(s, 1.5);
+        if (on && seed === 107) {
+          const give = pairOf(s, d, s.byId.o_Z).give;
+          assert.ok(give > 0.75 && give < 0.8, `the defender takes ${give}`);
+        }
+        let far = 0;
+        until(s, 3, () => (far = Math.max(far, dist(d, r))));
+        sum += far;
+      }
+      return sum / 6;
+    } finally {
+      RIGHT_OF_WAY.on = true;
+    }
+  };
+  const now = worst(true);
+  const was = worst(false);
+  assert.ok(now < 4.5 && now < was - 1.5, `fell ${now} yd behind against ${was}`);
 });
