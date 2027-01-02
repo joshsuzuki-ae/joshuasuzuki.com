@@ -110,7 +110,7 @@ export const GIVE = {
   stuck: 0.3, slip: 1.2, near: 2, feet: 2.6,
   late: 1.2, // yd/s taken off him before his breaks are timed again
   replan: 0.12, // seconds after the push that they are
-  again: 0.7, // and seconds between while it goes on
+  again: 1.5, // and seconds between while it goes on
   chase: 0.35, // yards off the planned way to a ball that ends running through
 };
 
@@ -2320,7 +2320,7 @@ const KIT = {
     run.aim = K.aim;
     run.around = K.around;
     run.rel = K.rel;
-    run.ease = K.ease;
+    if (K.ease || run.ease) run.ease = K.ease;
     r.startAt = K.startAt;
   },
   // Moves waypoints i0..i1 by (dx, dy), the ones before i0 by `lead` of it.

@@ -26,11 +26,13 @@ export const ORDER = {
   waits: [0.15, 0.3, 0.45, 0.6],
   eases: [0.9, 0.82],
   shifts: [0.8, 1.3, 1.9, 2.6],
-  tries: 6,
+  tries: 3,
+  rounds: 2,
   waitCost: 4, // what a second held costs, beside a yard off his line
   easeCost: 10,
   hit: 25,
   live: 2.4, // seconds looked at when a sitter runs on
+  apart: 1.6, // seconds apart two men may pass one place and still be looked at
 };
 
 const H = 0.1;
@@ -374,6 +376,39 @@ function roomFor(a, b) {
   return (MESH[ka] && MESH[kb]) || (gap(a.x, a.y, b.x, b.y) < ORDER.bunch && (CROSS.has(ka) || CROSS.has(kb))) ? ORDER.rub : ORDER.room;
 }
 
+// Whether two men's legs come within `room` of each other at about the
+// same time, by a rough guess from the yards run.
+function mayMeet(a, b, room) {
+  const A = a.route.run;
+  const B = b.route.run;
+  if (A.pre || B.pre || a.jetSnap || b.jetSnap) return true;
+  const lag = (a.startAt || 0) - (b.startAt || 0);
+  const lim = ORDER.span * 8;
+  const m = room + 1.5;
+  for (const P of A.legs) {
+    if (P.d0 > lim) break;
+    const lp = Math.min(P.l, lim - P.d0);
+    for (const Q of B.legs) {
+      if (Q.d0 > lim) break;
+      if (Math.min(P.ax, P.bx) - m > Math.max(Q.ax, Q.bx) || Math.min(Q.ax, Q.bx) - m > Math.max(P.ax, P.bx)) continue;
+      if (Math.min(P.ay, P.by) - m > Math.max(Q.ay, Q.by) || Math.min(Q.ay, Q.by) - m > Math.max(P.ay, P.by)) continue;
+      for (let s = 0; s < lp + 2; s += 2) {
+        const u = Math.min(s, lp);
+        const x = P.ax + P.ux * u;
+        const y = P.ay + P.uy * u;
+        const w = clamp((x - Q.ax) * Q.ux + (y - Q.ay) * Q.uy, 0, Q.l);
+        const dx = Q.ax + Q.ux * w - x;
+        const dy = Q.ay + Q.uy * w - y;
+        if (dx * dx + dy * dy > m * m) continue;
+        const dt = lag + (P.d0 + u - Q.d0 - w) / 7.5;
+        // A man who has stopped stays there.
+        if (Math.abs(dt) < ORDER.apart || (dt > 0 && Q.end && w >= Q.l - 2) || (dt < 0 && P.end && u >= P.l - 2)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function boxOf(r) {
   let x0 = r.x;
   let x1 = r.x;
@@ -415,18 +450,22 @@ export function orderRoutes(state, kit) {
       const B = boxes[j];
       if (A[0] < B[1] && B[0] < A[1] && A[2] < B[3] && B[2] < A[3]) {
         const room = roomFor(rs[i], rs[j]);
-        pairs.push({ i, j, room, slack: slackOf(rs[i], rs[j], n, room) });
+        if (!mayMeet(rs[i], rs[j], room)) continue;
+        pairs.push({ i, j, room, slack: slackOf(rs[i], rs[j], n, room), A: null, B: null });
       }
     }
   }
   for (const p of pairs) for (const k of [p.i, p.j]) if (!M[k].T) M[k].T = kit.track(rs[k], 0, n);
   const W = { M, pairs, n, kit, moved };
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < ORDER.rounds; round++) {
     let any = false;
     for (const p of pairs) {
+      // Looked at already as they now run.
+      if (p.A === M[p.i].T && p.B === M[p.j].T) continue;
       const c = nearest(M[p.i].T.at, M[p.j].T.at, 2, n, p.slack);
-      if (c.d >= p.room) continue;
-      if (settle(W, p, c, changed)) any = true;
+      if (c.d < p.room && settle(W, p, c, changed)) any = true;
+      p.A = M[p.i].T;
+      p.B = M[p.j].T;
     }
     if (!any) break;
   }
@@ -602,7 +641,9 @@ function giveWay(W, k, o, c, crosses, lead) {
   for (const cd of cands) {
     if (tried >= ORDER.tries) break;
     if (cd.own >= bestCost) continue;
-    for (const alt of cd.m && !ending ? (L.kind === "square" || dot > 0.7 ? [true, false] : [false, true]) : [false]) {
+    const whole = L.kind === "square" || dot > 0.7;
+    const ways = !cd.m || ending ? [false] : tried + 1 < ORDER.tries ? [whole, !whole] : [whole];
+    for (const alt of ways) {
       apply(cd, alt);
       const V = kit.track(r, 0, n);
       const hit = costOf(W, k, V);
@@ -660,13 +701,14 @@ export function slideRoom(state, r, x) {
     let oy = o.y;
     if (o.status !== "settled") {
       const L = lastLeg(o);
-      if (!L.end || L.wall || gap(o.x, o.y, L.bx, L.by) > 6) continue;
+      if (!L.end || L.wall) continue;
       ox = L.bx;
       oy = L.by;
     }
     const dy = Math.abs(oy - r.y);
     const ahead = (ox - r.x) * way;
-    if (dy >= ORDER.slide || ahead <= 0) continue;
+    if (dy >= ORDER.slide || ahead <= 0 || ahead - ORDER.slide >= most) continue;
+    if (o.status !== "settled" && gap(o.x, o.y, ox, oy) > 6) continue;
     most = Math.min(most, Math.max(0, ahead - Math.sqrt(ORDER.slide * ORDER.slide - dy * dy)));
   }
   return r.x + way * most;
@@ -716,7 +758,7 @@ export function orderOn(state, r, kit) {
   const was = run.around;
   let best = was;
   let cost = c.cost;
-  for (const m of [1, 1.6, 2.2]) {
+  for (const m of [1.2, 2]) {
     for (const sgn of [sg, -sg]) {
       run.around = was;
       const b = Math.max(s0 + 0.5, s - 1);
