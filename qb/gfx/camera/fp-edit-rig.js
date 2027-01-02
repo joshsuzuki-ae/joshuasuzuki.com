@@ -2,7 +2,7 @@
 // ball or open on a runner. Each keeps the name and character of the
 // director's shot it stands in for; a venue may still move it after.
 import { FIELD_W, MID_X, clamp, lerp, smooth } from "./geom.js";
-import { overlap, clearest } from "./fp-edit-judge.js";
+import { overlap } from "./fp-edit-judge.js";
 import { aloft, roomFor } from "./fp-edit-frame.js";
 import { sightCost, bestBearing } from "./fp-edit-sight.js";
 
@@ -79,7 +79,7 @@ export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide =
       return choose(eyes).e;
     };
     const along = (k, lo, hi) => clamp(lerp(K.y, from.y, k), lo, hi);
-    if (G) switch (kind) {
+    switch (kind) {
       case "hard": {
         const ys = alt ? [-28, -20, -12].map((d) => clamp(K.y + d, 8, 88)) : [-12, -4, 4, 12].map((d) => clamp(K.y + d, 10, 88));
         return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [17, 14, 21], ys[1])), half: 2.3 * half } };
@@ -99,35 +99,6 @@ export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide =
       case "iso": {
         const e = ring(alt ? [1.8, 2.0, 2.2, 2.4] : [1.3, 1.5, 1.7, 1.9], [22, 28], (alt ? [6, 4.5, 8] : [4.5, 6, 8]).map((z) => z + lift), alt ? 2.1 : 1.7);
         return { S: { ...still(S), eye: tripod(...e), half: 2.4 * half } };
-      }
-      default:
-        break;
-    }
-    switch (kind) {
-      case "hard": {
-        const ys = alt ? [along(0.6, 12, 88), along(1, 12, 88), clamp(from.y - 12, 10, 88)] : [clamp(K.y + 8, 15, 88), along(0.15, 15, 88), along(0.4, 15, 88)];
-        return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [17, 21], ys[0])), half: 2.3 } };
-      }
-      case "slash": {
-        const ys = [24, 34, 46].map((d) => clamp(K.y + d, 20, 118));
-        return { S: { ...still(S), eye: tripod(...row(MID_X + side * (alt ? 40 : 46), ys, [13, 17], ys[alt ? 2 : 0])), half: 2.5 } };
-      }
-      case "chase": {
-        // Up behind the passer, looking down the flight.
-        // A steep ball is best seen from well above its arc.
-        const d = clamp(back + 16, 28, 52) + (steep ? 8 : 0);
-        const zs = steep ? (alt ? [22, 18, 27] : [25, 20, 30]) : alt ? [16, 12, 20] : [12, 16, 20];
-        const e = ring(alt ? [1.9, 2.15, 2.4, 2.6] : [2.6, 2.8, 3.0, 3.12], [d, d + 10], zs, alt ? 2.3 : 2.9);
-        return { S: { ...still(S), eye: creep(e, K, 0.1, -0.8), half: 2.6 } };
-      }
-      case "headon": {
-        // Beyond the catch, the ball coming toward the lens.
-        const e = ring(alt ? [0.35, 0.6, 0.9] : [0.1, 0.35, 0.6], [26, 34], alt ? [8, 5.5, 11] : [5.5, 8, 11], alt ? 0.7 : 0.3);
-        return { S: { ...still(S), eye: creep(e, K, 0.06), half: 2.5 } };
-      }
-      case "iso": {
-        const e = ring(alt ? [1.7, 1.95, 2.2, 2.45] : [0.9, 1.15, 1.4, 1.65], [22, 28], alt ? [5, 3.2, 7] : [3, 4.5, 6.5], alt ? 2.0 : 1.3);
-        return { S: { ...still(S), eye: tripod(...e), half: 2.4 } };
       }
       case "skycam": {
         const d = clamp(back + 14, 30, 56);
@@ -152,9 +123,10 @@ export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide =
   };
 }
 
-// The same for a catch whose hands are to be seen. `lift` raises the low
-// cameras over men standing about.
-function seenRig(C, G, lift, half) {
+// Close shots of a catch that open with the ball already near: each looks
+// in its own quarter for the angle that shows the hands best. `lift`
+// raises the low cameras over men standing about.
+export function catchRig(C, G, { lift = 0, half = 1 } = {}) {
   const more = C ? (x, y, z) => overlap(C, x, y, z) * 0.8 : null;
   return (kind, S, ctx) => {
     const { v, key, line, turn, side } = ctx, alt = v >= 1 ? 1 : 0;
@@ -183,39 +155,6 @@ function seenRig(C, G, lift, half) {
           if (c < least) { least = c; y = q; }
         }
         return { S: { ...S, eye: tripod(x, y, z), push: 0, half: H } };
-      }
-      default:
-        return S.push ? { S: { ...S, push: 0 } } : null;
-    }
-  };
-}
-
-// Close shots of a catch that open with the ball already near: each looks
-// for the clearest angle in its own quarter.
-export function catchRig(C, G = null, { lift = 0, half = 1 } = {}) {
-  if (G) return seenRig(C, G, lift, half);
-  return (kind, S, ctx) => {
-    const { v, key, line, turn } = ctx, alt = v >= 1 ? 1 : 0;
-    if (!C) return S.push ? { S: { ...S, push: 0 } } : null;
-    const pick = (a0, a1, d, z, like) => clearest(C, line + turn * a0, line + turn * a1, d, z, line + turn * like, 0.3);
-    switch (kind) {
-      case "iso": {
-        const d = 17 + alt * 4, z = 1.8 + alt * 2.2, a = pick(0.6, 2.4, d, z, alt ? 1.9 : 1.2);
-        return { S: { ...S, eye: tripod(key.x + Math.cos(a) * d, key.y + Math.sin(a) * d, z), push: 0 } };
-      }
-      case "headon": {
-        const a = pick(0.05, 1.1, 17, 3 + alt * 2, alt ? 0.85 : 0.35), dx = Math.cos(a) * 17, dy = Math.sin(a) * 17;
-        return { S: { ...S, eye: (k, p) => [p.x + dx, p.y + dy, 3 + alt * 2] } };
-      }
-      case "orbit": {
-        const a = pick(0.6, 2.1, 16, 4.4, alt ? 1.8 : 1.0);
-        return { S: { ...S, eye: drift(a - turn * 0.2, a + turn * 0.25, 16, 15, 4.6, 4.2) } };
-      }
-      case "hard": {
-        const ys = [-22, -10, 0, 10, 22].map((d) => clamp(key.y + d, 15, 85)), x = MID_X + ctx.side * 48, like = clamp(key.y + (v - 1) * 22, 15, 85);
-        let y = like, least = Infinity;
-        for (const q of ys) { const c = overlap(C, x, q, 17) + Math.abs(q - like) * 0.006; if (c < least) { least = c; y = q; } }
-        return { S: { ...S, eye: tripod(x, y, 17), push: 0 } };
       }
       default:
         return S.push ? { S: { ...S, push: 0 } } : null;

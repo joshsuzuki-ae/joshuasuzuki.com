@@ -23,13 +23,14 @@ export function diceOf(A) {
 
 // The passer with room about him and a little toward where he throws.
 // The ball is held for its first yards.
-export function passerFrame(kit, A, { pad = 0.9, reach = 2.5, ahead = 0.8 } = {}) {
+export function passerFrame(kit, A) {
+  const pad = 0.9, reach = 2.5, ahead = 0.8;
   const ux = Math.cos(A.heading), uy = Math.sin(A.heading);
   return (t, ball) => {
     const pts = [], q = kit.body(pts, A.qb, t, pad);
     const k = smooth(1 - (A.relT - t) / 0.8) * ahead;
     pts.push([q.x, q.y, 2.6]);
-    if (t > A.relT && reach > 0) {
+    if (t > A.relT) {
       const dx = ball.x - q.x, dy = ball.y - q.y, d = Math.hypot(dx, dy) || 1, r = Math.min(1, reach / d);
       pts.push([q.x + dx * r, q.y + dy * r, lerp(1.5, Math.min(ball.z, 4), r) + 0.3]);
     }

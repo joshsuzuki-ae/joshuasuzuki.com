@@ -14,7 +14,7 @@ export function chestOf(p, src, T, { defender = false, screen = false, foe = 99 
   const speed = Math.hypot(p.vx || 0, p.vy || 0);
   if (defender) {
     const off = wrap(src - p.f);
-    return { chest: p.f + off * 0.8, over: false, speed };
+    return { chest: p.f + off * 0.8, over: false };
   }
   const way = speed > 2.5 ? Math.atan2(p.vy, p.vx) : p.f;
   const line = way + wrap(src - way) * clamp((5.5 - speed) / 2, 0, 1);
@@ -22,8 +22,8 @@ export function chestOf(p, src, T, { defender = false, screen = false, foe = 99 
   const over = !screen && speed > 4.2 && a > 2.05 && T > 0.8;
   // Dead behind him, or with a defender on him, either shoulder may be
   // the one: count both.
-  if (over && a > (foe < 1.3 ? 2.6 : 3.05)) return { chest: line, over, either: true, speed };
-  return { chest: line + off * (over ? 0.52 : 0.8), over, speed };
+  if (over && a > (foe < 1.3 ? 2.6 : 3.05)) return { chest: line, over, either: true };
+  return { chest: line + off * (over ? 0.52 : 0.8), over };
 }
 
 // How much a body at (x, y) hides the point (px, py, pz) from the eye.
@@ -38,15 +38,15 @@ function hides(ex, ey, ez, px, py, pz, x, y, rad, top) {
 }
 
 // Everything about one catch that its cameras are judged on. `t0` is when
-// the shot opens. `who` is the man the ball goes to.
-export function sightOf(tape, A, t0, { who = A.subject, tip = false } = {}) {
-  const s = tape.s || {}, me = tape.idx.get(who), key = A.keyT;
+// the shot opens.
+export function sightOf(tape, A, t0, { tip = false } = {}) {
+  const who = A.subject, s = tape.s || {}, me = tape.idx.get(who), key = A.keyT;
   const last = Math.max(A.airT, key - 1 / 60);
   const p = tape.P(who, last), b = aloft(tape, A, last);
   const src = Math.atan2(A.from.y - p.y, A.from.x - p.x);
   const man = tape.all[me] || {};
   const sc = s.screen, screen = !!(sc && sc.targetId === who);
-  const defender = A.kind === "int" || tip || man.side === "D";
+  const defender = A.kind === "int" || man.side === "D";
   let foe = 99;
   for (const d of s.defense || []) { const q = tape.P(d.id, last); foe = Math.min(foe, Math.hypot(q.x - b.x, q.y - b.y)); }
   const body = tip ? { chest: src, over: false } : chestOf(p, src, A.T, { defender, screen, foe });
@@ -80,7 +80,7 @@ export function sightOf(tape, A, t0, { who = A.subject, tip = false } = {}) {
     return { all, p: all[me] };
   });
   const line = A.dist > 3 ? A.heading : src + Math.PI;
-  return { p, line, chest: body.chest, over: !!body.over, either: !!body.either, astray, tip, hands, others, coming, flight, opening, memo: new Map() };
+  return { p, line, chest: body.chest, either: !!body.either, astray, hands, others, coming, flight, opening, memo: new Map() };
 }
 
 // 0 with the hands in plain view, 1 with them hidden behind him or

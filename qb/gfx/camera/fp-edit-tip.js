@@ -9,7 +9,7 @@ const G = 10.73;
 // share of its pace kept and how fast it pops up.
 const KNOCK = { tipped: { keep: 0.27, pop: 3.6 }, "batted at the line": { keep: 0.03, pop: 3.5 } };
 
-// Re-reads `A` for a tipped pass and returns { by, at, loose(t) }, or null
+// Re-reads `A` for a tipped pass and returns { by, loose(t) }, or null
 // for any other play. `loose(t)` is about where the ball is drawn after
 // the tip.
 export function readTip(tape, A) {
@@ -27,7 +27,6 @@ export function readTip(tape, A) {
   A.other = o && A.sep < 5 ? target : null;
   A.stop = tape.P(by, A.whistle ?? A.end);
   A.story = A.sep < 2 ? "breakup" : A.kind;
-  A.tip = by;
 
   // Its pace as it was struck.
   const b = tape.s.incompleteTail || tape.s.ball || {};
@@ -46,13 +45,13 @@ export function readTip(tape, A) {
     const z = e < fall ? z0 + up * e - 0.5 * G * e * e : 0.12 + Math.max(0, 2.4 * (e - fall) - 0.5 * G * (e - fall) ** 2);
     return { x: at.x + ux * run, y: at.y + uy * run, z };
   };
-  return { by, at, loose, apex: z0 + (up * up) / (2 * G) };
+  return { by, loose };
 }
 
 // The points a shot on a tip holds after it: the ball with room about it,
 // since which way it glances is not known exactly.
 export function looseAt(tip, key, t) {
-  const b = tip.loose(t), r = lerp(0.4, 1.8, smooth((t - key) / 0.8));
+  const b = tip.loose(t), r = lerp(0.4, 1.5, smooth((t - key) / 0.8));
   return [[b.x, b.y, b.z + 0.5], [b.x, b.y, Math.max(0.05, b.z - 0.3)], [b.x + r, b.y, b.z], [b.x - r, b.y, b.z], [b.x, b.y + r, b.z], [b.x, b.y - r, b.z]];
 }
 

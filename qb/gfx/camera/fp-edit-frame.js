@@ -203,6 +203,16 @@ export function operate(F, view, o) {
   }
   const sg = o.sigma / du;
   const SY = blur(Y, sg), SP = blur(P, sg);
+  if (o.centre) {
+    // Smoothing a long swing in leaves the man off to one side as the ball
+    // arrives. Ease him back toward the middle over that stretch.
+    const m = M[ki], hx = Math.atan(Math.exp(L[ki]) * view.w) / CS[ki];
+    const shift = clamp(within(0, m.l, m.r, hx) - (SY[ki] - ref[ki]), -hx, hx) * o.centre;
+    for (let i = 0; i < n; i++) {
+      const dt = F[i].t - tKey;
+      SY[i] += shift * (dt < 0 ? smooth(1 + dt / 0.9) : 1 - smooth(dt / 1.0));
+    }
+  }
 
   // Bring back in whatever smoothing let slip.
   for (let pass = 0; pass < 2; pass++) {
@@ -265,11 +275,11 @@ export function operate(F, view, o) {
 export const bodyOf = (p, pad = 0) => (pad ? [[p.x, p.y, 0.05], [p.x, p.y, BODY], [p.x + pad, p.y, 1], [p.x - pad, p.y, 1], [p.x, p.y + pad, 1], [p.x, p.y - pad, 1]] : [[p.x, p.y, 0.05], [p.x, p.y, BODY]]);
 
 // The passer, whole, for a shot that holds him through his throw. After
-// `until` he is let go toward the ball.
+// `C.passer` he is let go toward the ball.
 function passerAt(C, tape, A, t, to) {
-  const q = tape.P(A.qb, t), k = t > C.passer ? smooth((t - C.passer) / 0.4) : 0;
+  const q = tape.P(A.qb, t), k = t > C.passer ? smooth((t - C.passer) / 0.5) : 0;
   if (k >= 1) return [];
-  const dx = q.x - to[0], dy = q.y - to[1], d = Math.hypot(dx, dy) || 1, m = 1.2;
+  const r = tape.P(C.subject, t), dx = q.x - r.x, dy = q.y - r.y, d = Math.hypot(dx, dy) || 1, m = 1.5 + d * 0.15;
   const pts = [[q.x, q.y, 0], [q.x, q.y, BODY + 0.5], [q.x + (dx / d) * m, q.y + (dy / d) * m, 1]];
   return k > 0 ? pts.map((p) => [lerp(p[0], to[0], k), lerp(p[1], to[1], k), lerp(p[2], to[2], k)]) : pts;
 }
@@ -295,6 +305,12 @@ export function samples(C, tape, A, T, eye, man, nom, balls = null) {
     let { man: m, aim } = man(i, t);
     // What else is held once the ball is down, as a tipped ball is.
     if (C.after && t >= C.key) ({ man: m, aim } = C.after(t, m, aim));
+    if (C.passer && t < C.passer + 0.5) {
+      // And as much room beyond the man as beyond the passer.
+      const q = tape.P(A.qb, t), r = tape.P(C.subject, t), dx = r.x - q.x, dy = r.y - q.y, d = Math.hypot(dx, dy) || 1;
+      const w = (1.5 + d * 0.15) * (1 - smooth((t - C.passer) / 0.5));
+      m = [...m, [r.x + (dx / d) * w, r.y + (dy / d) * w, 1]];
+    }
     const f = { t, e: eye(i), man: m, aim, ball, nom: nom(i) };
     if (ball && C.under) f.under = [ball[0][0], ball[0][1], Math.max(0.3, ball[0][2] - C.under)];
     F.push(f);
