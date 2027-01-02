@@ -50,7 +50,7 @@ export const COVER = {
 };
 // How a pair let go after the throw hands its bodies back: sooner, and
 // over longer, so that nobody is flung round.
-export const LETGO = { wait: 0.08, dur: 0.8, out: { stiff: 3.6, maxLin: 3.5, maxV: 5 } };
+export const LETGO = { wait: 0.06, dur: 0.7, out: { stiff: 3.8, maxLin: 3.5, maxV: 5 } };
 
 // Eases the way out of director pair `o` as it ends.
 export function letGo(s, o) {
@@ -60,6 +60,7 @@ export function letGo(s, o) {
 }
 
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
+const TURNS = [0, 0.67, 0.33, 1, 0.5];
 const keyOf = (a, b) => `${a.id}|${b.id}`;
 const up = (p) => !!p && !(p.down > 0);
 
@@ -68,7 +69,7 @@ export function createCover() {
   const was = new Map(); // pairs held on the tick before: key -> { a, b, t0, out }
   const done = new Set(), rested = new Map(), waits = new Map(), barred = new Set();
   const used = new Set();
-  let order = null, thrown = -1, last = false;
+  let order = null, thrown = -1, last = false, dealt = 0, turn = 0;
 
   // Each pair's turn to let go, dealt across the pairs held at the throw.
   function deal(s) {
@@ -240,18 +241,13 @@ export function createCover() {
     // Those clear of it let go one after another.
     if (over) {
       const clear = (a, b) => !used.has(a.id) && !used.has(b.id) && !!LINERS[a.pos] && !tackling(s, b.id, t) && !(host.taken && (host.taken(a.id) || host.taken(b.id)));
-      if (!last) {
-        last = true;
-        for (const [k, w] of was) if (!clear(w.a, w.b)) was.delete(k);
-        deal(s);
-      }
+      if (!last) { last = true; dealt = 0; turn = Math.floor(lot(s, "late", "go") * 3); }
       for (const [k, w] of was) {
         const { a, b } = w;
         let m = mine.get(k);
-        if ((m && m.late) || !clear(a, b)) continue;
-        const u = order.has(k) ? order.get(k) : lot(s, a.id, "go");
-        if (!m) { if (w.why) continue; m = begin(s, a, b, "late", t); }
-        m.late = t + 0.05 + COVER.late * u; m.grip = 1;
+        if ((m && m.late) || (!m && w.why) || !clear(a, b)) continue;
+        if (!m) m = begin(s, a, b, "late", t);
+        m.late = t + 0.05 + COVER.late * TURNS[(turn + dealt++) % TURNS.length]; m.grip = 1;
       }
     }
     // Pairs that ended on this tick and may be kept.
