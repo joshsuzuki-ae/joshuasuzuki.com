@@ -759,7 +759,10 @@ export function trackBlocks(state) {
     if (state.climbs || state.steered || (mv && mv.y > 0 && !mv.boot)) P.up = moved(state) ? 0 : clamp(state.qb.y - (state.los - P.depth) - POCKET.climbFrom, 0, 3);
   }
   if (state.solid && state.phase !== "live" && !state.lateHolds) afterThrowOpen(state);
-  for (const r of state.rushers) {
+  const R = state.rushers;
+  const beat = Math.round(state.t * 60);
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i];
     const rs = r.rush;
     if (!rs) continue;
     if (rs.shedAt === undefined) dressRush(state, r);
@@ -774,7 +777,13 @@ export function trackBlocks(state) {
       held.t1 = state.t;
       rs.held = -1;
     }
-    if (on && state.phase === "live" && Number.isFinite(rs.winT) && wayOn(state)) rs.shedAt = foretold(state, r);
+    if (on && state.phase === "live" && Number.isFinite(rs.winT) && wayOn(state)) {
+      // Told again every few steps, and at once when the hold changes.
+      if (rs.shedAt === null || !(Math.abs(rs.winT - rs.told) < 0.1) || !held || held.by !== rs.blockerId || (beat + i) % FIGHT_RULES.tell === 0 || (state.free && state.free.def && state.free.def.awake !== null)) {
+        rs.shedAt = foretold(state, r);
+        rs.told = rs.winT;
+      } else if (rs.shedAt < state.t) rs.shedAt = state.t;
+    }
     else if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + (P ? leftOf(state, rs) : Math.max(0, rs.winT - rs.engagedT) / (1 + (state.pocketCollapse || 0) * 0.8));
     else if (!P) {
       if (!on && rs.shedAt !== null && rs.shedAt > state.t) rs.shedAt = null;
@@ -1638,6 +1647,10 @@ export function shedOff(state, r) {
   rs.hip = 1;
   rs.threat = 1;
   const mv = MOVES[rs.move] || MOVES.power;
+  // With solid bodies the beaten man picks his way off the lane now, so
+  // that the rusher goes by on the other side (solid-fight.js).
+  const beaten = wayOn(state) && rs.blockerId ? state.byId[rs.blockerId] : null;
+  if (beaten && beaten.block && beaten.block.offOf !== undefined) stepOff(state, beaten, r, A);
   // On round the hip: along the way to the quarterback, a little wide.
   let px = -uy;
   let py = ux;
@@ -1834,6 +1847,8 @@ function stepOff(state, b, r, out) {
   if (k.offOf !== r.id) {
     k.offOf = r.id;
     k.offSide = Math.abs(s) < 0.1 ? (-px * (r.rush.winSide || 1) < 0 ? -1 : 1) : s < 0 ? -1 : 1;
+    // Off the side the rusher is already taking (solid-fight.js).
+    if (r.rush.round === b.id && Math.abs(s) < 0.3 && wayOn(state)) k.offSide = -r.rush.roundSide;
   }
   out.x = px * k.offSide;
   out.y = py * k.offSide;

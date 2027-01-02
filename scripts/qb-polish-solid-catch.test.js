@@ -12,8 +12,10 @@ import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied } from "../qb/js/sim/unseen.js";
 import { bulkOf, gapOf } from "../qb/js/sim/solid-read.js";
 import { CATCH_BODY, contestRoom, closeContest, arriveCatch, savedPick } from "../qb/js/sim/catch-body.js";
-import { CATCH_RULES, catchRule, catchStep } from "../qb/js/sim/solid-catch.js";
+import { CATCH_RULES, catchRule } from "../qb/js/sim/solid-catch.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
+import { resolveCatch } from "../qb/js/sim/ball.js";
+import { createRng } from "../qb/js/sim/rng.js";
 
 const COVERS = ["cover3", "cover1", "cover2", "cover4", "cover1Blitz", "cover6"];
 const PLAYS = ["verts", "smash", "yankee", "slantFlat", "longDig", "drift"];
@@ -145,11 +147,13 @@ function contest() {
 test("a snap copied mid-contest, or studied unseen, ends the same", () => {
   const s = contest();
   assert.deepEqual(plain(s.ball.meet), s.ball.meet);
+  assert.ok(s.ball.meet.runs.length <= CATCH_BODY.most, "only a few defenders' runs are kept");
   const a = copySnap(s);
   const b = copySnap(s);
   markStudied(b, 30);
   const end = (q) => {
     fly(q);
+    assert.equal(q.ball.meet.runs, null);
     return [q.catchInfo.kind, q.catchInfo.why, q.catchInfo.def && q.catchInfo.def.id, q.byId[q.ball.targetId].x];
   };
   const was = end(s);
@@ -176,7 +180,7 @@ test("a touch in the lane is kept, and a saved pick is a breakup", () => {
   const lane = { t: s.t, by: s.defense[0].id, kind: "tip", lane: true, out: { vx: 1, vy: 1, vz: 1 } };
   const a = copySnap(s);
   a.ballTouch = lane;
-  arriveCatch(a, a.rng);
+  arriveCatch(a, createRng("lane"));
   assert.equal(a.ballTouch, lane);
   const b = copySnap(s);
   b.ballTouch = { t: s.t, by: s.ball.meet.def, kind: "pick", part: "hands", force: 0.3, out: null, lane: false };
@@ -194,7 +198,6 @@ test("the pair at the catch may hand fight; a third man goes round", () => {
   const M = s.ball.meet;
   const r = s.byId[M.rec];
   const d = s.byId[M.def];
-  catchStep(s, 1 / 60, "play");
   const out = createPair();
   assert.ok(catchRule(s, r, d, "play", out));
   assert.ok(out.gap < gapOf(r, d) && out.gap > 0.45);
@@ -215,6 +218,31 @@ test("the pair at the catch may hand fight; a third man goes round", () => {
   o.vx = r.vx - 8;
   assert.ok(catchRule(s, r, o, "play", out));
   assert.ok(out.give > 0.2 && out.give <= 0.5);
+});
+
+test("a defender held off the ball by the receiver's body can still pick it", () => {
+  const s = contest();
+  const M = s.ball.meet;
+  const r = s.byId[M.rec];
+  const d = s.byId[M.def];
+  const P = { x: FIELD_WIDTH / 2, y: s.los + 6 };
+  const ball = { ...s.ball, from: { x: P.x, y: s.los - 5 }, target: P, aim: { ...P }, short: null, guess: 0, releaseDef: null, T: 1 };
+  const at = (p, dx, dy) => ({ ...p, x: P.x + dx, y: P.y + dy, vx: 0, vy: 0, facing: -Math.PI / 2, rush: null });
+  const B = CATCH_BODY;
+  const odds = { edge: 1, room: B.room[0], roomFull: B.roomFull, roomOut: B.roomOut };
+  const share = (off, o, kind) => {
+    const v = { ...s, ball, receivers: [at(r, 0, 0)], defense: [at(d, 0, -off)] };
+    let n = 0;
+    for (let i = 0; i < 200; i++) {
+      const next = () => (i + 0.5) / 200;
+      if (resolveCatch(v, { next, chance: (q) => next() < q }, o).kind === kind) n++;
+    }
+    return n / 200;
+  };
+  const held = gapOf(r, d);
+  assert.ok(share(held, odds, "int") > share(held, null, "int") + 0.03, "more picks at body distance");
+  assert.ok(share(held, odds, "int") <= share(0.1, null, "int") + 0.05, "no more than standing on the ball gave");
+  for (const kind of ["int", "pbu", "complete"]) assert.equal(share(B.roomOut + 0.05, odds, kind), share(B.roomOut + 0.05, null, kind), kind);
 });
 
 test("switched off, nothing is planned or recorded", () => {

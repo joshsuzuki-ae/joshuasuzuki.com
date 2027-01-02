@@ -6,6 +6,7 @@ import { createSnap, command, step, autoThrowType, earliestRelease } from "../qb
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { freeReady } from "../qb/js/sim/free-scramble.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
 import { fightAt, fightNow, fightHelpAt, fightSway, fightSways, gapOf } from "../qb/js/sim/solid-read.js";
@@ -104,7 +105,7 @@ function holds() {
   const plays = [["verts", "gunDoubles", "cover3"], ["dagger", "gunTrey", "cover1Blitz"], ["mesh", "gunTrips", "cover2"], ["yankee", "iPro", "cover4"], ["stick", "gunDoubles", "fireZone"], ["curlFlat", "aceTwins", "cover1"]];
   plays.forEach(([c, f, cov], i) => {
     const seen = {}, wins = [], tracks = {}, swings = [], frames = [];
-    let closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
+    let passed = 0, crossed = 0, closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
     const s = play(snap(c, f, cov, 900 + i * 13, i % 2 ? FP : {}), (s) => {
       const men = [...s.offense, ...s.defense], now = fightSways(s, s.t);
       frames.push({ t: s.t, phase: s.phase, men: men.map((p) => [p.x, p.y, p.vx, p.vy]), sway: now });
@@ -129,7 +130,14 @@ function holds() {
           h.L.push({ t: s.t, at: rs.shedAt, side: rs.winSide });
           h.by = rs.blockerId;
         } else if (rs.phase === "free" && h.was === "engaged" && h.L.length > 60 && rs.shedAt != null && Math.abs(rs.shedAt - s.t) < 0.05) wins.push({ id: d.id, t: s.t, then: h.L[h.L.length - 48], last: h.L[h.L.length - 1] });
-        if (rs.phase === "free" && h.by) closest = Math.min(closest, apart(d, s.byId[h.by]));
+        if (rs.phase === "free" && h.by) {
+          const b = s.byId[h.by];
+          closest = Math.min(closest, apart(d, b));
+          if (rs.round === b.id && b.block && b.block.offOf === d.id) {
+            passed++;
+            if (rs.roundSide === b.block.offSide) crossed++;
+          }
+        }
         h.was = rs.phase;
       }
       if (!s.fightSim) return;
@@ -147,7 +155,7 @@ function holds() {
       const span = (j) => Math.max(...W.map((w) => w[j])) - Math.min(...W.map((w) => w[j]));
       swings.push(Math.hypot(span(0), span(1)));
     }
-    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, closest, nearQb, fast, into, jump });
+    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, passed, crossed, closest, nearQb, fast, into, jump });
   });
   return held;
 }
@@ -185,6 +193,8 @@ test("a win is foretold, trends the winner's way and goes round the blocker", ()
   assert.ok(mean(long.map((f) => fightNow(f, f.t1 - 0.1).lev)) < -0.4);
   assert.ok(mean(long.map((f) => fightNow(f, f.t1 - 0.1).push)) < mean(long.map((f) => fightNow(f, f.t1 - 1.4).push)) - 0.4);
   for (const h of holds()) assert.ok(h.closest > 0.5, `winner came ${h.closest.toFixed(2)} yd from his blocker`);
+  assert.ok(holds().some((h) => h.passed > 0));
+  for (const h of holds()) assert.equal(h.crossed, 0, "the winner takes the side his blocker leaves open");
 });
 
 // One pair standing still with the field to itself, worked by the fight alone.
@@ -255,6 +265,42 @@ test("the sway is gone by the time a foreseen hold ends", () => {
   assert.ok(off(fightSway(s, D.id)) < 1e-6);
   const ends = holds().flatMap((h) => h.s.fights.filter((f) => f.sway.length).map((f) => off(fightSway(h.s, f.on, f.t1))));
   assert.ok(ends.length > 10 && ends.filter((e) => e < 0.02).length >= 0.9 * ends.length, `${ends.filter((e) => e >= 0.02).length} of ${ends.length} ends still swayed`);
+});
+
+test("twists and boot ends keep to their own paths", () => {
+  const make = (more) => {
+    const s = createSnap({ knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, coverage: "cover3", auto: true, ...more });
+    command(s, { type: "snap" });
+    return s;
+  };
+  for (const seed of [2, 4, 16, 37]) {
+    const s = make({ seed, formation: "ucDoubles", concept: "verts", kill: "smash", scramble: true, freeScramble: true });
+    const r = s.rushers.find((d) => d.rush.crash);
+    assert.ok(r, `seed ${seed} has a twist`);
+    const run = (n, until = () => false) => {
+      for (let i = 0; i < n && s.phase === "live" && !until(); i++) {
+        step(s);
+        if (r.rush.phase === "approach") assert.ok(!r.rush.round, "the crossing is left to the twist");
+      }
+    };
+    run(120, () => freeReady(s));
+    command(s, { type: "move", x: 1, y: 0, manual: true });
+    run(15);
+    command(s, { type: "move", x: 0, y: 0, manual: true });
+    run(72);
+    assert.notEqual(r.rush.phase, "approach", `seed ${seed}: ${apart(r, s.byId[r.rush.blockerId]).toFixed(1)} yd off his blocker`);
+  }
+  for (const seed of [1, 3]) {
+    const s = make({ seed, los: 30, formation: "iPro", concept: "paBoot", kill: "stick" });
+    const end = s.defense.find((d) => d.rush && (d.rush.contain || d.rush.chaseFake));
+    let at = Infinity;
+    while (s.t < 3.4 && s.phase === "live" && at === Infinity) {
+      step(s);
+      assert.ok(!end.rush.round, "the boot end keeps his path");
+      if (apart(end, s.qb) < 1.2) at = s.t;
+    }
+    assert.ok(end.rush.contain ? at < 3.4 : at > 2.5, `seed ${seed}: there at ${at}`);
+  }
 });
 
 test("after the throw pairs let go in turn", () => {
