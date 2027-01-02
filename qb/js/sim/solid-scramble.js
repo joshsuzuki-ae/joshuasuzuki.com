@@ -1013,6 +1013,9 @@ function goBy(state, B, m, d, dt) {
   if (now > top) {
     const k = top / now - 1;
     push(d, d.vx * k, d.vy * k);
+    // Except for what still keeps him out of the quarterback.
+    const left = (qb.vx - d.vx) * nx + (qb.vy - d.vy) * ny - allow;
+    if (left > 0) push(d, nx * Math.min(left, 8), ny * Math.min(left, 8));
   }
   if (Math.abs(qb.vx - q0x) + Math.abs(qb.vy - q0y) > 0.05) turned(state, B, B.ux, B.uy, false);
   if (m.bump >= 0) {
