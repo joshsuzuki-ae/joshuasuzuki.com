@@ -46,6 +46,7 @@ import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, 
 import { windUpBody, spillPick } from "./ball-body.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
 import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
+import { readsLanes, laneThrow, laneLead, laneContestFor, laneRecord, throughLane } from "./lane-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
@@ -293,6 +294,7 @@ const SHIFT_AT = 0.3;
 const MOTION_AT = 0.6;
 // One press, one throw: the ball type comes from the route and the moment.
 export function autoThrowType(state, r) {
+  if (state.solid && readsLanes(state)) return laneThrow(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW);
   if (state.physics === 2) return pickThrow(state, r, 1.2 + SHIFT);
   const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
   const key = r.route ? r.route.key : "";
@@ -3878,11 +3880,15 @@ function throwTo(state, cmd) {
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
-    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state) : null, // (only the grade reads it)
+    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state, null, cmd.id ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
     targetClock,
   };
+  if (state.solid && cmd.id && !cmd.offset && readsLanes(state)) {
+    const lane = laneRecord(state, targetRec, pickThrow(state, targetRec, 1.2 + SHIFT), typeKey, LANE_HOW);
+    if (lane) state.throwInfo.lane = lane;
+  }
   // The screen invites the rush: a lob over it to the screen man isn't rattled
   // by bodies coming, only by getting hit or hurried.
   const feel = state.screen && !state.screen.option && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
@@ -4007,6 +4013,12 @@ function freeLead(state, r, typeKey) {
 
 // Where to put the ball so the receiver catches it in stride.
 export function leadPoint(state, r, typeKey) {
+  if (state.solid && readsLanes(state)) return laneLead(state, r, typeKey, LANE_HOW);
+  return plainLead(state, r, typeKey);
+}
+// (lane-read.js moves that lead round a body in the lane.)
+const LANE_HOW = { lead: plainLead, arm: leadArm };
+function plainLead(state, r, typeKey) {
   if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
   const qb = state.qb;
   let px = r.x;
@@ -4312,8 +4324,9 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
-export function catchContest(state, r) {
+export function catchContest(state, r, thrown = null) {
   if (r.status === "blocking") return null;
+  if (state.solid && readsLanes(state)) return laneContestFor(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
   if (state.physics === 2) {
     // (A hurried throw is a bullet, whatever was asked for.)
     const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
@@ -4347,6 +4360,7 @@ export function catchContest(state, r) {
 const LANE_REACH = 0.95;
 function laneMan(state, qb, C, type, r) {
   const arc = solveArc(qb, C, type, leadArm(state, r, C, type));
+  if (state.solid && readsLanes(state)) return inLane(state, arc, C, type, r.id);
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
     const ps = pointSegment(d, qb, C);
@@ -4358,7 +4372,8 @@ function laneMan(state, qb, C, type, r) {
 }
 
 // `only(r)`: just these men, and without their separation (the answer key's scan).
-export function readSnapshot(state, only = null) {
+// `thrown`: { id, type }, the throw being made, whose man is judged on that ball.
+export function readSnapshot(state, only = null, thrown = null) {
   const out = [];
   const qb = state.qb;
   for (const r of state.receivers) {
@@ -4376,9 +4391,14 @@ export function readSnapshot(state, only = null) {
     }
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
-    const c = outOfBounds(r) ? null : catchContest(state, r);
+    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.id === r.id ? thrown.type : null);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
+    if (c && c.risk !== undefined) {
+      const look = OPEN_AT_HEAT + OPEN_PER_S * c.late;
+      out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open: throughLane(look, c.risk, c.pick), near: near ? near.id : null, contest: c.by, risk: c.risk, look: clamp(look, 0, 1.4) });
+      continue;
+    }
     const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open, near: near ? near.id : null, contest: c ? c.by : null });
   }
