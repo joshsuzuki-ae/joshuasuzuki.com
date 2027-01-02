@@ -1,7 +1,7 @@
 // Missed tackles between solid bodies. The man who misses goes down, and
 // goes down beside the carrier; the carrier's move is under way as they
 // meet.
-import { clamp, lerp, smooth, wrap } from "../../locomotion/math.js";
+import { clamp, lerp, smooth, wrap, spring } from "../../locomotion/math.js";
 import { isSolid } from "../../solid-read.js";
 import { measured } from "../../sim-read.js";
 
@@ -10,18 +10,18 @@ export const PASS = {
   // The man who misses.
   clear: 0.62, // body yards kept between his trunk and the carrier's
   low: 0.42, // and once he is flat on the turf
-  turn: 1.1, // most radians he turns off the way he was going
-  swing: 0.6, // most radians more he swings off the carrier as he falls
-  push: 0.4, // most body yards his body gives way
+  turn: 0.9, // most radians he turns off the way he faces
+  swing: 0.5, // most radians more he swings off the carrier as he falls
+  push: 0.35, // most body yards his body gives way
   fling: 0.22, // most leg lengths he throws himself on
   near: 0.3, // body yards more room he keeps coming in on a man he will miss
+  into: 0.24, // seconds a fall takes to take over his body
+  fall: 0.38, // most seconds it takes to reach the turf
   // The carrier.
   spinAt: 0.3, // seconds before the meeting a spin begins
   plantAt: 0.18, // and a juke or cut plants
   late: 0.08, // seconds a move told of at the miss takes to gather
   roll: 0.1, // seconds after the catch a spin out of it is keyed from
-  into: 0.22, // seconds a fall takes to take over his body
-  fall: 0.36, // most seconds it takes to reach the turf
   room: 0.45, // seconds of room a recorded spin needs in live play
 };
 export const passing = (s) => PASS.on && isSolid(s) && measured(s);
@@ -77,7 +77,13 @@ export function guessFoe(F, me, x, y, vx, vy, side, lead, busy) {
 // The carrier's way past him over the next moments, from his root, in
 // body yards: N samples STEP apart.
 const N = 13, STEP = 0.05;
-export const createBy = () => ({ at: new Float64Array(N * 2), on: false, ox: 0, oy: 0, swing: 0, tuck: 0, dir: 0, side: 1, fling: 0, gap: 0, v: 0, style: "" });
+const sp = () => ({ x: 0, v: 0 });
+export const createBy = () => ({ at: new Float64Array(N * 2), on: false, ox: 0, oy: 0, swing: 0, tuck: 0, dir: 0, side: 1, fling: 0, gap: 0, v: 0, style: "", from: 0, into: 0.24,
+  sx: sp(), sy: sp(), ss: sp(), st: sp(), gx: 0, gy: 0, gs: 0, gt: 0 });
+export function resetBy(B) {
+  B.ox = B.oy = B.swing = B.tuck = B.gx = B.gy = B.gs = B.gt = 0;
+  B.sx.x = B.sx.v = B.sy.x = B.sy.v = B.ss.x = B.ss.v = B.st.x = B.st.v = 0;
+}
 export const BY_N = N, BY_STEP = STEP;
 
 // Carries both on from where they are: (dx, dy) to the carrier in yards,
@@ -116,30 +122,33 @@ function costOf(B, dir, fling, torso, leg) {
   return cost;
 }
 
-// Chooses the way he falls. `dir` is the way he would, `go` the way he
-// was moving (NaN when slow), `pref` the side the carrier is on.
-export function aimBy(B, dir, go, torso, leg, pref, fling) {
+// Chooses the way he falls. `dir` is the way he would, `face` the way his
+// body faces, `pref` the side the carrier is on.
+export function aimBy(B, dir, face, torso, leg, pref, fling) {
   // Where the carrier is as the two pass.
   let j = 0, gap = Infinity;
   for (let i = 0; i < N; i++) { const d = Math.hypot(B.at[i * 2], B.at[i * 2 + 1]); if (d < gap) { gap = d; j = i; } }
   B.gap = gap;
-  const from = go === go ? go : dir;
-  let best = dir, top = Infinity;
+  const want = clamp(wrap(dir - face), -PASS.turn, PASS.turn);
+  let best = want, top = Infinity;
   for (let a = -PASS.turn; a <= PASS.turn + 1e-6; a += PASS.turn / 10) {
-    const h = from + a;
-    const c = costOf(B, h, 0, torso, leg) * 10 + 0.3 * Math.abs(wrap(h - dir)) + 0.5 * Math.abs(a);
-    if (c < top - 1e-9) { top = c; best = h; }
+    const c = costOf(B, face + a, 0, torso, leg) * 10 + 0.3 * Math.abs(a - want) + 0.4 * Math.abs(a);
+    if (c < top - 1e-9) { top = c; best = a; }
   }
-  B.dir = wrap(best);
+  B.dir = wrap(face + best);
+  // He comes round to it as he goes down.
+  B.from = -best * 0.6;
+  B.into = PASS.into + 0.08 * Math.abs(best);
   // Thrown on only as far as the way is clear.
   let f = Math.min(fling, PASS.fling);
-  while (f > 0.02 && costOf(B, B.dir, f, torso, leg) > costOf(B, B.dir, 0, torso, leg) + 0.002) f *= 0.6;
+  const still = costOf(B, B.dir, 0, torso, leg);
+  while (f > 0.02 && costOf(B, B.dir, f, torso, leg) > still + 0.002) f *= 0.6;
   B.fling = f > 0.04 ? f : 0;
   // The carrier's side of that way, a moment after they pass.
   let side = 0;
   for (let i = j; i < Math.min(N, j + 5); i++) side += Math.cos(B.dir) * B.at[i * 2 + 1] - Math.sin(B.dir) * B.at[i * 2];
   B.side = Math.abs(side) > 0.3 ? (side > 0 ? 1 : -1) : pref;
-  B.on = true; B.ox = B.oy = B.swing = B.tuck = 0;
+  B.on = true; resetBy(B);
   return B;
 }
 
@@ -151,36 +160,46 @@ export function keepBy(B, dir, u, dx, dy, wx, wy, hx, hy, nx, ny, dt, snap, fade
   let ox = 0, oy = 0, swing = 0, tuck = 0;
   if (fade > 0 && Math.hypot(dx, dy) < 4) {
     const ux = nx - hx, uy = ny - hy, len = Math.hypot(ux, uy);
+    const c = Math.cos(dir), s = Math.sin(dir);
+    // Away from the side the carrier passes on.
+    const ax = s * B.side, ay = -c * B.side;
     // Now and a little ahead, so he gives way before they meet.
     let lack = 0, px = 0, py = 0;
-    for (let i = 0; i < 4; i++) {
-      const a = i * 0.06, x = dx + wx * a, y = dy + wy * a, d = toSeg(x, y, hx, hy, ux, uy), l = (want - d) * (1 - i * 0.15);
+    for (let i = 0; i < 5; i++) {
+      const a = i * 0.06, x = dx + wx * a, y = dy + wy * a, d = toSeg(x, y, hx, hy, ux, uy), l = (want - d) * (1 - i * 0.12);
       if (l > lack) {
         lack = l;
-        if (d > 0.05) { px = -G2[0] / d; py = -G2[1] / d; } else { px = Math.sin(dir) * B.side; py = -Math.cos(dir) * B.side; }
+        let qx = d > 1e-3 ? -G2[0] / d : 0, qy = d > 1e-3 ? -G2[1] / d : 0;
+        // Never across him.
+        const k = smooth(-0.1, 0.4, qx * ax + qy * ay) * smooth(0.05, 0.3, d);
+        qx = lerp(ax, qx, k); qy = lerp(ay, qy, k);
+        const n = Math.hypot(qx, qy) || 1;
+        px = qx / n; py = qy / n;
       }
     }
     if (lack > 0) {
       // The trunk swings off him first; the hips give the rest.
-      const c = Math.cos(dir), s = Math.sin(dir), x = dx + wx * 0.08 - hx, y = dy + wy * 0.08 - hy;
-      const ahead = x * c + y * s, across = y * c - x * s;
-      if (ahead > 0.1 && len > 0.1) {
-        const sd = Math.abs(across) > 0.1 ? Math.sign(across) : B.side;
-        const need = Math.asin(clamp((want - Math.abs(across)) / Math.max(len, 0.4), 0, 1));
-        swing = -sd * Math.min(PASS.swing, need * smooth(0, 0.25, lack) * smooth(0.05, 0.35, ahead));
-        tuck = smooth(0.1, 0.4, lack);
-      }
-      const give = Math.min(PASS.push, lack * (1 - 0.5 * Math.min(1, Math.abs(swing) / PASS.swing)));
+      const x = dx + wx * 0.1 - hx, y = dy + wy * 0.1 - hy;
+      const ahead = x * c + y * s, across = (y * c - x * s) * B.side;
+      const need = Math.asin(clamp((want - Math.max(0, across)) / Math.max(len, 0.4), 0, 1));
+      const sw = Math.min(PASS.swing, need * smooth(0, 0.25, lack) * smooth(-0.1, 0.4, ahead));
+      swing = -B.side * sw;
+      tuck = smooth(0.05, 0.35, lack);
+      const give = Math.min(PASS.push, lack * (1 - 0.5 * (sw / PASS.swing)));
       ox = px * give; oy = py * give;
     }
-    ox *= fade; oy *= fade; swing *= fade; tuck *= fade;
   }
-  if (snap) { B.ox = ox; B.oy = oy; B.swing = swing; B.tuck = tuck; return; }
-  const more = Math.hypot(ox, oy) > Math.hypot(B.ox, B.oy), e = 1 - Math.exp(-dt / (more ? 0.07 : 0.25));
-  let mx = (ox - B.ox) * e, my = (oy - B.oy) * e;
-  const l = Math.hypot(mx, my), most = 2 * dt;
-  if (l > most) { mx *= most / l; my *= most / l; }
-  B.ox += mx; B.oy += my;
-  B.swing += clamp((swing - B.swing) * (1 - Math.exp(-dt / (Math.abs(swing) > Math.abs(B.swing) ? 0.08 : 0.3))), -3 * dt, 3 * dt);
-  B.tuck += (tuck - B.tuck) * (1 - Math.exp(-dt / 0.12));
+  if (snap) {
+    B.gx = B.sx.x = B.ox = ox * fade; B.gy = B.sy.x = B.oy = oy * fade;
+    B.gs = B.ss.x = B.swing = swing * fade; B.gt = B.st.x = B.tuck = tuck * fade;
+    B.sx.v = B.sy.v = B.ss.v = B.st.v = 0;
+    return;
+  }
+  // Room once given is kept a while, so he never sways in and out.
+  const back = Math.exp(-dt / 0.6);
+  if (Math.hypot(ox, oy) >= Math.hypot(B.gx, B.gy)) { B.gx = ox; B.gy = oy; } else { B.gx *= back; B.gy *= back; }
+  B.gs = Math.abs(swing) >= Math.abs(B.gs) ? swing : B.gs * back;
+  B.gt = tuck >= B.gt ? tuck : B.gt * back;
+  B.ox = spring(B.sx, B.gx * fade, 0.09, dt); B.oy = spring(B.sy, B.gy * fade, 0.09, dt);
+  B.swing = spring(B.ss, B.gs * fade, 0.1, dt); B.tuck = spring(B.st, B.gt * fade, 0.08, dt);
 }

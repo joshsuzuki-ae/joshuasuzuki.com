@@ -4,7 +4,7 @@ import { clamp, lerp, smooth, wrap, damp, spring } from "../locomotion/math.js";
 import { createFeet, resetFeet, shape, leanOf, yawOf, sizeOf } from "./pursuit/body.js";
 import { FAR, MISS_FOR, ESCAPE, missFor, settledRun, screenRun, qbRun, keptAt, qbTouch, escapeAt, escapeFrom, headedFor, staysBy, touchOf, createRead, readApproach, recordOf, breakdownShare, breakdownDepth, guessShare, pastOf, moveOf, inTackle, blockOn } from "./pursuit/read.js";
 import { createSteps, askSteps } from "./pursuit/steps.js";
-import { PASS, passing, runEscape, runLead, namedBy, guessFoe, foreBy, setBy, aimBy, BY_N, BY_STEP } from "./bump/pass.js";
+import { PASS, passing, runEscape, runLead, namedBy, guessFoe, foreBy, setBy, aimBy, resetBy, BY_N, BY_STEP } from "./bump/pass.js";
 import { downStyle, styleOf, createMiss, beginMiss, timeMiss, spanOf, grounded, poseMiss } from "./pursuit/miss.js";
 import { createKin, trackKin, tackleAt, replayed, measured } from "../sim-read.js";
 import { dice } from "./react/kin.js";
@@ -382,14 +382,16 @@ export default function make() {
         }
         const aim = to === to ? (v > 1.5 ? Math.atan2(vy, vx) + clamp(wrap(to - Math.atan2(vy, vx)), -1.1, 1.1) * 0.6 : to) : dir;
         const most = clamp((gap / k - 0.9) * 0.5, 0, PASS.fling);
-        aimBy(B, known === known ? known : aim, v > 2.5 ? Math.atan2(vy, vx) : aim, z.torso, z.leg, side, most);
+        // He falls no further round than a body turns on the way down.
+        const face = !cut && ago < 0.1 && m.fk ? m.frame.face + yawOf(m.fk.gp, 12, 22) : v > 2.5 ? Math.atan2(vy, vx) : head;
+        aimBy(B, known === known ? known : aim, face, z.torso, z.leg, side, most);
         B.v = v;
         style = B.style = downStyle(as, len, seed, B.gap, v);
         dir = B.dir; side = B.side; fling = B.fling; far = false; by = true;
       }
     }
     beginMiss(M, by ? style : r ? styleOf(as, len, seed, far) : "stumble", len, wrap(dir), side, seed);
-    if (by) { B.on = true; B.ox = B.oy = B.swing = B.tuck = 0; timeMiss(M, len); }
+    if (by) { B.on = true; resetBy(B); timeMiss(M, len); }
     M.far = far; M.fling = M.style === "shove" ? 0 : fling; M.reach = fling; M.as = as;
     // What the carrier makes of a stiff arm is known once he is posed.
     M.ask = (early || steered) && r.kind === "stiff" && !far; M.move = q;

@@ -4,8 +4,8 @@
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BUMP } from "./shape.js";
 
-export const createRoom = () => ({ lx: 0, ly: 0, step: 1, crowd: 0 });
-export function resetRoom(R) { R.lx = R.ly = R.crowd = 0; R.step = 1; }
+export const createRoom = () => ({ lx: 0, ly: 0, step: 1, crowd: 0, way: 0 });
+export function resetRoom(R) { R.lx = R.ly = R.crowd = R.way = 0; R.step = 1; }
 
 const A0 = new Float64Array(4), B0 = new Float64Array(4), V = new Float64Array(2);
 // Pelvis and neck on the ground, in world yards.
@@ -71,7 +71,7 @@ export function keepRoom(R, A, m, F, one, two, into, dt, snap) {
   if (snap) { R.lx = ex; R.ly = ey; R.step = step; R.crowd = crowd; }
   else {
     // Held back quickly, given back gently.
-    const b = 1 - Math.exp(-dt / (Math.hypot(ex, ey) > Math.hypot(R.lx, R.ly) ? 0.03 : 0.1));
+    const b = 1 - Math.exp(-dt / (Math.hypot(ex, ey) > Math.hypot(R.lx, R.ly) ? 0.05 : 0.12));
     R.lx += (ex - R.lx) * b; R.ly += (ey - R.ly) * b;
     R.step += (step - R.step) * (1 - Math.exp(-dt / 0.08));
     R.crowd += (crowd - R.crowd) * (1 - Math.exp(-dt / 0.06));
@@ -83,10 +83,13 @@ export function keepRoom(R, A, m, F, one, two, into, dt, snap) {
     const c = Math.min(1, asked / cut);
     A.lx += R.lx * c; A.ly += R.ly * c;
     const lost = Math.min(0.5, cut * c);
-    A.twist += clamp(A.twist * 8, -1, 1) * lost * 0.6;
     A.sink += lost * 0.08;
     A.hx += R.lx * c * 0.5; A.hy += R.ly * c * 0.5;
   }
+  // The shoulders turn the way he was turning, and keep to it.
+  const way = clamp(A.twist * 4, -1, 1);
+  R.way = snap ? way : R.way + (way - R.way) * (1 - Math.exp(-dt / 0.08));
+  A.twist += R.way * Math.min(0.5, Math.min(cut, asked)) * 0.6;
   A.step *= R.step;
   A.bal *= 1 - 0.6 * R.crowd;
   A.hips *= 1 - 0.7 * R.crowd;

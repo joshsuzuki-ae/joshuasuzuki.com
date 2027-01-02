@@ -204,7 +204,7 @@ export function timeMiss(M, len) {
     // Down at once, and kept low for most of the time he is out.
     const end = (M.end = Math.max(len + 0.15, Math.min(S.least + 0.1, len + OVER)));
     M.fall = Math.min(S.tFall + 0.04, PASS.fall + (M.style === "drop" ? 0.06 : 0));
-    M.rise = clamp(end - M.fall - 0.25, 0.55, S.tRise * 1.1);
+    M.rise = clamp(end - M.fall - 0.2, Math.max(0.58, S.tRise * 0.85), S.tRise * 1.1);
     return;
   }
   const end = (M.end = Math.max(len, Math.min(S.least, len + OVER)));
@@ -417,7 +417,7 @@ export function poseMiss(M, m, to, dt, snap, rel = null) {
     const wx = c * hz - s * hx, wy = s * hz + c * hx, fade = 1 - smooth(end - M.rise * 0.7, end - 0.05, t);
     if (rel) keepBy(B, M.dir, t, rel[0], rel[1], rel[2], rel[3], wx, wy, wx + c * r, wy + s * r, dt, snap, fade);
     else keepBy(B, M.dir, t, 9, 9, 0, 0, wx, wy, wx, wy, dt, snap, 0);
-    laid = wrap(yaw + B.swing);
+    laid = wrap(yaw + B.swing + B.from * (1 - smooth(0, M.fall, t)));
     const c2 = Math.cos(M.dir + B.swing), s2 = Math.sin(M.dir + B.swing);
     const oz = (B.ox * c2 + B.oy * s2) / L, ox = ((B.oy * c2 - B.ox * s2) / L) * M.side;
     ch[1] += oz; ch[7] += ox;
@@ -425,13 +425,13 @@ export function poseMiss(M, m, to, dt, snap, rel = null) {
       const j = F0 + f * NF;
       ch[j + 2] += oz; ch[j] += f ? -ox : ox;
       // The legs on his side stay in under the hips.
-      if (!f) { ch[j] *= 1 - 0.4 * B.tuck; ch[j + 3] *= 1 - 0.6 * B.tuck; }
+      if (!f) { ch[j] *= 1 - 0.35 * B.tuck; ch[j + 3] *= 1 - 0.4 * B.tuck; }
     }
     ch[4] *= 1 - 0.6 * B.tuck;
   }
   const gaze = S.up ? 0.4 + 0.5 * smooth(0.2, 0.6, phaseOf(M, t)) : 0.3 + 0.6 * smooth(M.fall, M.fall + 0.4, t);
   lay(m.sk, M.pose, M.fk, ch, laid, M.side, B.on ? M.look - B.swing : M.look, gaze);
-  const into = S.up ? 0.16 : B.on ? PASS.into : Math.min(0.18, M.fall * 0.55);
+  const into = S.up ? 0.16 : B.on ? B.into : Math.min(0.18, M.fall * 0.55);
   const w = (M.w = smooth(0, into, t) * (1 - smooth(end - 0.25, end + 0.15, t)) * (1 - M.out));
   if (w <= 0) return;
   if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
