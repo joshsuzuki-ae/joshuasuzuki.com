@@ -3,8 +3,8 @@
 // His motion is run ahead of time as called. Where that would take him
 // through someone, a smooth offset carries him behind or in front of that
 // man and back onto his way. The called motion still decides everything
-// else: when he reaches each point, when he is set, where he ends up and
-// what the defense follows. So the offset is back to nothing before he
+// else: when he reaches each point, which way he faces, when he is set,
+// where he ends up and what the defense follows. So the offset is back to nothing before he
 // stops, and on jet motion before the ball may be snapped.
 
 import { clamp } from "./geom.js";
