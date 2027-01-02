@@ -29,8 +29,8 @@ export const LANES = {
   home: 1.6, // yd/s back to his track
   early: 0.5, // seconds out of the mesh before he can be hit
   // Into the pile.
-  crowd: [0.8, 0.05], // chance the hole shuts on him on a short gain, and on a long one
-  crowdTo: [3.5, 9], // the gains between which that falls
+  crowd: [0.9, 0.05], // chance the hole shuts on him on a short gain, and on a long one
+  crowdTo: [4, 9], // the gains between which that falls
   stuck: 0.3, // share of other carries on which, shut in, he runs into it
   drive: 2.2, // yd/s a block is driven back into him
   shut: 1.8, // yd/s across that block is driven into his hole
@@ -39,6 +39,7 @@ export const LANES = {
   tight: 2.4, // most yards between that block and the next body either side for him to run into it
   slack: 0.8, // yards more than that which can still shut before he gets there
   wide: 3, // yards of room beside a block as he reads it beyond which he takes that way
+  reach: 1.8, // farthest off the called hole he goes for a block to run into
   square: 0.6, // yards off his track a man may be for him to run into him
   veer: 0.15, // most yards he shifts off his track going into him
   keep: [0.38, 0.55], // share of his pace left after a hard hit, and a soft one
@@ -100,7 +101,7 @@ function front(state, fit, rb, t) {
     const x = q.x + q.vx * t * 0.8;
     const y = d.lvl && !d.by.length ? Math.max(los + 1.2, q.y - 1.5) : q.y + q.vy * t * 0.6;
     if (y > los + 5) continue;
-    out.push({ x, y, g: gapOf(rb, q), w: held ? 1 : 0.8, id: q.id });
+    out.push({ x, y, g: gapOf(rb, q), w: held ? 1 : 0.8 });
   }
   return out;
 }
@@ -158,31 +159,28 @@ export function readFront(state, fit, rb, runType, side, yards, lane, hole, line
   if (crowded) {
     let bd = Infinity;
     let at = hole;
+    const l0 = (rb.x - state.ballX) * side;
+    const go = rb.vx * side;
     for (const b of B) {
-      if (!b.on || b.y > state.los + 2.5) continue;
-      const l = (b.x - state.ballX) * side;
-      if (Math.abs(l - hole) > 3) continue;
-      let lf = 6;
-      let rt = 6;
-      for (const o of B) {
-        if (o === b || Math.abs(o.y - b.y) > 2.5) continue;
-        const dx = o.x - b.x;
-        if (Math.abs(dx) < 0.5 || (o.id === b.on && Math.abs(dx) < 0.7)) continue;
-        if (dx < 0) lf = Math.min(lf, -dx);
-        else rt = Math.min(rt, dx);
-      }
-      const most = Math.max(lf, rt);
-      if (most > L.wide + 0.6) continue;
+      if (!b.on || b.y > state.los + 2) continue;
+      const p = state.byId[b.id];
+      // Where he will be when the back gets to him: a block's drift dies down.
+      const l = ((b.held ? p.x + p.vx * Math.min(0.45, t * 0.5) : b.x) - state.ballX) * side;
+      if (Math.abs(l - hole) > L.reach + 0.25) continue;
+      if (Math.abs(go) > 1 && (l - l0) * Math.sign(go) < 0 && (hole - l0) * Math.sign(go) > -0.5) continue;
+      // Not back across the way he is already going.
+      const most = b.held ? Math.min(beside(state, NOBODY, p, b.on, p.x, 0), beside(state, NOBODY, p, b.on, p.x + p.vx * 0.3, 0.3)) : L.tight;
+      if (most > L.wide) continue;
       const way = Math.abs(hole - l) < 0.15 ? (l > aim ? -1 : 1) : hole > l ? 1 : -1;
-      const h = l + way * Math.min(0.3, (way * side > 0 ? rt : lf) * 0.15);
-      const d = Math.abs(h - hole) + Math.max(0, most - 2) * 1.2 + (b.held ? 0 : 0.5);
+      const h = l + way * 0.25;
+      const d = Math.abs(h - hole) + Math.max(0, most - 2) * 1.2 + (b.held ? 0 : 1);
       if (d < bd) {
         bd = d;
         mark = b;
         at = h;
       }
     }
-    if (mark) best = clamp(at, hole - 2, hole + 2);
+    if (mark) best = clamp(at, hole - L.reach, hole + L.reach);
     else crowded = false;
   }
   const moved = crowded ? 0 : best - hole;
@@ -362,8 +360,8 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     noteLane(state, rb.id, gx, gy, W.kind, false);
   }
 
-  const canHit = W.hits === 0 && since > L.early && ending > 0.25 && rb.y < state.los + 5;
-  const mayHit = W.hits === 0 && ending > 0.4 && rb.y < state.los + 4;
+  const canHit = W.hits === 0 && since > L.early && ending > 0.2 && rb.y < state.los + 5;
+  const mayHit = W.hits === 0 && ending > 0.3 && rb.y < state.los + 4;
 
   // A hole shutting: the block beside it is driven back into his track
   // and the blocks either side close in. He runs into it only when that
@@ -376,13 +374,13 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
         const b = NEAR[j];
         if (b.p.side !== "O" || !b.held || b.p.pos === "WR" || b.group === tackler || b.group === misser) continue;
         const f = b.p.y - rb.y;
-        if (f < 2.3 || b.p.y < state.los - 2.4 || b.p.y > state.los + 3) continue;
+        if (f < 2 || b.p.y < state.los - 2.4 || b.p.y > state.los + 3) continue;
         const tc = (f - 0.6) / (Math.max(3, pace) + L.drive * 0.6);
-        if (tc > ending - 0.2) continue;
+        if (tc > ending - 0.05) continue;
         const u = Math.min(0.5, tc);
         const x = trackX(P, s, b.p.y - L.drive * u * 0.6 - 0.5, W.off);
         const off = Math.abs(b.p.x + b.p.vx * u * 0.3 - x);
-        if (off > 0.4 + L.shut * tc) continue;
+        if (off > Math.min(1.5, 0.4 + L.shut * tc)) continue;
         const now = beside(state, W, b.p, b.group, b.p.x, 0);
         if (now > L.wide) continue;
         const most = beside(state, W, b.p, b.group, lerp(b.p.x, x, 0.7), 0.2);
@@ -416,11 +414,11 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
         const u = Math.min(0.5, tc);
         const x = trackX(P, s, b.p.y + b.p.vy * u - 0.5, W.off);
         const lat = b.p.x + b.p.vx * u - x;
-        const most = beside(state, W, b.p, b.group, lerp(b.p.x, x, 0.5), Math.min(u, 0.3));
+        const most = Math.max(beside(state, W, b.p, b.group, lerp(b.p.x, x, 0.5), Math.min(u, 0.3)), beside(state, W, b.p, b.group, b.p.x, 0) - 0.15);
         along(P, s, A);
         // And ahead of him the way he is running now.
         const fore = b.p.x + b.p.vx * u - (rb.x + rb.vx * tc);
-        if (f < 2.7 && Math.abs(lat) < L.square && Math.abs(fore) < L.square + 0.4 && most < L.tight) commit(state, W, rb, b, A.hx, A.hy);
+        if (f < 2.7 && Math.abs(lat) < L.square && Math.abs(fore) < L.square + 0.4 && most < L.tight) commit(state, W, b);
         else if (f < 1.6) giveUp(state, W, rb);
         else if (f < 3.4 && Math.abs(lat) > 0.8 + tc * 2) giveUp(state, W, rb);
         else if (f < 3.6 && most > L.tight + 0.4 + tc * 2.2) giveUp(state, W, rb);
@@ -499,8 +497,8 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
         }
         const f = block ? (block.p.x - rb.x) * A.hx + (block.p.y - rb.y) * A.hy : 9;
         const shut = bc < L.clean && here < -0.15;
-        if (shut && mayHit && block && block.held && block.p.side === "O" && f < 3 && f > 0.6 && W.luck < L.stuck && beside(state, W, block.p, block.group, block.p.x, 0.2) < L.tight) {
-          commit(state, W, rb, block, A.hx, A.hy);
+        if (shut && mayHit && block && block.held && block.p.side === "O" && f < 3 && f > 0.6 && W.luck < L.stuck && Math.abs(block.p.x - rb.x) < 0.8 && beside(state, W, block.p, block.group, block.p.x, 0.2) < L.tight) {
+          commit(state, W, block);
         } else if (best !== W.to) {
           const by = best - W.to;
           W.to = best;
@@ -642,33 +640,41 @@ function trackX(P, s, y, off) {
 
 // The wider of the two ways past p, were he at x `u` seconds on: yards
 // between middles to the next body either side.
+let wider = 1;
+const NOBODY = { tackler: null, misser: null };
 function beside(state, W, p, group, x, u) {
   const fit = state.runFit;
   const y = p.y + p.vy * u;
   const F = fit.foes;
   const M = fit.men;
+  // The man he has on him, behind and a little to one side, narrows that
+  // way by half of how far over he stands.
+  const q = group && group !== p.id ? state.byId[group] : p;
+  const lean = (q.x - p.x) * 0.5;
   let l = 6;
   let r = 6;
   for (let k = 0; k < 2; k++) {
     const n = k ? F.length : M.length;
     for (let i = 0; i < n; i++) {
       const e = k ? F[i] : M[i];
-      if (e.id === p.id || (k && e.id === W.misser)) continue;
+      if (e.id === p.id || (k && (e.id === group || e.id === W.misser))) continue;
       const o = state.byId[e.id];
       const dy = o.y + o.vy * u - y;
-      if (dy < -2 || dy > 3.4 || o.down > 0) continue;
-      // His own block moves with him.
-      const own = k ? e.id === group : e.rec >= 0 && e.on === group;
+      if (dy < -2 || dy > 2.8 || o.down > 0) continue;
+      // A partner on the same block moves with him and shuts that side.
+      const own = !k && e.rec >= 0 && e.on === group;
       const dx = own ? o.x - p.x : o.x + o.vx * u - x;
       if (Math.abs(dx) < (own ? 0.6 : 0.3)) continue;
       // The man about to tackle him fills a way only when he is in it.
       // Nor does a man running past count for as much.
       const loose = k ? e.id === W.tackler : e.rec < 0 && (e.job === "pull" || e.job === "lead");
-      const deep = Math.max(0, dy - 1.4, -1.2 - dy) * 0.8 + (loose ? 0.6 : 0);
-      if (dx < 0) l = Math.min(l, -dx + deep);
-      else r = Math.min(r, dx + deep);
+      const deep = Math.max(0, dy - 1.1, -1.2 - dy) * 1.3 + (loose ? 0.6 : 0);
+      if (dx < 0) l = Math.min(l, Math.max(0, -dx + Math.min(0, lean)) + deep);
+      else r = Math.min(r, Math.max(0, dx - Math.max(0, lean)) + deep);
     }
   }
+  // +1 when the way to his left (-x) is the wider.
+  wider = l > r ? 1 : -1;
   return Math.max(l, r);
 }
 
@@ -689,21 +695,23 @@ function keepOn(state, id) {
   }
 }
 
-function commit(state, W, rb, b, hx, hy) {
+function commit(state, W, b) {
   const t = state.t;
   W.into = b.p.id;
   W.intoG = b.group;
   W.intoT = t;
   W.intoOff = W.off;
-  W.hitWay = wayRound(W, rb, b, hx, hy);
+  // Afterwards he comes off it on the side with more room.
+  beside(state, W, b.p, b.group, b.p.x, 0.2);
+  W.hitWay = wider;
   endSwerve(state, W);
   const lastL = state.carryLanes[state.carryLanes.length - 1];
-  if (lastL && lastL.id === rb.id && t - lastL.t0 < 0.3) {
+  if (lastL && lastL.id === W.id && t - lastL.t0 < 0.3) {
     lastL.closed = true;
     lastL.kind = "press";
     lastL.x = b.p.x;
     lastL.y = b.p.y;
-  } else if (W.told) noteLane(state, rb.id, b.p.x, b.p.y, "press", true);
+  } else if (W.told) noteLane(state, W.id, b.p.x, b.p.y, "press", true);
 }
 
 function pile(state, W, rb, b, ux, uy, close, hx, hy, v) {
@@ -869,7 +877,7 @@ export function inTheWay(state, q, x, y) {
 // What choosing `d` to make the tackle costs while he is in the block
 // about to be driven back into the carrier.
 export function spared(read, d) {
-  return read && read.on === d.id ? 3 : 0;
+  return read && read.on === d.id ? 8 : 0;
 }
 
 // Seconds `q` needs to get within reach of (x, y).

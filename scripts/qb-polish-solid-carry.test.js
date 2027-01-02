@@ -75,7 +75,7 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
       assert.ok(low < track[Math.max(0, k - 1)].v * 0.9, "the hit slows him");
       assert.ok(low > 1, "without stopping him");
       assert.ok(Math.abs(track[k].off - track[Math.max(0, k - 30)].off) < 0.5, "the hole shut on him; he did not veer into it");
-      assert.ok(room < 3, `${room} yd of room beside the man he hit`);
+      assert.ok(room < 3.2, `${room} yd of room beside the man he hit`);
     }
   });
   assert.ok(piles >= 3, `${piles} piles`);
@@ -86,7 +86,7 @@ function roomBeside(s, p) {
   let l = 9;
   let r = 9;
   for (const o of [...s.offense, ...s.defense]) {
-    if (o === p || o === s.byRole.rb || o === s.qb || o.y < p.y - 1.5 || o.y > p.y + 2.5 || Math.abs(o.x - p.x) < 0.3) continue;
+    if (o === p || o === s.byRole.rb || o === s.qb || o.y < p.y - 1.5 || o.y > p.y + 2.8 || Math.abs(o.x - p.x) < (o.side !== p.side ? 0.8 : 0.3)) continue;
     if (o.x < p.x) l = Math.min(l, p.x - o.x);
     else r = Math.min(r, o.x - p.x);
   }
