@@ -34,7 +34,7 @@ export function flightOf(tape, A, t0, t1, most = 4) {
 // Chooses among eyes the one that holds ball and man largest and the two
 // men at the catch apart. `G` (fp-edit-sight.js) asks for a clear view of
 // the hands and of the ball's height, and minds size less.
-function chooser({ K, C, flight, aspect, want, G = null }) {
+function chooser({ K, C, flight, aspect, want, G = null, roomy = false }) {
   return (eyes) => {
     let best = eyes[0], most = -Infinity;
     for (const e of eyes) {
@@ -44,7 +44,7 @@ function chooser({ K, C, flight, aspect, want, G = null }) {
         s += f.w * Math.log(clamp(r, want * 0.25, want * 1.15) / want); ws += f.w;
       }
       s = ws ? s / ws : 0;
-      if (G) { s *= 0.6; s -= sightCost(G, e.e[0], e.e[1], e.e[2]); }
+      if (G) { if (!roomy) s *= 0.6; s -= sightCost(G, e.e[0], e.e[1], e.e[2]) * (roomy ? 0.6 : 1); }
       if (C) s -= overlap(C, e.e[0], e.e[1], e.e[2]) * 1.1;
       s -= e.cost || 0;
       const d = Math.hypot(e.e[0] - K.x, e.e[1] - K.y);
@@ -59,8 +59,8 @@ function chooser({ K, C, flight, aspect, want, G = null }) {
 
 // Cameras that carry the ball in to the man at `K`. `from` is where the
 // ball is as the shot opens. `C` is who stands about him at the catch.
-export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide = false, steep = false, G = null, half = 1, lift = 0 }) {
-  const choose = chooser({ K, C, flight, aspect, want, G });
+export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide = false, steep = false, G = null, half = 1, lift = 0, roomy = false }) {
+  const choose = chooser({ K, C, flight, aspect, want, G, roomy });
   const back = Math.hypot(K.x - from.x, K.y - from.y);
   return (kind, S, ctx) => {
     const { side, v, turn } = ctx, alt = v >= 1 ? 1 : 0;

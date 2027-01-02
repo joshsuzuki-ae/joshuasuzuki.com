@@ -277,9 +277,9 @@ export const bodyOf = (p, pad = 0) => (pad ? [[p.x, p.y, 0.05], [p.x, p.y, BODY]
 // The passer, whole, for a shot that holds him through his throw. After
 // `C.passer` he is let go toward the ball.
 function passerAt(C, tape, A, t, to) {
-  const q = tape.P(A.qb, t), k = t > C.passer ? smooth((t - C.passer) / 0.5) : 0;
+  const q = tape.P(A.qb, t), k = t > C.passer ? smooth((t - C.passer) / 0.3) : 0;
   if (k >= 1) return [];
-  const r = tape.P(C.subject, t), dx = q.x - r.x, dy = q.y - r.y, d = Math.hypot(dx, dy) || 1, m = 1.5 + d * 0.15;
+  const r = tape.P(C.subject, t), dx = q.x - r.x, dy = q.y - r.y, d = Math.hypot(dx, dy) || 1, m = 1.2 + d * 0.08;
   const pts = [[q.x, q.y, 0], [q.x, q.y, BODY + 0.5], [q.x + (dx / d) * m, q.y + (dy / d) * m, 1]];
   return k > 0 ? pts.map((p) => [lerp(p[0], to[0], k), lerp(p[1], to[1], k), lerp(p[2], to[2], k)]) : pts;
 }
@@ -305,10 +305,10 @@ export function samples(C, tape, A, T, eye, man, nom, balls = null) {
     let { man: m, aim } = man(i, t);
     // What else is held once the ball is down, as a tipped ball is.
     if (C.after && t >= C.key) ({ man: m, aim } = C.after(t, m, aim));
-    if (C.passer && t < C.passer + 0.5) {
+    if (C.passer && t < C.passer + 0.3) {
       // And as much room beyond the man as beyond the passer.
       const q = tape.P(A.qb, t), r = tape.P(C.subject, t), dx = r.x - q.x, dy = r.y - q.y, d = Math.hypot(dx, dy) || 1;
-      const w = (1.5 + d * 0.15) * (1 - smooth((t - C.passer) / 0.5));
+      const w = (1.6 + d * 0.12) * (1 - smooth((t - C.passer) / 0.3));
       m = [...m, [r.x + (dx / d) * w, r.y + (dy / d) * w, 1]];
     }
     const f = { t, e: eye(i), man: m, aim, ball, nom: nom(i) };

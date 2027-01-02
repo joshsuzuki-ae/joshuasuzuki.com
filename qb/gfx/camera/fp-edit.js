@@ -24,7 +24,7 @@ const STILL = { broadcast: 1, endzone: 0.8, reverse: 0.6 };
 const FLIGHT = { skycam: 1.1, broadcast: 0.95, endzone: 0.9 };
 const CARRIED = { hard: 1.2, chase: 0.95, slash: 1.1, iso: 0.9 };
 // One shot on passer and receiver both, for a throw too quick to cut in.
-const BOTH = { hard: 1.05, chase: 1.0, slash: 0.95, iso: 0.85 };
+const BOTH = { chase: 1.15, hard: 1.0, slash: 1.0, iso: 0.85 };
 // On the man who tips a pass.
 const TIPPED = { hard: 1.05, slash: 1.0, chase: 0.95, iso: 0.9 };
 const ABOVE = { hard: 1.1, chase: 1.0, slash: 1.0 };
@@ -190,14 +190,14 @@ export function forwardEdit({ calm = false, aspect = 16 / 9 } = {}) {
         const g = { type: "catch", subject: A.subject, other: A.other || null, key: A.keyT, ball: true, frame: tip ? tipFrame(kit, tip, A) : caught(A.subject, A.other || null, 2.5), want: 0.28, scale: 0.9, company: crowd, reopen: 0.3, sight: sightLean(G), sides: true };
         const b0 = aloft(tape, A, t0), gap = gapOf(P(A.subject, t0), b0, aspect), far = both || gap > 11;
         const half = tip ? 1.1 : 1;
-        if (both) Object.assign(g, carry(t0, { ...CLOSE, stretch: 0.3, range: 0.5, lean: 0.4, centre: 0.4 }, { before: true, passer: Math.min(A.relT + 0.25, A.keyT), must: t0, size: 0.2, miss: 1.4, sky: 0.3 }));
+        if (both) Object.assign(g, carry(t0, { ...CLOSE, stretch: 0.3, range: 0.6, rate: 0.7, sigma: 0.8, lean: 0.5, centre: 0.6 }, { before: true, passer: Math.min(A.relT + 0.22, A.keyT), must: t0, size: 0.26, miss: 1.4, sky: 0.3 }));
         else Object.assign(g, carry(t0, steep ? STEEP : CLOSE, { size: 0.34, miss: 0.8, sky: 0.3 }));
         // Among bodies the low cameras give way to higher ones.
         const packed = crowding(tape, A.subject, opens, A.keyT), jammed = packed > 2.5;
         g.prefer = jammed ? ABOVE : tip ? TIPPED : both ? BOTH : impact(A, far);
         if (both) g.want = 0.2;
         if (far) {
-          g.rig = carryRig({ K, from: b0, line, C: crowd, flight: flightOf(tape, A, Math.max(t0, A.keyT - 1.3), A.keyT), aspect, steep, G, half, want: both ? 0.22 : 0.32, lift: jammed ? 4 : 0 });
+          g.rig = carryRig({ K, from: b0, line, C: crowd, flight: flightOf(tape, A, Math.max(t0, A.keyT - 1.3), A.keyT), aspect, steep, G, half, want: both ? 0.28 : 0.32, roomy: both, lift: jammed ? 4 : 0 });
         } else g.rig = catchRig(crowd, G, { lift: clamp((packed - 1.2) * 1.5, 0, 4), half });
         // Shots before the catch keep to the side it is best seen from.
         const by = sideFor(G);
