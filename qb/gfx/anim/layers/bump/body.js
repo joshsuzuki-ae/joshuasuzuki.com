@@ -6,7 +6,7 @@ import { fkOf, P, Q, toWorldTo, toLocalTo, handQ, setArm } from "../../skeleton.
 import { ARM, hipYaw, chestYaw, poleOf, stash, layArm } from "../catch/body.js";
 
 const R = new Float64Array(4);
-const feet = new Float64Array(6), fq = [new Float64Array(4), new Float64Array(4)];
+const feet = new Float64Array(6), clear = new Float64Array(2), fq = [new Float64Array(4), new Float64Array(4)];
 const kept = new Float32Array(24), legs = new Float32Array(12);
 const W3 = [0, 0, 0];
 // What each reaching arm remembers from frame to frame.
@@ -94,6 +94,7 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
     feet[i * 3] = g[L.ft * 3] + rx(o.x, o.y);
     feet[i * 3 + 1] = g[L.ft * 3 + 1] + o.lift * leg;
     feet[i * 3 + 2] = g[L.ft * 3 + 2] + rz(o.x, o.y);
+    clear[i] = Math.max(0, Math.min(g[L.ft * 3 + 1] - L.ankleH, g[L.ba * 3 + 1] - L.ballH) - 0.04 * leg);
     for (let k = 0; k < 4; k++) fq[i][k] = gq[L.ft * 4 + k];
   }
   let pins = null;
@@ -149,9 +150,11 @@ export function layBody(m, A, S, w, tied, free, target, mem) {
   const moved = Math.hypot(px, pz) + sink + lower + Math.abs(hips) * 0.2 + Math.hypot(lx, lz) * 0.3 + Math.hypot(S.f[0].x, S.f[0].y, S.f[1].x, S.f[1].y);
   for (let i = 0; i < 2; i++) {
     const L = rig.legs[i];
-    // A foot in the air goes part of the way with the hips.
-    const go = 0.6 * smooth(0.05, 0.25, (feet[i * 3 + 1] - L.ankleH) / leg);
-    feet[i * 3] += px * go; feet[i * 3 + 1] -= (sink + lower) * go; feet[i * 3 + 2] += pz * go;
+    // A foot in the air goes part of the way with the hips, and keeps
+    // most of its clearance so that it never drags.
+    const up = feet[i * 3 + 1] - L.ankleH, go = 0.6 * smooth(0.05, 0.25, up / leg);
+    const down = (sink + lower) * go, room = 0.4 * clear[i];
+    feet[i * 3] += px * go; feet[i * 3 + 1] -= down > 0 ? (down * room) / (down + room) : 0; feet[i * 3 + 2] += pz * go;
     if (moved < 0.02) {
       for (let k = 0; k < 12; k++) legs[k] = q[L.th * 4 + k];
       solveLeg(rig, pose, fk, L, feet[i * 3], feet[i * 3 + 1], feet[i * 3 + 2], hips * 0.7, fq[i]);
