@@ -149,6 +149,30 @@ test("the drawn tackler stays in front of the lens and off it", () => {
   }
 });
 
+test("a man who joins the tackle keeps to the side he came from", () => {
+  for (const side of [1, -1]) {
+    const { s, T } = play({ kind: "gang", off: 0.2, span: 0.8 });
+    T.helpers = [{ id: "e", t: 3.4 }];
+    Object.assign(s, { tackle: T, t: T.t0, setup: { seed: 7 } });
+    const F = planFall(s, T, "d", false, FROM);
+    F.drawn = new Map([["e", [20 + Math.cos(F.toYaw + side * 0.7) * 2.7, 30 + Math.sin(F.toYaw + side * 0.7) * 2.7]]]);
+    tellFall(s, F);
+    const P = makePlan(readTackle(s), { bearing: UP + 0.2, near: { e: UP - side * 1.2 } }, () => "receiver", 1);
+    const pose = createPoser(P), take = { P, scale: 1, told: { t0: P.t0, fallT: P.fallT, t1: P.t1, kind: "gang" } };
+    const inside = createInside(), f = { state: s, frame: { state: s, eyes: "q", steadyEye: true } }, o = {};
+    for (let t = 0.4; t <= 1.2; t += 1 / 30) {
+      fallAt(F, t, o); F.z = o.z;
+      assert.ok(inside.begin(f, take, T.t0 + t, 20, 30));
+      const Q = pose(T.t0 + t, 20, 30)[2];
+      const b = bodyOf(inside.clear(P.men[2], Q, 1 / 30, 1));
+      assert.deepEqual(bodyOf(inside.again(P.men[2], Q)).chest, b.chest);
+      const dx = b.chest[0] - F.x, dy = b.chest[1] - F.y;
+      assert.ok((Math.atan2(dy, dx) - F.toYaw) * side > 0.7, "on his own side");
+      assert.ok(Math.hypot(dx, dy) > 2, "off the lens");
+    }
+  }
+});
+
 test("the replay's end hold is shorter and drifts gently", () => {
   assert.ok(endHold({ kind: "complete" }) <= 1 && endHold({ kind: "sack" }) < 1.5 && endHold({ kind: "complete" }, false) >= 0.8);
   const { s, T } = play();

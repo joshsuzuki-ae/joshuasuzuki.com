@@ -18,6 +18,13 @@ function eased(d, r) {
   return d <= r - S ? r : d + ((r + S - d) * (r + S - d)) / (4 * S);
 }
 
+// Where he was drawn, for when he joins the tackle (pairs/takedown/inside.js).
+function drawn(plan, id, x, y) {
+  const at = (plan.drawn ||= new Map());
+  const p = at.get(id);
+  if (p) { p[0] = x; p[1] = y; } else at.set(id, [x, y]);
+}
+
 export function createDownRoom() {
   const held = new Map();
   return {
@@ -31,7 +38,7 @@ export function createDownRoom() {
       const d = Math.hypot(cx, cy) / k;
       const hit = id === plan.by, r = hit ? DOWN_ROOM.hit : DOWN_ROOM.by;
       if (!H) {
-        if (d > r + DOWN_ROOM.soft && !from) return null;
+        if (d > r + DOWN_ROOM.soft && !from) { drawn(plan, id, plan.x + cx, plan.y + cy); return null; }
         held.set(id, (H = { x: from ? from[0] / k : 0, y: from ? from[1] / k : 0, side: 0, start: d }));
       }
       const fx = Math.cos(plan.toYaw), fy = Math.sin(plan.toYaw);
@@ -57,6 +64,7 @@ export function createDownRoom() {
         const m = e > top ? top / e : 1;
         H.x += ex * m; H.y += ey * m;
       }
+      drawn(plan, id, plan.x + cx + H.x * k, plan.y + cy + H.y * k);
       return Math.abs(H.x) + Math.abs(H.y) > 1e-4 ? [H.x * k, H.y * k] : null;
     },
   };

@@ -16,8 +16,9 @@ const ROOM = { head: 0.95, trunk: 0.85, hand: 0.5, most: 1.4, out: 5, back: 0.8,
 // The man held in front: yards from the eye to his helmet at the hit and
 // once down, how far round he may be brought, and seconds to get there.
 // `join`: yards a later man is kept off. `edge`, `wide`: radians off the
-// middle of the picture that others keep to.
-export const FRONT = { near: 0.95, far: 1.1, sack: 0.1, most: 0.9, come: 0.3, turn: 5, slant: 0.25, join: 2.2, edge: 1.2, wide: 1.5 };
+// middle of the picture that others keep to. `round`: radians a later man
+// is brought round from where he was drawn.
+export const FRONT = { near: 0.95, far: 1.1, sack: 0.1, most: 0.9, come: 0.3, turn: 5, slant: 0.25, join: 2.4, edge: 1.2, wide: 1.2, round: 0.5 };
 const UP = [0, 0, 1];
 
 // The way his body faces over the ground, standing or lying.
@@ -42,7 +43,7 @@ function placed(H, Q) {
 }
 
 export function createInside() {
-  let on = null, held = new Map(), seen = null, t0 = 0, now = 0, fall = 0;
+  let on = null, held = new Map(), seen = null, state = null, t0 = 0, now = 0, fall = 0;
   const eye = [0, 0, 0];
 
   // How far along (ax, ay) a point at `p` must go to clear the eye by `r`.
@@ -76,6 +77,28 @@ export function createInside() {
     return placed(H, Q);
   }
 
+  // A man who joins later stays on the side of the picture he came from,
+  // off its middle. Sent round to the other side he would cross the lens.
+  function join(m, Q, b, H, dt, k) {
+    const bx = (b.pelvis[0] + b.head[0]) / 2 - eye[0], by = (b.pelvis[1] + b.head[1]) / 2 - eye[1];
+    if (!H || !H.joins) {
+      const was = seen.drawn && seen.drawn.get(m.id), man = state && state.byId && state.byId[m.id];
+      const wx = was ? was[0] - eye[0] : man ? man.x - eye[0] : bx, wy = was ? was[1] - eye[1] : man ? man.y - eye[1] : by;
+      const off = wrap((Math.hypot(wx, wy) > 0.15 * k ? Math.atan2(wy, wx) : m.bearing) - seen.toYaw);
+      const side = Math.abs(off) > 0.1 ? Math.sign(off) : -(seen.side || 1);
+      const at = clamp(Math.max(Math.abs(off), Math.min(FRONT.wide, Math.abs(off) + FRONT.round)), 0, 3);
+      held.set(m.id, (H = { joins: true, way: seen.toYaw + side * at, s: 0, far: 0, x: 0, y: 0 }));
+    }
+    const ax = Math.cos(H.way), ay = Math.sin(H.way);
+    // His nearest part sets the distance.
+    let reach = Infinity;
+    for (const p of [b.head, b.chest, b.pelvis]) reach = Math.min(reach, (p[0] - eye[0] - bx) * ax + (p[1] - eye[1] - by) * ay);
+    const want = Math.max(FRONT.join * k - reach, Math.min(Math.hypot(bx, by), (FRONT.join + 0.6) * k));
+    H.far = H.far ? H.far + clamp(want - H.far, -ROOM.back * k * dt, ROOM.out * k * dt) : want;
+    H.x = ax * H.far - bx; H.y = ay * H.far - by;
+    return Q.twin().shift([H.x, H.y, 0]);
+  }
+
   return {
     // Once a frame of a tackle. Whether it is seen from inside.
     begin(f, take, t, x, y) {
@@ -89,7 +112,8 @@ export function createInside() {
         on = take; held = new Map(); t0 = t;
       }
       const k = take.scale;
-      seen = fallTold(f.frame.state || s);
+      state = f.frame.state || s;
+      seen = fallTold(state);
       if (take.told) take.told.seen = seen;
       now = t; fall = Math.min(1, eyeFall(take.told || P, t));
       eye[0] = x; eye[1] = y; eye[2] = lerp(1.75, EYE.low, fall) * k;
@@ -105,11 +129,12 @@ export function createInside() {
         if (!H || !H.front) held.set(m.id, (H = { front: true, turn: null, px: 0, py: 0, tx: 0, ty: 0 }));
         return front(m, Q, b, H, dt, k);
       }
+      if (seen && !m.lead) return join(m, Q, b, H, dt, k);
       const bx = (b.pelvis[0] + b.head[0]) / 2 - eye[0], by = (b.pelvis[1] + b.head[1]) / 2 - eye[1];
       let way = Math.hypot(bx, by) > 0.15 * k ? Math.atan2(by, bx) : H ? H.way : m.bearing;
       // Anyone else stays out at the side of the picture or behind it.
       if (seen) {
-        const off = wrap(way - seen.toYaw), least = m.lead ? FRONT.edge : FRONT.wide;
+        const off = wrap(way - seen.toYaw), least = FRONT.edge;
         if (!H || H.front || H.side === undefined) {
           const side = Math.abs(off) > 0.2 ? Math.sign(off) : -(seen.side || 1);
           held.set(m.id, (H = { way, s: -1, side }));
@@ -122,9 +147,7 @@ export function createInside() {
       else held.set(m.id, (H = { way, s: -1 }));
       H.way = way;
       const ax = Math.cos(way), ay = Math.sin(way);
-      const joins = seen && !m.lead;
-      const head = joins ? FRONT.join : ROOM.head, trunk = joins ? FRONT.join - 0.1 : ROOM.trunk, most = joins ? 1.8 : ROOM.most;
-      const want = Math.min(most * k, Math.max(need(b.head, head * k, ax, ay), need(b.chest, trunk * k, ax, ay), need(b.pelvis, trunk * k, ax, ay),
+      const want = Math.min(ROOM.most * k, Math.max(need(b.head, ROOM.head * k, ax, ay), need(b.chest, ROOM.trunk * k, ax, ay), need(b.pelvis, ROOM.trunk * k, ax, ay),
         need(b.hands[0], ROOM.hand * k, ax, ay), need(b.hands[1], ROOM.hand * k, ax, ay)));
       H.s = H.s < 0 ? want : clamp(want, H.s - ROOM.back * k * dt, H.s + ROOM.out * k * dt);
       return this.again(m, Q);
@@ -135,6 +158,7 @@ export function createInside() {
       if (H && H.front) {
         return placed(H, Q);
       }
+      if (H && H.joins) return Q.twin().shift([H.x, H.y, 0]);
       return H && H.s > 1e-4 ? Q.twin().shift([Math.cos(H.way) * H.s, Math.sin(H.way) * H.s, 0]) : Q;
     },
   };
