@@ -122,6 +122,31 @@ test("run blocks trade across with each exchange", () => {
   assert.ok(mean(left, "trade") < mean(right, "trade"));
 });
 
+test("a driven run block keeps moving without throwing the defender's hips about", () => {
+  const run = (on) => {
+    M.read.DRIVE.on = on;
+    let fast = 0, wide = 0;
+    try {
+      for (let seed = 1; seed <= 4; seed++) {
+        const g = stage(fightOf(TRADE, { kind: "run", force: 0.95 }), "run");
+        g.spec.seed = seed; g.s.setup.seed = seed;
+        const c = M.pair.runBlock(g.spec), H = [];
+        for (let i = 0; i < 270; i++) {
+          g.s.t += DT; c.step(g.A, g.B, null);
+          H.push(c.poses[1].p[1].slice(0, 2));
+          if (i < 42) continue;
+          fast = Math.max(fast, Math.hypot(H[i][0] - H[i - 12][0], H[i][1] - H[i - 12][1]));
+          if (i % 30 === 0 && i >= 60) { const xs = H.slice(i - 30).map((h) => h[0]); wide += (Math.max(...xs) - Math.min(...xs)) / 32; }
+        }
+      }
+    } finally { M.read.DRIVE.on = true; }
+    return { fast, wide };
+  };
+  const own = run(false), mine = run(true);
+  assert.ok(mine.fast < 0.8, `${mine.fast} yd in 0.2 s`);
+  assert.ok(mine.wide > 0.8 * own.wide, `${mine.wide} yd across in 0.5 s against ${own.wide}`);
+});
+
 test("a double team on a run takes its turns from the fight", () => {
   const f = fightOf(TRADE, { kind: "run" }), s = { t: 0, fights: [f] };
   f.help = "c"; f.beats[7].by = "c";
