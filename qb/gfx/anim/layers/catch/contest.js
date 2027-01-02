@@ -176,7 +176,7 @@ function span(q, z, two) {
 const inner = (q, z) => lerp(q.wide + 0.3 * q.arm, 0.3 * q.arm, smooth(0.7, 1.2, (z - q.mid) / q.arm));
 
 const goal = [0, 0, 0];
-const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1 };
+const W = { ox: 0, oy: 0, rx: 0, ry: 0, face: 0, slack: 0.5, X: null, lo: 0, hi: 0, wx: 1, most: 1, was: NaN, k: 1, gap: 0, side: 1, open: 0, keep: 0.12 };
 function cost(D, x, y) {
   const dx = x - W.ox, dy = y - W.oy, k = W.k;
   let c = 0.6 * Math.hypot(x - W.rx, y - W.ry) / k;
@@ -187,11 +187,24 @@ function cost(D, x, y) {
     const d = Math.hypot(x - W.X.x, y - W.X.y) / k, lo = W.lo / k, hi = W.hi / k;
     if (d < lo) c += 6 * (lo - d) * (lo - d) * 4 + (lo - d);
     if (d > hi) c += W.wx * (8 * (d - hi) * (d - hi) + (d - hi));
+    if (W.gap > 0.05) {
+      // Not round the far side of either man, where the other would
+      // have to reach through him, nor squeezed in between two bodies.
+      const ux = (W.X.x - W.ox) / W.gap, uy = (W.X.y - W.oy) / W.gap;
+      const al = dx * ux + dy * uy, ac = Math.abs(dx * uy - dy * ux);
+      const close = 1 - smooth(1.1, 1.7, W.gap / k);
+      const behind = Math.max(0, 0.15 * W.gap - al) / k, past = Math.max(0, al - 0.85 * W.gap) / k;
+      const wide = 1 - smooth(0.3, 0.7, ac / k);
+      c += W.side * close * wide * (1.2 * behind + 3 * behind * behind);
+      c += close * wide * (1.5 * past + 4 * past * past);
+      const tight = Math.max(0, W.open - ac) / k;
+      if (al > 0 && al < W.gap) c += close * 4 * tight * tight;
+    }
   }
   const b = Math.hypot(x - D.raw[0], y - D.raw[1]) / k;
   if (b > W.most) c += 4 * (b - W.most);
   // Keep to the side chosen.
-  if (W.was === W.was) c += 0.12 * Math.abs(wrap(a - W.was));
+  if (W.was === W.was) c += W.keep * Math.abs(wrap(a - W.was));
   return c;
 }
 
@@ -216,7 +229,8 @@ function settle(D, f) {
   const src = Math.atan2(-f.uy, -f.ux);
   const to = O.far > 0.05 ? Math.atan2(D.raw[1] - O.y, D.raw[0] - O.x) : src;
   const lo = inner(O, o[2]), hi = Math.max(lo + 0.05 * k, span(O, o[2], mine || play === "pick"));
-  W.k = k; W.ox = O.x; W.oy = O.y; W.X = X; W.was = D.ang; W.most = CONTEST.bend;
+  W.k = k; W.ox = O.x; W.oy = O.y; W.X = X; W.was = D.ang; W.most = CONTEST.bend; W.gap = 0;
+  W.keep = lerp(0.12, 0.6, smooth(0.4, 0.15, D.left));
   if (mine) {
     W.face = R.face; W.slack = 0.45;
     // As he would take it alone, nearer the arc the further off it is.
@@ -225,7 +239,16 @@ function settle(D, f) {
     W.wx = play === "contest" ? 0.5 : play === "catch" ? 0.7 : 1.4;
     // A ball well off him: he steps part of the way.
     const lack = clamp(R.far - hi - CONTEST.bend * k * 0.6, 0, 0.4 * k);
-    if (lack > 0) { D.sx = Math.cos(to) * lack; D.sy = Math.sin(to) * lack; W.ox += D.sx; W.oy += D.sy; }
+    if (lack > 0) {
+      D.sx = Math.cos(to) * lack; D.sy = Math.sin(to) * lack;
+      // Short of the man coming for it.
+      const gx = A.x - R.x, gy = A.y - R.y, g = Math.hypot(gx, gy);
+      if (g > 1e-3) {
+        const into = (D.sx * gx + D.sy * gy) / g, room = Math.max(0, g - (A.wide + R.wide) * 1.2);
+        if (into > room) { D.sx -= (gx / g) * (into - room); D.sy -= (gy / g) * (into - room); }
+      }
+      W.ox += D.sx; W.oy += D.sy;
+    }
   } else {
     W.face = src + clamp(wrap(to - src), -2.6, 2.6) * 0.7 * smooth(0.1, 0.4, O.far);
     W.slack = 0.6;
@@ -233,8 +256,11 @@ function settle(D, f) {
     W.wx = 0;
   }
   if (X) {
-    W.lo = inner(X, o[2]) - 0.06 * k;
-    W.hi = span(X, o[2], false) + (play === "contest" ? 0.25 : 0.1) * k;
+    W.lo = inner(X, o[2]) - 0.02 * k;
+    W.hi = span(X, o[2], false) + (play === "contest" ? 0.25 : 0.05) * k;
+    W.gap = Math.hypot(X.x - W.ox, X.y - W.oy);
+    W.side = mine ? (play === "contest" ? 0.6 : 1) : 0.5;
+    W.open = (O.wide + X.wide) * lerp(0.75, 0.35, smooth(0.5, 1.1, (o[2] - O.mid) / O.arm));
   }
   const mid = mine ? clamp(Math.hypot(R.ix, R.iy), lo, hi) : clamp(O.far, lo, hi);
   let best = Infinity, ba = W.face, br = mid;
@@ -242,7 +268,7 @@ function settle(D, f) {
   for (let i = 0; i < N; i++) {
     const a = W.face + ((i - N / 2) / N) * 2 * Math.PI;
     for (let j = 0; j < 3; j++) {
-      const r = j === 0 ? mid : j === 1 ? lerp(mid, hi, 0.8) : lerp(mid, lo, 0.7);
+      const r = j === 0 ? mid : j === 1 ? lerp(mid, hi, mine ? 0.6 : 0.8) : lerp(mid, lo, 0.7);
       const c = cost(D, W.ox + Math.cos(a) * r, W.oy + Math.sin(a) * r);
       if (c < best) { best = c; ba = a; br = r; }
     }
@@ -314,6 +340,9 @@ export function stepDuel(F, f, dt, cut) {
     flightVel(f, D.t, D.vel);
     const o = settle(D, f);
     const e = !D.set || cut ? 1 : damp(lerp(0.06, 0.02, smooth(0.3, 0.08, D.left)), dt);
+    // No faster across than hands can follow.
+    const mv = Math.hypot(o[0] - D.at[0], o[1] - D.at[1]) * e, cap = lerp(2.5, 5, smooth(0.25, 0.1, D.left)) * f.scale * dt;
+    if (e < 1 && mv > cap) { const q = cap / mv; for (let i = 0; i < 2; i++) o[i] = D.at[i] + (o[i] - D.at[i]) * q; }
     D.aim.over = Math.min(0.34, Math.max(0.16, D.left + (D.set ? D.age : 0)));
     D.age += dt;
     for (let i = 0; i < 3; i++) D.at[i] += (o[i] - D.at[i]) * e;
@@ -403,12 +432,12 @@ export function createPart() {
   return { on: false, D: null, r: null, m: null, play: "", w: 0, kind: "", force: 0, nx: 0, ny: 0, gap: 9, other: "", left: 0,
     one: -1, two: 1, brace: 0, age: 0, span: 0.45, hop: 0, set: false, posed: false, took: false, fresh: true,
     at: [0, 0, 0], c0: [0, 0, 0], thru: [0, 0, 0], hand: [0, 0, 0], was: [0, 0, 0],
-    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0 };
+    jolt: 1, chest: 0, turn: 0, twist: 0, way: 0, off: 0, gx: 0, gy: 0, px: 0, py: 0, face: 0, lunge: 0, shared: 0, lead: 0, tug: 0, bw: 0, bt: [0, 0, 0] };
 }
 export function joinDuel(C, D, m) {
   const J = (C.duel ||= createPart());
   J.on = true; J.D = D; J.r = null; J.m = m; J.play = D.play; J.w = 0; J.kind = ""; J.force = 0; J.other = "";
-  J.one = -1; J.two = 1; J.brace = J.age = J.hop = J.way = J.off = J.lunge = J.gx = J.gy = J.px = J.py = J.turn = J.twist = J.shared = J.tug = J.left = 0;
+  J.one = -1; J.two = 1; J.brace = J.age = J.hop = J.way = J.off = J.lunge = J.gx = J.gy = J.px = J.py = J.turn = J.twist = J.shared = J.tug = J.left = J.bw = 0;
   J.jolt = 1; J.set = J.took = J.posed = false; J.fresh = true; J.nx = J.ny = 0; J.gap = 9; J.lead = C.lead;
   return J;
 }
