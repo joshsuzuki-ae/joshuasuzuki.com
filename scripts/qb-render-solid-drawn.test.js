@@ -111,6 +111,25 @@ test("a block, a tackle and snaps without solid bodies are left alone", () => {
   assert.equal(P.moved(0), 0, "a cut starts over");
 });
 
+test("hands reaching for a man who has just left the picture are passed over", () => {
+  const P = pair(), [A, B] = P.men, q = P.state.qb;
+  P.step(1.2, DT, true);
+  P.step(1.2);
+  // Drawn a frame ago, hidden now, as under QB1 vision.
+  A.it.pose.handTarget = { id: B.id, role: "block" };
+  const alone = (dt) => P.trunks.keep([A], { state: P.state, dt, cut: false, scale: 1, ctx: {} });
+  assert.doesNotThrow(() => { alone(DT); alone(0); alone(DT); });
+  // Seen from inside the quarterback, whose body is not drawn.
+  A.it.pose.handTarget = { id: q.id, role: "block" };
+  P.trunks.seen(q.id, [q.x, q.y, 1.8]);
+  assert.doesNotThrow(() => { alone(DT); alone(DT); });
+  P.trunks.seen(null, null);
+  A.it.pose.handTarget = null;
+  let gap = 0;
+  for (let i = 0; i < 40; i++) gap = P.step(0.1);
+  assert.ok(gap > 0.3, `back in the picture, the two are parted (${gap})`);
+});
+
 test("a sudden stop is eased over a few frames and ordinary running is not", () => {
   for (const fps of [30, 60, 144]) {
     const S = M.steady.createSteady(), dt = 1 / fps, p = { id: "a", vx: 0, vy: 0 };
