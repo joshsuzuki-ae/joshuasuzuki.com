@@ -13,6 +13,7 @@ import { fightAt, fightNow, fightHelpAt, fightSway, fightSways, gapOf } from "..
 import { FIGHT, fightStep, endFights } from "../qb/js/sim/line-fight.js";
 import { FIGHT_RULES } from "../qb/js/sim/solid-fight.js";
 import { LATE } from "../qb/js/sim/line-late.js";
+import { SETTLE } from "../qb/js/sim/run-block.js";
 import { createSwayed } from "../qb/js/gameday/fight-sway.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
 import { momentOf } from "../qb/js/gameday/motion.js";
@@ -316,6 +317,73 @@ test("after the throw pairs let go in turn", () => {
     n++;
   }
   assert.ok(n >= 2 && spread / n > 0.3, `spread ${spread / n}`);
+});
+
+test("the shovel's lane stays open", () => {
+  let caught = 0, swayed = 0, closest = 9;
+  ["cover3", "cover1", "cover2", "cover4"].forEach((cov, i) => {
+    const s = snap("shovel", "gunTrey", cov, 410 + i * 7, { runCredibility: 0.6, ...(i % 2 ? FP : {}) });
+    const c = s.byId[s.rpoRun.flip];
+    assert.ok(s.rpoRun.front && s.rpoRun.front.lane !== null);
+    let thrown = false;
+    for (let k = 0; k < 1500 && s.phase !== "dead" && !s.tackle; k++) {
+      if (!thrown && s.t >= 0.8) thrown = !!command(s, { type: "throw", id: c.id, throwType: autoThrowType(s, c) });
+      step(s);
+      assert.ok(!s.lateHolds, "the line engine keeps these blocks");
+      for (const b of s.blocks) {
+        if (b.t1 !== null || b.kind === "stalk") continue;
+        for (const p of [s.byId[b.by], s.byId[b.on]]) {
+          const g = apart(p, c);
+          if (g < 1.6) swayed = Math.max(swayed, off(fightSway(s, p.id)));
+          if (s.phase === "yac") closest = Math.min(closest, g);
+        }
+      }
+    }
+    if (s.catchKind === "complete") caught++;
+  });
+  assert.ok(caught >= 2);
+  assert.ok(swayed < 0.05, `sway of ${swayed.toFixed(2)} yd beside the shovel's man`);
+  assert.ok(closest > 0.5, `came ${closest.toFixed(2)} yd from a held pair`);
+});
+
+test("held pairs settle on a long run", () => {
+  const run = (on) => {
+    SETTLE.on = on;
+    let fast = 0, held = 0, early = 0;
+    const ends = [];
+    try {
+      for (const seed of [61, 62, 63]) {
+        const s = snap("zoneRun", "aceTwins", "cover3", seed, { ...FP, kill: "stick", runType: "wideZone", motionRate: 0 });
+        const watch = () => {
+          if (s.struggle || s.tackle || !s.runFit) return;
+          for (const m of s.runFit.men) {
+            const p = s.byId[m.id];
+            if (m.rec < 0 || p.pos !== "OL") continue;
+            const v = Math.hypot(p.vx, p.vy);
+            if (s.t < 1.2) early += v * DT;
+            if (s.t < 2.5) continue;
+            held++;
+            if (v > 2.5) fast++;
+          }
+        };
+        for (let k = 0; k < 600 && s.phase !== "dead"; k++) {
+          step(s);
+          watch();
+        }
+        ends.push(JSON.stringify(s.result));
+        const film = createRunFilm(s, { ...s.run, yards: 24 });
+        for (let k = 0; k < 900 && !film.step(DT); k++) watch();
+      }
+    } finally {
+      SETTLE.on = true;
+    }
+    return { share: fast / held, held, early, ends };
+  };
+  const was = run(false), now = run(true);
+  assert.deepEqual(now.ends, was.ends, "the yards are the same");
+  assert.ok(was.early > 0 && Math.abs(now.early - was.early) < 0.02 * was.early, "the first stretch keeps its pace");
+  assert.ok(now.held > 0.6 * was.held && now.held > 120, `held ${now.held} of ${was.held}`);
+  assert.ok(now.share < 0.15 && now.share < 0.5 * was.share, `${now.share.toFixed(2)} of late holds fast, ${was.share.toFixed(2)} before`);
 });
 
 test("a copied or unseen snap ends the same; switched off, nothing is recorded", () => {

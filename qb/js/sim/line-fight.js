@@ -498,6 +498,16 @@ function roomAt(state, b, d, h, how) {
       const up = afoot(state);
       r = up ? F.afoot : F.qb;
       rb = up ? F.afoot : F.qbMate;
+      const P = state.rpoRun;
+      const fl = P && P.front && P.front.lane !== null && P.flip && !up ? state.byId[P.flip] : null;
+      if (fl && fl !== b) {
+        // The shovel's man comes across behind the line before the flip.
+        let g = closing(d, fl);
+        if (b !== d) g = Math.min(g, closing(b, fl));
+        if (h) g = Math.min(g, closing(h, fl));
+        near = g;
+        return Math.min(ramp(g, F.target), ramp(closing(d, c), r), b !== d ? ramp(closing(b, c), rb) : 1);
+      }
       if (state.rpoRun && state.byRole && state.byRole.rb && state.byRole.rb !== b && !state.qbPulled) {
         const o = state.byRole.rb;
         const k = Math.min(ramp(closing(d, o), F.runCarrier), b !== d ? ramp(closing(b, o), F.runCarrier) : 1);
