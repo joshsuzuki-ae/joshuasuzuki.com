@@ -11,6 +11,7 @@ import { FLIGHT_BODY, laneRisk, launchBody, topOf, windUpBody } from "../qb/js/s
 const DT = 1 / 60;
 const X = FIELD_WIDTH / 2;
 const Y = 23;
+const dice = createRng("lane-test"); // the flight draws from a stream of its own
 
 function snap(more = {}) {
   const s = createSnap({ seed: 42, knobs: KNOBS, los: 30, ballX: X, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "verts", kill: "smash", coverage: "cover3", auto: true, ...more });
@@ -64,7 +65,7 @@ function fly(S, p) {
   let res = null;
   for (let i = 0; i < 300; i++) {
     s.t += DT;
-    res = inFlightContest(s, s.rng);
+    res = inFlightContest(s, dice);
     if (res || ballStep(s, DT) === "arrived") break;
     if (p) { p.x += p.vx * DT; p.y += p.vy * DT; }
   }
@@ -117,7 +118,7 @@ test("hands go up early, and whether they get there follows reach, facing and ti
   const t0 = S.s.t;
   for (let i = 0; i < 200; i++) {
     S.s.t += DT;
-    const res = inFlightContest(S.s, S.s.rng);
+    const res = inFlightContest(S.s, dice);
     if (!seen && S.s.reaches.length) seen = { ...S.s.reaches[0] };
     if (res || ballStep(S.s, DT) === "arrived") break;
   }
