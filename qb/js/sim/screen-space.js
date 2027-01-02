@@ -112,7 +112,7 @@ export const SCREEN_SPACE = {
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
   odds: { rb: 1.15, te: 1.15, bubble: 1, other: 1 },
-  pursue: { rb: -0.03, te: -0.02, bubble: 0.05, other: 0 },
+  pursue: { rb: -0.03, te: -0.02, bubble: 0.11, other: 0 },
   sooner: { rb: 0.1, te: 0.05 }, // seconds earlier the line releases
 };
 
