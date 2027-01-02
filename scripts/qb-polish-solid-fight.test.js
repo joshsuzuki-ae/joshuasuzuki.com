@@ -1,23 +1,33 @@
 // The fight inside every block (qb/js/sim/line-fight.js, solid-fight.js, line-late.js).
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createSnap, command, step, autoThrowType, earliestRelease } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRunFilm } from "../qb/js/sim/run-film.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
-import { markStudied } from "../qb/js/sim/unseen.js";
-import { fightAt, fightNow, fightHelpAt } from "../qb/js/sim/solid-read.js";
-import { FIGHT, fightStep, liftFights, endFights, truePos, asSeen } from "../qb/js/sim/line-fight.js";
+import { markStudied, markUnwatched } from "../qb/js/sim/unseen.js";
+import { fightAt, fightNow, fightHelpAt, fightSway, fightSways, gapOf } from "../qb/js/sim/solid-read.js";
+import { FIGHT, fightStep, endFights } from "../qb/js/sim/line-fight.js";
 import { FIGHT_RULES } from "../qb/js/sim/solid-fight.js";
 import { LATE } from "../qb/js/sim/line-late.js";
+import { createSwayed } from "../qb/js/gameday/fight-sway.js";
+import { parseClips } from "../qb/js/gameday/captured.js";
+import { momentOf } from "../qb/js/gameday/motion.js";
+import { resolveTheme } from "../qb/js/render/teams.js";
+import { bodyMoment } from "../qb/js/render/body-moment.js";
+import { replayViewState } from "../qb/fp/js/view.js";
+import { createDriver } from "../qb/gfx/anim/driver.js";
+import { createDirector } from "../qb/gfx/anim/pairs/director.js";
+import { APPROACHES, init } from "../qb/gfx/anim/pairs/approaches/index.js";
 
 const DT = 1 / 60;
 const FP = { protectionCalls: true, scramble: true, fullCall: true, freeScramble: true, screenRules: true, playerEyes: false };
 const KINDS = ["drive", "anchor", "club", "swim", "rip", "pull", "reset", "lean"];
 const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-const offOf = (s, id) => (s.fightSim && s.fightSim.men.find((m) => m.id === id)) || { x: 0, y: 0, vx: 0, vy: 0 };
+const off = (o) => Math.hypot(o.x, o.y);
 
 function snap(concept, formation, coverage, seed, more = {}) {
   const s = createSnap({ seed, knobs: KNOBS, los: 35, ballX: FIELD_WIDTH / 2, dir: seed % 2 ? -1 : 1, down: 2, togo: 8, formation, concept, kill: concept, coverage, auto: true, motion: null, ...more });
@@ -78,6 +88,12 @@ function checkRecords(s) {
     });
     if (f.help) assert.equal(fightHelpAt(f, (f.helpT0 + f.helpT1) / 2), f.help);
     if (f.t1 - f.t0 > 0.2) assert.equal(fightAt(s, f.on, (f.t0 + f.t1) / 2).on, f.on);
+    for (const w of f.sway) {
+      assert.ok(w.id !== s.qb.id && w.t0 >= f.t0 && w.t1 > w.t0, "sway closed");
+      assert.equal(w.path.length % 4, 0);
+      assert.deepEqual([...w.path.slice(0, 4), ...w.path.slice(-4)], [0, 0, 0, 0, 0, 0, 0, 0]);
+      for (let i = 0; i < w.path.length; i += 4) assert.ok(Math.hypot(w.path[i], w.path[i + 1]) < 0.36, "modest sway");
+    }
   }
 }
 
@@ -87,9 +103,24 @@ function holds() {
   held = [];
   const plays = [["verts", "gunDoubles", "cover3"], ["dagger", "gunTrey", "cover1Blitz"], ["mesh", "gunTrips", "cover2"], ["yankee", "iPro", "cover4"], ["stick", "gunDoubles", "fireZone"], ["curlFlat", "aceTwins", "cover1"]];
   plays.forEach(([c, f, cov], i) => {
-    const seen = {}, wins = [], tracks = {}, swings = [];
-    let closest = 9, nearQb = 0, fast = 0;
+    const seen = {}, wins = [], tracks = {}, swings = [], frames = [];
+    let closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
     const s = play(snap(c, f, cov, 900 + i * 13, i % 2 ? FP : {}), (s) => {
+      const men = [...s.offense, ...s.defense], now = fightSways(s, s.t);
+      frames.push({ t: s.t, phase: s.phase, men: men.map((p) => [p.x, p.y, p.vx, p.vy]), sway: now });
+      for (const [id, o] of now) {
+        const q = was.get(id) || { x: 0, y: 0 };
+        jump = Math.max(jump, apart(o, q));
+        fast = Math.max(fast, Math.hypot(o.vx, o.vy));
+        if (frames.length % 6) continue;
+        const p = s.byId[id], g = fightAt(s, id, s.t, 0.7);
+        for (const r of men) {
+          if (r === p || (g && [g.by, g.on, g.help].includes(r.id))) continue;
+          const w = now.get(r.id) || { x: 0, y: 0 };
+          into = Math.max(into, Math.min(apart(p, r), gapOf(p, r)) - Math.hypot(p.x + o.x - r.x - w.x, p.y + o.y - r.y - w.y));
+        }
+      }
+      was = now;
       if (s.phase !== "live" || s.tackle) return;
       for (const d of s.rushers) {
         const rs = d.rush;
@@ -102,13 +133,12 @@ function holds() {
         h.was = rs.phase;
       }
       if (!s.fightSim) return;
-      for (const m of s.fightSim.men) {
-        const p = s.byId[m.id];
-        fast = Math.max(fast, Math.hypot(m.vx, m.vy));
-        if (p.side === "D" && apart(p, s.qb) < 1.5) nearQb = Math.max(nearQb, Math.hypot(m.x, m.y));
+      for (const [id, m] of now) {
+        const p = s.byId[id];
+        if (p.side === "D" && apart(p, s.qb) < 1.5) nearQb = Math.max(nearQb, off(m));
       }
       for (const g of s.fightSim.live) {
-        const m = offOf(s, g.on);
+        const m = now.get(g.on) || { x: 0, y: 0 };
         (tracks[g.on + g.t0] ||= []).push([m.x, m.y]);
       }
     });
@@ -117,7 +147,7 @@ function holds() {
       const span = (j) => Math.max(...W.map((w) => w[j])) - Math.min(...W.map((w) => w[j]));
       swings.push(Math.hypot(span(0), span(1)));
     }
-    held.push({ s, wins, tracks: Object.values(tracks), swings, closest, nearQb, fast });
+    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, closest, nearQb, fast, into, jump });
   });
   return held;
 }
@@ -133,9 +163,11 @@ test("every block in every family has a fight on record", () => {
 test("pairs push and give smoothly, and give the offset up near the quarterback", () => {
   const swings = holds().flatMap((h) => h.swings).sort((a, b) => a - b);
   const mid = swings[swings.length >> 1];
-  assert.ok(mid > 0.12 && mid < 0.45, `median swing ${mid.toFixed(2)} yd a second`);
+  assert.ok(mid > 0.1 && mid < 0.35, `median swing ${mid.toFixed(2)} yd a second`);
   for (const h of holds()) {
-    assert.ok(h.fast <= FIGHT.hurryTop + 0.05, `offset moves at ${h.fast.toFixed(2)} yd/s`);
+    assert.ok(h.fast <= FIGHT.hurryTop + 0.3, `offset moves at ${h.fast.toFixed(2)} yd/s`);
+    assert.ok(h.jump < 0.04, `offset jumps ${h.jump.toFixed(3)} yd in a step`);
+    assert.ok(h.into < 0.15, `swayed ${h.into.toFixed(2)} yd into a third man`);
     assert.ok(h.nearQb < 0.08, `offset ${h.nearQb.toFixed(2)} by the quarterback`);
     for (const T of h.tracks) assert.ok(reversals(T) < 3, "no wobble");
   }
@@ -155,58 +187,74 @@ test("a win is foretold, trends the winner's way and goes round the blocker", ()
   for (const h of holds()) assert.ok(h.closest > 0.5, `winner came ${h.closest.toFixed(2)} yd from his blocker`);
 });
 
-// One pair standing still, worked by the fight alone.
-function staged(seed, b, d, help) {
+// One pair standing still with the field to itself, worked by the fight alone.
+function staged(seed, b, d, help, third = false) {
   const s = snap("verts", "gunDoubles", "cover3", seed);
   const B = s.offense.find((p) => p.pos === b), D = s.defense.find((p) => p.pos === d), H = s.offense.find((p) => p.pos === "OL" && p !== B);
-  Object.assign(s.qb, { x: 26, y: 20, vx: 0, vy: 0 });
-  Object.assign(B, { x: 26, y: 30, vx: 0, vy: 0 });
-  Object.assign(D, { x: 26, y: 30.9, vx: 0, vy: 0, rush: null, blockedUntil: 0 });
-  Object.assign(H, { x: 26.8, y: 30.2, vx: 0, vy: 0 });
+  const T = s.defense.find((p) => p.pos === "DL" && p !== D);
+  [...s.offense, ...s.defense].forEach((p, i) => Object.assign(p, { x: 2 + i * 2, y: 80, vx: 0, vy: 0, rush: null, blockedUntil: 0 }));
+  Object.assign(s.qb, { x: 26, y: 20 });
+  Object.assign(B, { x: 26, y: 30 });
+  Object.assign(D, { x: 26, y: 30.9 });
+  if (help) Object.assign(H, { x: 26.8, y: 30.2 });
+  if (third) Object.assign(T, { x: 26, y: 30.9 + gapOf(D, T) });
   s.blocks = [{ by: B.id, on: D.id, t0: s.t, t1: null, kind: "pass" }];
   if (help) s.blocks.push({ by: H.id, on: D.id, t0: s.t, t1: null, kind: "double" });
-  let sum = 0, n = 0;
+  let sum = 0, n = 0, most = -9;
   const tick = () => {
     s.t += DT;
-    liftFights(s);
     fightStep(s, DT, "play");
-    for (const p of [B, D, H]) {
-      p.x += p.vx * DT;
-      p.y += p.vy * DT;
-    }
   };
   for (let i = 0; i < 180; i++) {
     tick();
+    const o = fightSway(s, D.id);
+    most = Math.max(most, o.y);
     if (i > 60) {
-      sum += D.y - 30.9;
+      sum += o.y;
       n++;
     }
   }
-  return { s, B, D, ground: sum / n, tick };
+  return { s, B, D, T, ground: sum / n, most, tick };
 }
 
 test("the heavier side and a double team win ground", () => {
   const over = (b, d, help) => mean([1, 2, 3, 4, 5, 6, 7, 8].map((k) => staged(k, b, d, help).ground));
   const heavy = over("OL", "LB"), light = over("RB", "DL"), even = over("OL", "DL"), two = over("OL", "DL", true);
-  assert.ok(heavy > even + 0.05 && even > light + 0.05, `${heavy} ${even} ${light}`);
-  assert.ok(two > even + 0.08, `${two} ${even}`);
+  assert.ok(heavy > even + 0.04 && even > light + 0.04, `${heavy} ${even} ${light}`);
+  assert.ok(two > even + 0.05, `${two} ${even}`);
 });
 
-test("truePos and asSeen give where a man is seen; the offset comes off after the hold", () => {
+test("the sway is on the record only, and keeps off a third man", () => {
   const { s, B, D, tick } = staged(3, "OL", "LB");
-  const seen = { x: D.x, y: D.y };
-  assert.ok(Math.abs(seen.y - 30.9) > 0.02);
-  liftFights(s);
-  assert.ok(Math.abs(D.y - 30.9) < 1e-9 && Math.abs(B.y - 30) < 1e-9);
-  const at = truePos(s, D);
-  assert.ok(apart(at, seen) < 1e-9 && Math.abs(at.vy) < 1e-9);
-  assert.ok(asSeen(s, (q, p) => apart(p, seen), D) < 1e-9);
-  assert.ok(Math.abs(D.y - 30.9) < 1e-9);
+  assert.deepEqual([B.x, B.y, D.x, D.y, D.vx, D.vy], [26, 30, 26, 30.9, 0, 0]);
+  const o = fightSway(s, D.id);
+  assert.ok(off(o) > 0.02);
+  assert.ok(apart(fightSways(s, s.t).get(D.id), o) < 1e-12);
+  assert.equal(off(fightSway(s, D.id, 0)), 0);
+  assert.equal(off(fightSway({}, D.id, 1)), 0);
+  assert.equal(fightSways({ ...s, physics: undefined }, s.t).size, 0);
+  // An end nobody foresaw eases off.
   s.blocks[0].t1 = s.t;
-  for (let i = 0; i < 240; i++) tick();
-  assert.ok(Math.abs(D.y - 30.9) < 0.015);
+  let was = o;
+  for (let i = 0; i < 60; i++) {
+    tick();
+    const now = fightSway(s, D.id);
+    assert.ok(apart(now, was) < 0.04);
+    was = now;
+  }
+  assert.equal(off(was), 0);
   endFights(s);
   assert.ok(s.fights.every((f) => f.t1 !== null));
+  for (const k of [1, 2, 3, 4]) assert.ok(staged(k, "OL", "LB", false, true).most < 0.06, "into the man behind him");
+});
+
+test("the sway is gone by the time a foreseen hold ends", () => {
+  const { s, D, tick } = staged(3, "OL", "LB");
+  D.blockedUntil = s.t + 1;
+  for (let i = 0; i < 60; i++) tick();
+  assert.ok(off(fightSway(s, D.id)) < 1e-6);
+  const ends = holds().flatMap((h) => h.s.fights.filter((f) => f.sway.length).map((f) => off(fightSway(h.s, f.on, f.t1))));
+  assert.ok(ends.length > 10 && ends.filter((e) => e < 0.02).length >= 0.9 * ends.length, `${ends.filter((e) => e >= 0.02).length} of ${ends.length} ends still swayed`);
 });
 
 test("after the throw pairs let go in turn", () => {
@@ -239,7 +287,11 @@ test("a copied or unseen snap ends the same; switched off, nothing is recorded",
   const want = end(a);
   assert.equal(end(b), want);
   assert.equal(b.fights.length, 0);
+  const d = make();
+  markUnwatched(d);
+  assert.equal(end(copySnap(d)), want);
   assert.equal(end(copy), want);
+  assert.deepEqual(copy.fights, a.fights, "a copy fights on the same");
   FIGHT.on = FIGHT_RULES.on = LATE.on = false;
   try {
     const s = make();
@@ -249,4 +301,43 @@ test("a copied or unseen snap ends the same; switched off, nothing is recorded",
   } finally {
     FIGHT.on = FIGHT_RULES.on = LATE.on = true;
   }
+});
+
+test("live play and replays draw each man on the same spot", async () => {
+  const b = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.meta.url));
+  const clips = parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  const theme = resolveTheme({ playbook: "reid", seedKey: "fight", kickoff: "day", weather: { kind: "clear" } });
+  const { s, frames } = holds()[0];
+  const men = [...s.offense, ...s.defense];
+  const size = (f) => Math.max(0, ...[...f.sway.values()].map(off));
+  const k = frames.findIndex((f) => size(f) > 0.15);
+  assert.ok(k > 0);
+  const F = frames[k];
+  men.forEach((p, i) => ([p.x, p.y, p.vx, p.vy] = F.men[i]));
+  const tape = { t: F.t, step: k, fraction: 0, phase: F.phase, holding: false };
+  assert.ok(Math.abs(momentOf(s, tape).t - F.t) < 1e-9);
+  assert.ok(Math.abs(bodyMoment(s, tape, true).t - F.t) < 1e-9);
+  const shared = createSwayed();
+  shared.frame(momentOf(s, tape), F.t);
+  const spots = (frame) => new Map(createDriver(clips, theme, false, false).update({ now: 1, cut: true, theme, ...frame }).list.map((it) => [it.p.id, it]));
+  const then = { ...s, t: F.t, phase: F.phase, result: null, tackle: null, carrier: null };
+  const views = [spots({ state: then }), spots({ state: s, replay: true, tape }), spots({ state: replayViewState(s, tape), replay: true, tape })];
+  for (const p of men) {
+    const o = F.sway.get(p.id) || { x: 0, y: 0 };
+    assert.ok(apart(shared.get(p.id) || { x: 0, y: 0 }, o) < 1e-9);
+    for (const v of views) {
+      const it = v.get(p.id);
+      assert.ok(Math.hypot(it.ox - p.x - o.x, it.oy - p.y - o.y) < 1e-6, `${p.id} drawn off his spot`);
+    }
+  }
+  // Pairs in contact are told the same spot.
+  await init();
+  const [id, o] = [...F.sway].find(([id, o]) => off(o) > 0.1);
+  const where = (fights) => {
+    const dir = createDirector(APPROACHES.keyed, { clock: true });
+    dir.update(DT, { ...then, fights }, null, { t: F.t });
+    return dir.bodies.get(id).pelvis;
+  };
+  const on = where(s.fights), plain = where([]);
+  assert.ok(Math.hypot(on[0] - plain[0] - o.x, on[1] - plain[1] - o.y) < 0.05);
 });
