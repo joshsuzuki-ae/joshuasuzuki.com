@@ -363,7 +363,7 @@ function runnerOf(m) {
   R.into = () => {
     try {
       if (m.grip.on > 0) {
-        const free = pose(R, m, R.dt, R.size, R.share), U = m.catcher && m.catcher.under;
+        const free = pose(R, m, R.dt, R.size, R.share), U = m.deflect && m.deflect.holds ? m.deflect.under : m.catcher && m.catcher.under;
         // The catch lets the free hand go onto the pose beneath, so that
         // pose takes the arm this carry has laid out.
         if (free > 1e-3 && U && U.q) {
@@ -443,7 +443,7 @@ export default function create() {
       if (!on && !G.seen) { R.act = ""; return; }
       if (m.intent.eyes) { resetRun(G); R.act = ""; return; }
       if (cut) reset(R);
-      const hit = !cut && m.owned > 0 && !m.over, C = m.catcher;
+      const hit = !cut && m.owned > 0 && !m.over, C = m.deflect && m.deflect.holds ? m.deflect : m.catcher;
       // A recorded stiff arm out of the catch goes out as the free hand lets go.
       const early = !!C && C.mode === "held" && G.seen && (R.told || R.stiff > 0 || (G.stiffAs === "stiff" && !!G.stiffBy));
       if (on && !hit && carries(m, F) && (!(C && C.mode === "held") || early)) {
@@ -477,7 +477,7 @@ export default function create() {
       const share = kept ? 1 - m.owned : 1;
       if (share <= 1e-3 || (!R.on && hit)) { reset(R); return false; }
       const on = want && !hit;
-      const C = m.catcher;
+      const C = m.deflect && m.deflect.holds ? m.deflect : m.catcher;
       if (C && C.mode === "held" && m.intent.ball.on) {
         // The catch keeps the ball, and its tuck ends in this carry.
         if (!R.on) { R.on = true; R.w = 1; }

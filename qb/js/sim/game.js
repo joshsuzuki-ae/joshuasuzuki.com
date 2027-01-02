@@ -8,6 +8,7 @@ import { COVERAGES, FAMILY_NAMES, leanCoverage } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
+import { awaitCheckKey } from "./check-track.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
@@ -491,6 +492,8 @@ export function replayScenario(scenario) {
 export function startSnap(game, scenario) {
   const s = createSnap(snapSetup(game, scenario));
   s.analysis = scenario.analysis || null;
+  // (A key still being made can land after the snap.)
+  if (!s.analysis || game.mode === "situation") awaitCheckKey(s);
   return s;
 }
 

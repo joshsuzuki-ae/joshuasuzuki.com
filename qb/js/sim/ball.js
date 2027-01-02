@@ -3,6 +3,7 @@ import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos, log, exp } from "./math.js";
 import { createRng } from "./rng.js";
 import { driftShare } from "./play-clock.js";
+import { flightOn, launchBody, flightBody } from "./ball-body.js";
 
 // `time`: flight time as a share of the measured fit (fitTime), every 5 yards
 // from 5 to 60. `vh` is a nominal speed only; ask throwSpeed. `catchZ` is
@@ -318,7 +319,7 @@ export function launch(state, aim, typeKey, opts, rng) {
   };
   hold();
   const feel = throwFeel(state, opts.targetId);
-  const armScale = (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit, state.physics) : setArm(state.knobs, opts.platform, opts.hit, state.physics)) * feelArm(feel, typeKey, dist);
+  const armScale = (opts.pace ? 1 / opts.pace : 1) * (opts.run && opts.run.arm ? runArm(state.knobs, opts.run, opts.hit, state.physics) : setArm(state.knobs, opts.platform, opts.hit, state.physics)) * feelArm(feel, typeKey, dist);
   // A flip (the shovel) leaves from the hip, not over the shoulder.
   const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
   const catchZ = feelZ(feel, typeKey);
@@ -381,6 +382,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     touched: [],
     releaseDef,
   };
+  if (state.solid) launchBody(state, state.ball, opts);
   return state.ball;
 }
 
@@ -601,6 +603,7 @@ function laneContest(state, rng) {
 
 // Could a defender get a hand on the ball as it passes him in flight?
 export function inFlightContest(state, rng) {
+  if (state.solid && flightOn(state) && state.ball.lane) return flightBody(state);
   if (state.physics === 2) return laneContest(state, rng);
   const b = state.ball;
   const s = state.t - b.releaseT;
@@ -677,7 +680,7 @@ const UNDER_INT = 1.6;
 const DEEP_PBU_ADD = 0.15;
 
 // Resolve the catch point. Returns { kind: complete|incomplete|int|pbu, ... }.
-export function resolveCatch(state, rng) {
+export function resolveCatch(state, rng, odds = null) {
   const b = state.ball;
   const P = { x: b.target.x, y: b.target.y };
   if (b.throwaway) return { kind: "incomplete", why: "thrown away" };
@@ -710,7 +713,7 @@ export function resolveCatch(state, rng) {
     if (rec && dr < 1.2 && nearLine && rng.chance(0.55)) return { kind: "complete", ...info, toeTap: true };
     return { kind: "incomplete", why: "out of bounds", ...info };
   }
-  if (state.physics === 2) return measuredCatch(state, rng, info);
+  if (state.physics === 2) return measuredCatch(state, rng, info, odds);
   // A ball that comes down deep is far more often broken up than caught by
   // the man who got there: he's running with the receiver, not set under it.
   const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
@@ -772,7 +775,13 @@ export function resolveCatch(state, rng) {
 
 // resolveCatch on the measured model. The miss is read partly off the aim
 // (meetSpot), and a defender on the ball beside the receiver can still take it.
-function measuredCatch(state, rng, info) {
+// `odds` ({ edge, room, roomFull, roomOut }, catch-body.js) scales what a
+// defender takes and is given `near`, the man who contests it. `room` is
+// yards taken off his distance for picks alone: bodies now keep him that far
+// off a ball the receiver is on, where he used to stand in it. All of it
+// comes off inside `roomFull` yards and none past `roomOut`.
+function measuredCatch(state, rng, info, odds = null) {
+  const edge = odds ? odds.edge : 1;
   const C = CATCH;
   const b = state.ball;
   const { rec, dr, def, dd, P } = info;
@@ -805,13 +814,16 @@ function measuredCatch(state, rng, info) {
   const off = C.wide * w + helpOf(second, air);
   const at = Math.max(0, dd - off);
   de = Math.max(0, de - off);
-  if (def && at < C.first && (at + C.firstBy < Math.max(own, miss * mix(C.firstOff, C.deepFirstOff)) || own > 1.7)) {
-    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - at), 0, 0.85) * intShare * C.firstInt;
-    const pInt = baseInt * catchVisibility(b, def);
+  const pat = odds && odds.room > 0 ? Math.max(0, at - odds.room * clamp((odds.roomOut - at) / (odds.roomOut - odds.roomFull), 0, 1)) : at;
+  const firstAt = (e) => !!def && e < C.first && (e + C.firstBy < Math.max(own, miss * mix(C.firstOff, C.deepFirstOff)) || own > 1.7);
+  const firstInt = (e) => clamp((0.22 + def.attrs.hands * 0.4) * (faces(def) ? 1 : 0.55) * hawk * (1.3 - e), 0, 0.85) * intShare * C.firstInt;
+  if (firstAt(at)) {
+    const baseInt = firstInt(at);
+    const pInt = (pat < at ? firstInt(pat) : baseInt) * catchVisibility(b, def);
     const r = rng.next();
     if (r < pInt) return { kind: "int", ...info };
     if (r < baseInt + 0.55 + DEEP_PBU_ADD * deep) return { kind: "pbu", ...info };
-  }
+  } else if (pat < at && firstAt(pat) && rng.chance(firstInt(pat) * catchVisibility(b, def))) return { kind: "int", ...info };
   if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
   if (!rec || dr > 1.75) return { kind: "incomplete", why: b.target.y > (rec ? rec.y : 0) ? "overthrown" : "uncatchable", ...info };
   let p = rec.attrs.hands + 0.12;
@@ -822,20 +834,22 @@ function measuredCatch(state, rng, info) {
   const span = mix(C.contest, C.deepContest);
   const pickAt = mix(C.pickAt, C.deepPickAt);
   const contested = !!near && de < span;
+  if (odds && near) odds.near = near;
   if (contested) {
     const floor = C.floor + (C.deepFloor - C.floor) * deep;
     p *= floor + (1 - floor) * clamp(de / span, 0, 1);
-    if (def && at < pickAt) {
+    if (odds) p *= Math.max(0, 1 - (edge - 1) * (1 - floor) * (1 - clamp(de / span, 0, 1)));
+    if (def && pat < pickAt) {
       // Between the ball and the passer, he sees it first.
       const front = len > 1e-6 && ((def.x - P.x) * (b.from.x - P.x) + (def.y - P.y) * (b.from.y - P.y)) / len > 0;
-      const baseInt = mix(C.pick, C.deepPick) * hawk * (1 - at / pickAt) * intShare * (front ? C.pickFront : 1) * (faces(def) ? 1 : 0.55);
+      const baseInt = mix(C.pick, C.deepPick) * hawk * (1 - pat / pickAt) * intShare * (front ? C.pickFront : 1) * (faces(def) ? 1 : 0.55);
       if (rng.chance(baseInt)) return { kind: catchVisibility(b, def) >= 1 ? "int" : "pbu", ...info };
     }
-    if (rng.chance((C.pbu + C.deepPbu * deep) * C.contest * (1 - de / span))) return { kind: "pbu", ...info };
+    if (rng.chance((C.pbu + C.deepPbu * deep) * C.contest * (1 - de / span) * edge)) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < C.hotT && miss > 0.5) p *= C.hot;
   p = clamp(p, 0.05, 0.97);
-  const tight = near ? tightCost(de, air) : 0;
+  const tight = near ? tightCost(de, air) * edge : 0;
   if (tight > 0) {
     // One roll, so only the catches this takes change.
     const roll = rng.next();

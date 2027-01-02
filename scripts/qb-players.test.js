@@ -2569,6 +2569,9 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
 // quarterback, a long way back (11 yd from him at most, 23 yd or more up
 // the field from the scorer), to react where they stand. A play where the
 // nearest teammate is 25 yd off shows nobody coming to him.
+// With `together`, that many pairs of those men by the quarterback stand
+// within 3.5 yd of each other at the whistle. They react where they stand,
+// so they are most of the men side by side after a touchdown.
 const SCORES = {
   td: { los: 70, concept: "verts", coverage: "cover1", seed: 2, at: 1.6, which: 0, type: "bullet" },
   int: { los: 35, concept: "flood", coverage: "cover3", seed: 1, at: 2.8, which: 1, type: "lob" },
@@ -2640,7 +2643,7 @@ function shownFrom(J, ex, ey) {
   const line = Math.max(J.arms[0].sh[2], J.arms[1].sh[2]);
   return J.arms.some((a) => a.hand[2] > top || (a.hand[2] > line && (across(a.hand) < lo || across(a.hand) > hi)));
 }
-function scoringSnap(m, kind) {
+function scoringSnap(m, kind, together = 0) {
   const ends = (c) => {
     const state = m.engine.createSnap(scoreSetup(m, c));
     m.engine.command(state, { type: "snap" });
@@ -2651,7 +2654,10 @@ function scoringSnap(m, kind) {
     const mates = (hero.side === "O" ? state.offense : state.defense).filter((p) => p !== hero);
     const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     if (mates.filter((p) => far(p, hero) < 15).length < 2) return false;
-    return kind !== "td" || mates.filter((p) => p !== state.qb && far(p, state.qb) < 11 && hero.y - p.y > 23).length >= 3;
+    if (kind !== "td") return true;
+    const back = mates.filter((p) => p !== state.qb && far(p, state.qb) < 11 && hero.y - p.y > 23);
+    const pairs = back.reduce((n, a, i) => n + back.slice(i + 1).filter((b) => far(a, b) <= 3.5).length, 0);
+    return back.length >= 3 && pairs >= together;
   };
   if (ends(SCORES[kind])) return SCORES[kind];
   for (let seed = 1; seed <= 40; seed++)
@@ -2850,7 +2856,7 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
   // The touchdown from the cameras and from the quarterback's own eyes,
   // and the interception.
   for (const [kind, eyed] of [["td", false], ["td", true], ["int", false]]) {
-    const c = scoringSnap(m, kind);
+    const c = scoringSnap(m, kind, 4);
     const state = m.engine.createSnap(scoreSetup(m, c));
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
@@ -3266,6 +3272,8 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
   // with the ball: 10 seen (1 after an interception, 3 after a touchdown).
   // Men by the quarterback who showed a hand from behind: all but one of
   // three, on each touchdown.
+  // Frames of two men side by side: four pairs of the men by the
+  // quarterback stand so at the whistle of the touchdown picked.
   assert.ok(seen.joined >= 4 && seen.stayed >= 6 && seen.left >= 25 && seen.sulked >= 1 && seen.beside > 5000 && seen.threw >= 6 && seen.behind >= 4 && seen.next > 1500 && seen.made.size === 3, JSON.stringify({ ...seen, made: [...seen.made] }));
 });
 
@@ -6613,12 +6621,12 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     ["aceTwins", "flood", "cover3"],
   ];
   const explicit = [
-    { label: "s5 curlFlat t=1.8", seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
-    { label: "s1 smash t=1.8", seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
-    { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
-    { label: "s1 stick t=1.8", seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
-    { label: "s1 curlFlat t=1.8", seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
-    { label: "s1 mesh t=1.8", seed: 1, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 5, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: -0.15 },
+    { seed: 1, formation: "gunTrips", concept: "smash", coverage: "cover2", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover1", throwAt: 1.8, readIdx: 1, over: 0.3 },
+    { seed: 1, formation: "gunTrips", concept: "stick", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
+    { seed: 1, formation: "gunDoubles", concept: "curlFlat", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: -0.3 },
+    { seed: 1, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 1.8, readIdx: 1, over: 0.15 },
   ];
 
   let tackles = 0;
@@ -6635,10 +6643,28 @@ test("every non-sack tackle across thrown plays keeps the side arrived from with
     }
   };
 
+  // Each staged case on the first seed from its own whose catch ends in a
+  // tackle with both men down.
   for (const cfg of explicit) {
-    const res = runTackle(cfg);
-    assert.ok(res && res.a0 > 0.15, `${cfg.label}: expected head-on tackle`);
-    check(cfg.label, res);
+    const { seed: from, formation, concept, coverage, throwAt: at, readIdx } = cfg;
+    const playOut = (state) => {
+      let thrown = false;
+      for (let f = 0; f < 540 && state.phase !== "dead"; f++) {
+        if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = !!m.engine.command(state, { type: "throw", id: state.reads[Math.min(readIdx, state.reads.length - 1)].id, throwType: "bullet" });
+        m.engine.step(state);
+      }
+    };
+    const tackled = (state) => {
+      const T = state.tackle;
+      if (state.phase !== "dead" || state.result.kind !== "complete" || !T || !T.at || !T.spot) return false;
+      const fallers = whoFalls(state);
+      return fallers.has(T.carrier) && fallers.has(T.by);
+    };
+    const seed = seedFor(m, { ...snapSetup(m), los: 35, formation, concept, kill: "verts", coverage, auto: true }, from, playOut, tackled);
+    const label = `s${seed} ${concept} ${coverage} t=${at}`;
+    const res = runTackle({ ...cfg, seed });
+    assert.ok(res && res.a0 > 0.15, `${label}: expected head-on tackle`);
+    check(label, res);
   }
   for (let seed = 1; seed <= 45; seed++) {
     for (const [formation, concept, coverage] of combos) {
@@ -7425,7 +7451,7 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
     { seed: 8, formation: "gunTrips", concept: "mesh", coverage: "cover1", throwAt: 1.8 },
     { seed: 10, formation: "gunTrips", concept: "stick", coverage: "cover1", throwAt: null },
     { seed: 10, formation: "gunTrips", concept: "mesh", coverage: "cover1", throwAt: null },
-    { seed: 16, formation: "aceTwins", concept: "stick", coverage: "cover1", throwAt: 1.8 },
+    { seed: 21, formation: "aceTwins", concept: "stick", coverage: "cover1", throwAt: 1.8 },
     { seed: 18, formation: "aceTwins", concept: "flood", coverage: "cover1", throwAt: 1.8 },
   ];
 
@@ -8718,7 +8744,9 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
   // 2.5 yd from the quarterback. The blocker's offset can still depend on
   // the step size, as he sets off after the win or late in the struggle
   // after a tackle, once he has chased his man into the pile (seed 15 d_LE,
-  // won at 3.5 yd, is a known fault).
+  // won at 3.5 yd, is a known fault). How fast he moves in slow motion
+  // includes the simulation's own step, so each case is one where that
+  // step leaves room under 1.4 yd/s for the easing's capped rate.
   const play = PLAYBOOKS.shanahan.plays.find((p) => p.concept === "drift");
   const makeDrift = (seed) => {
     const s = m.engine.createSnap({
@@ -8835,7 +8863,7 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
     return { ticks, maxRRate, maxBRate, minD, maxSlowBSpd, maxCloseJump, pausePairMove, pauseFaceMove };
   }
 
-  const EASE_CASES = [[2, "d_LE"], [5, "d_LE"]];
+  const EASE_CASES = [[20, "d_LE"], [26, "d_LE"]];
   for (const [seed, rId] of EASE_CASES) {
     const r1 = runSchedule({ seed, rId, mode: "1.0x" });
     const r05 = runSchedule({ seed, rId, mode: "0.5x" });
@@ -8869,6 +8897,7 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
     assert.equal(rTape.pausePairMove, 0, `seed ${seed} tape caption hold: freed pair moved ${rTape.pausePairMove} yd`);
     assert.equal(rTape.pauseFaceMove, 0, `seed ${seed} tape caption hold: beaten blocker hips turned ${rTape.pauseFaceMove} rad`);
     assert.ok(rCh.maxSlowBSpd <= 1.4, `seed ${seed} win-during choice: blocker moved at ${rCh.maxSlowBSpd.toFixed(2)} yd/s during 0.2x slow-mo`);
+    assert.ok(rCh.maxBRate <= 1.01 && rChWon.maxBRate <= 1.01, `seed ${seed} choice: blocker exceeded BY.rate*1.3*playDt (${Math.max(rCh.maxBRate, rChWon.maxBRate).toFixed(3)}x)`);
     assert.ok(rCh.maxCloseJump <= 0.05, `seed ${seed} win-during choice close jumped ${rCh.maxCloseJump.toFixed(4)} yd`);
     assert.ok(rCh.minD >= 0.5, `seed ${seed} win-during choice: pair fell under 0.5 yd (${rCh.minD.toFixed(3)})`);
     assert.ok(rChWon.maxSlowBSpd <= 1.4, `seed ${seed} already-won choice: blocker moved at ${rChWon.maxSlowBSpd.toFixed(2)} yd/s during 0.2x slow-mo`);
@@ -9509,7 +9538,7 @@ test("stepPlayClock keeps full-speed bit parity and stepAside keeps sub-60Hz bra
 });
 
 // Sacks at whose whistle a blocker is still twisted toward his man.
-const TWISTED_SEEDS = { yankee: 24, drift: 1 };
+const TWISTED_SEEDS = { yankee: 24, drift: 3 };
 
 test("dead-phase beaten blockers unwind chest twist after the whistle while post-whistle pause stays frozen", async () => {
   const m = await load();

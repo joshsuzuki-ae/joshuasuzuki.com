@@ -3,10 +3,12 @@ import { createTarget, resetTarget, setPair } from "./legacy-pose.js";
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { asPlayed } from "./screen-picture.js";
 import { DT } from "../sim/engine.js";
+import { looseTouch, looseBall } from "./solid-loose.js";
 import { meshOnTape } from "./tape-mesh.js";
 import { jetLaneOn, jetLane } from "./jet-lane.js";
 import { fakeLaneOn, fakeLane, spareSide } from "./laid-lane.js";
 import { ownSide, keepSide, sideShare } from "./own-side.js";
+import { createGuard, follow, solidDrawn } from "./solid-drawn.js";
 import { turnOver } from "./turn-over.js";
 import { turnBrake } from "./get-off.js";
 import { downhill, beforeHandoff } from "./handoff-time.js";
@@ -867,6 +869,8 @@ export const RELEASE = 0.1;
 export const releaseLag = (ball) => Math.min(RELEASE, 0.25 * (ball.T || 0));
 // `el` seconds after the simulation's release, how far along its flight the
 // ball is drawn (seconds of the simulation's arc); 0 while it is in his hand.
+// (The new renderer keeps another clock on solid snaps: flownAt in
+// solid-loose.js.)
 export function drawnFlight(ball, el) {
   const lag = releaseLag(ball);
   if (!ball.T || el <= lag) return 0;
@@ -2819,6 +2823,8 @@ export function deadBall(state, since = 0) {
   o.z = Math.max(REST, b.z || 0);
   o.tumble = 0;
   o.loose = false;
+  const touch = looseTouch(state, b);
+  if (touch) return looseBall(state, touch, since, o);
   if (!b.T || !b.from || !b.target) return o;
   const touched = !!(state.result && OFF_A_HAND[state.result.why]);
   const keep = touched ? 0.1 : 0.7;
@@ -4062,7 +4068,7 @@ export function createCatchEase() {
 const lies = (it) => it.p.down > 0 && !(it.pose && it.pose.beaten);
 const freedOf = (it) => (it.pose && it.pose.freed) || null;
 const yields = (it, to) => (freedOf(it) && to.p.pos !== "QB" && !freedOf(to) ? freedOf(it).yields : 1);
-export function separate(list, scale = 1) {
+export function separate(list, scale = 1, only = null) {
   for (let i = 0; i < list.length; i++) list[i].parted = null;
   // No two men further apart than this touch.
   const widest = Math.max(0.45 + 0.45, BY.brush) * scale, beyond = widest * widest;
@@ -4081,7 +4087,7 @@ export function separate(list, scale = 1) {
         // men stand.)
         const by = freedOf(a) && freedOf(a).beat === b.p.id ? a : freedOf(b) && freedOf(b).beat === a.p.id ? b : null;
         const min = (by && freedOf(by).by ? BY.brush : bodiesApart(a.p, b.p)) * scale;
-        if (d2 >= min * min) continue;
+        if (d2 >= min * min || (only && !only(a, b))) continue;
         const d = Math.sqrt(d2);
         // Two players on exactly the same spot part across the field.
         const ux = d > 1e-3 ? dx / d : 1;
@@ -4274,7 +4280,9 @@ export function stepPlayClock(prev, { t, lead = 0, phase = null, offense = null,
   return step;
 }
 
-export function createApart() {
+const NO_OFF = new Map();
+export function createApart(posed = false) {
+  const guard = createGuard(posed);
   const off = new Map();
   const drawn = new Map();
   const glides = new Map();
@@ -4305,7 +4313,8 @@ export function createApart() {
       // so plays without a freed rusher follow the exact baseline path.
       let freePairs = null;
       let pairOfBlocker = null;
-      if (apart) {
+      const sheds = guard.sheds;
+      if (apart && sheds) {
         for (const it of list) {
           if (it.p.rush && it.p.rush.phase === "free" && it.pose && (it.pose.freed || it.pose.airFree)) {
             if (!freePairs) {
@@ -4324,21 +4333,25 @@ export function createApart() {
         }
       }
       let roomFor = null;
+      const guarded = apart && guard.on;
       if (apart) {
         // (A rusher going by the man he has beaten is drawn to one side of
         // where he is put, before anyone is eased off anyone. BY.)
-        for (const it of list) {
+        if (sheds) for (const it of list) {
           const to = it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.gives);
           if (to) [it.x, it.y] = [it.x + to[0] * scale, it.y + to[1] * scale];
         }
         // A freely scrambled quarterback stays where he is.
         for (const it of list) if (it.pose && it.pose.room) { roomFor = it; break; }
+        const only = guarded ? guard.kept : null;
+        if (guarded) guard.begin(list);
         if (roomFor) {
           const was = roomFor.fixed;
           roomFor.fixed = true;
-          separate(list, scale);
+          separate(list, scale, only);
           roomFor.fixed = was;
-        } else separate(list, scale);
+        } else separate(list, scale, only);
+        if (guarded) guard.space(scale, cut ? NO_OFF : off);
       }
       const prevOff = freePairs ? new Map() : null;
       const partnerOf = freePairs ? new Map() : null;
@@ -4366,9 +4379,9 @@ export function createApart() {
         const wx = it.x - it.ox;
         const wy = it.y - it.oy;
         // (The two of them move as fast as a man steps to one side.)
-        const liveFreed = (it.pose && it.pose.freed) || null;
+        const liveFreed = (sheds && it.pose && it.pose.freed) || null;
         const steps = (liveFreed && liveFreed.by) || null;
-        const going = !!(steps || (it.pose && it.pose.beaten));
+        const going = !!(steps || (sheds && it.pose && it.pose.beaten));
         const eDt = pDt;
         if (!cut && o && eDt <= 0) {
           if (it.glide) it.glide = null;
@@ -4480,6 +4493,8 @@ export function createApart() {
             }
           }
           if (liveFreed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && hypot2(g[0], g[1]) <= STEPS_ASIDE[1] * eDt + 1e-6) [o[0], o[1]] = [0, 0];
+        } else if (guarded && !freeR && !liveFreed && guard.eases(it)) {
+          follow(o, moved.get(it.p.id), wx, wy, eDt, scale);
         } else {
           const far = hypot2(wx - o[0], wy - o[1]);
           const k = far > most ? most / far : 1;
@@ -5646,6 +5661,7 @@ export function createApart() {
           }
         }
       }
+      if (guarded) { guard.steady(list, scale, pDt, cut); guard.end(); roomFor = null; }
       // His own men make room for him at once.
       if (roomFor) (room ||= createFreeRoom()).update(list, roomFor, scale, pDt, cut, true);
       else if (room) room.settle(list, scale, pDt, cut || !apart);
@@ -5682,11 +5698,14 @@ export function createApart() {
     // How far he was drawn eased off where he is put on the last frame
     // ([dx, dy]), if he was drawn.
     get: (id) => drawn.get(id) || off.get(id),
+    // The play being drawn (solid-drawn.js).
+    frame: guard.frame,
     // How fast that was going ([x, y] yards a second), for a blocker
     // stepping aside: createAfter has him slow from it.
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,
     reset() {
       if (room) room.reset();
+      guard.reset();
       off.clear();
       drawn.clear();
       glides.clear();
@@ -5836,7 +5855,7 @@ export function createRoundQb() {
     update(list, state, { scale = 1, dt = 0, lead = 0, cut = false, eyes } = {}) {
       const q = state.qb;
       forget();
-      if (!q || state.phase === "presnap" || meshing(state.drop) || !state.qbStart) {
+      if (!q || state.phase === "presnap" || meshing(state.drop) || !state.qbStart || solidDrawn(state)) {
         lanes.clear();
         return;
       }

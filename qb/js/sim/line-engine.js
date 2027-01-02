@@ -13,6 +13,9 @@ import { clamp } from "./geom.js";
 import { hypot, sin } from "./math.js";
 import { createRng } from "./rng.js";
 import { steer } from "./players.js";
+import { plainHip, offHip } from "./solid-fight.js";
+import { afterThrowMan } from "./line-late.js";
+import { backPace } from "./carry-lanes.js";
 
 export const LINE = {
   off: [0.03, 0.1], // seconds before a lineman moves
@@ -65,6 +68,18 @@ export const LINE = {
     // the room each man of a pair leaves him there.
     laneLegal: 0.5, cross: 1.0, crossLegal: 0.9, crossOn: 0.5, room: 1.2, aside: 2.8, asideAcc: 12, crowd: 1.05 },
   room: 1.0, // yards a pair keeps off the faking back
+};
+
+// With solid bodies.
+export const LINE_SOLID = {
+  on: true,
+  down: true, // a hold ends when its man goes down after the catch
+  // On a quick screen a lineman whose man is beyond the waiting screen man
+  // beside him steps up before he goes across.
+  round: true,
+  roundNear: 1.5, // yards across within which the screen man is in his way
+  roundKeep: 0.2, // share of the step across he keeps while that man is level
+  roundUp: 0.6, // yards ahead he aims meanwhile
 };
 
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
@@ -374,6 +389,28 @@ export function lineFoe(state, d, dt) {
   return true;
 }
 
+// The extra wear a held block takes late on these snaps, or null.
+const WEAR = { line: false, more: 0, from: 0 };
+export function lineWear(state, r) {
+  const F = state.rpoRun && state.rpoRun.front;
+  if (F) {
+    const f = foeOf(F, r.id);
+    if (!f || f.by !== r.rush.blockerId) return null;
+    WEAR.line = true;
+    WEAR.more = LINE.wear;
+    WEAR.from = LINE.late;
+    return WEAR;
+  }
+  const rs = r.rush;
+  if (state.screen && quickOn(state) && !rs.crash && !rs.loop && !state.free && onLine(state.byId[rs.blockerId])) {
+    WEAR.line = false;
+    WEAR.more = QUICK.wear;
+    WEAR.from = Math.max(QUICK.until, QUICK.wearFrom);
+    return WEAR;
+  }
+  return null;
+}
+
 // Seconds a block is kept once the ball is out.
 function keepFor(state, F, o, d) {
   const S = LINE.shovel;
@@ -408,6 +445,18 @@ export function lineCaught(state, caught) {
   }
 }
 
+// A rusher who goes down while still held after the catch is out of the block.
+export function lineDown(state, d) {
+  const rs = d.rush;
+  if (!LINE_SOLID.on || !LINE_SOLID.down || state.solid !== 1 || !rs || rs.keepTo === undefined || rs.phase !== "engaged") return;
+  const F = state.rpoRun.front;
+  const f = foeOf(F, d.id);
+  const o = f && manOf(F, f.by);
+  if (!o || o.on !== f.id || o.rec < 0) return;
+  drop(state, F, f, false);
+  for (const m of F.men) if (m.rec < 0) state.byId[m.id].faceTarget = null;
+}
+
 // One step of a rusher still held after the catch. False once he is off.
 export function lineAfter(state, d, c, dt) {
   const rs = d.rush;
@@ -429,7 +478,7 @@ export function lineAfter(state, d, c, dt) {
     const up = Math.max(c.vy, 3);
     const x1 = c.x + (c.vx * clamp((b.y - c.y) / up, 0, 0.6));
     const x2 = c.x + (c.vx * clamp((d.y - c.y) / up, 0, 0.8));
-    const a = c.y > d.y + 0.8 ? 0 : aside(state, F, f, d, x1, x2);
+    const a = c.y > d.y + 0.8 ? 0 : aside(state, F, f, d, x1, x2, f.turned ? backPace(f, d, LINE.shovel.aside) : LINE.shovel.aside);
     f.going = Math.abs(a);
     ease(d, a, a ? 0.4 : 0.2, LINE.shovel.asideAcc, dt);
   } else ease(d, ((c.x - d.x) / g) * v, ((c.y - d.y) / g) * v, 8, dt);
@@ -495,6 +544,7 @@ export function lineMan(state, b, dt) {
   if ((state.phase !== "live" && state.phase !== "air") || !b.block || b.screenBlock) return false;
   const m = manOf(F, b.id);
   if (!m) return false;
+  if (state.lateHolds && afterThrowMan(state, b, dt)) return true;
   const t = state.t;
   const S = LINE.shovel;
   const shovel = F.lane !== null;
@@ -534,7 +584,13 @@ export function lineMan(state, b, dt) {
     if (paired) wx = (Math.sign(b.x - mate.x) || 1) * 0.6;
     const wl = hypot(wx, 1);
     wx /= wl;
-    const wy = -1 / wl;
+    let wy = -1 / wl;
+    const hip = !paired && m.rec >= 0 ? plainHip(state, rs) : 0;
+    if (hip > 0) {
+      offHip(rs, wx, wy, hip, W);
+      wx = W.x;
+      wy = W.y;
+    }
     if (m.rec < 0) {
       const g = dist(b, d);
       if (second && g < LINE.meet && rs.phase === "engaged") engage(state, F, m, f);
@@ -760,13 +816,24 @@ export function quickBlock(state, b, r, dt) {
         tx = r.x + (state.qb.x - r.x) * u;
       }
       ty = Math.max(ty, home.y - QUICK.set - 0.4);
+      const man = LINE_SOLID.on && LINE_SOLID.round && state.solid === 1 ? state.byId[state.screen.targetId] : null;
+      if (man && man !== b) {
+        const ox = man.x - b.x;
+        const oy = man.y - b.y;
+        if (Math.abs(ox) < LINE_SOLID.roundNear && oy < 0.3 && oy > -0.9 && (tx - b.x) * ox > 0) {
+          const level = clamp((0.9 + oy) * 2.5, 0, 1) * clamp((LINE_SOLID.roundNear - Math.abs(ox)) * 5, 0, 1);
+          tx = b.x + (tx - b.x) * (1 - (1 - LINE_SOLID.roundKeep) * level);
+          ty = Math.max(ty, Math.min(Math.max(home.y + 0.5, state.los - 0.2), b.y + LINE_SOLID.roundUp * level));
+        }
+      }
       go(b, tx, ty, g > 2.5 ? QUICK.fireFar : QUICK.fire, dt, g > 3 ? 0.3 : 1, QUICK.acc);
       return true;
     }
     if (rs.phase === "engaged" && state.phase === "live") {
       b.squared = true;
       face(b, r.x, r.y);
-      hold(b, r, w, 4, 13, dt);
+      const hip = plainHip(state, rs);
+      hold(b, r, hip > 0 ? offHip(rs, w.x, w.y, hip, w) : w, 4, 13, dt);
       return true;
     }
     return false;

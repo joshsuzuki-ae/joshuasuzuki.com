@@ -1,4 +1,4 @@
-import { newKey, watchSeed, studySnap, sameSack, scanOnly } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanSnap, scanStep, scanDone, scannedSack, scanOnly } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -7,6 +7,7 @@ import { hypot } from "./math.js";
 import { KEY_CLOCK, windupOf, flightAndCarry } from "./key-clock.js";
 import { SOUND_SHARE, SOUND_INT, isTrap, LEAD } from "./read-ladder.js";
 import { leadTrace, traceLead, leadOf, leadJudged } from "./key-lead.js";
+import { touchedInLane, steadyLanes, clearAnswer, laneScan } from "./lane-read.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -179,8 +180,9 @@ function tellMoments(setup) {
 }
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
-function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
-  const s = freshSnap(setup, {}, snapAt, true, lag, tick);
+function sackTime(setup, snapAt, horizon, lag = 0, tick = 0, seen = null) {
+  const s = sackSnap(horizon, () => freshSnap(setup, {}, snapAt, true, lag, tick));
+  if (seen) seen.inMotion = jetSnapped(s);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
   return sameSack(s, horizon, () => {
     while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
@@ -248,6 +250,8 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, lef
   let outs = 0;
   let span = 0;
   let guess = null;
+  let touched = 0;
+  let early = false; // the first throw was touched on the way: a later one says where it comes down
   const out = {};
   // Throws share the snap up to the first step the loop below acts on: keep `acts` in step with it.
   const acts = (q) => (setup.auto ? q.phase === "live" && q.t >= t : q.t >= t - KEY_CLOCK.look);
@@ -279,12 +283,19 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, lef
       step(s);
       // Where the ball was put and how tight it was there when it came
       // down: the same on every variant (the dice only move the ball).
+      const cut = inAir && s.phase !== "air" && touchedInLane(s);
+      if (cut) touched++;
+      if (early && inAir && s.phase !== "air" && !cut) {
+        out.window = s.catchWindow ?? windowAround(s, s.ball.aim);
+        early = false;
+      }
       if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
         out.air = s.ball.aim.y - s.los;
         out.window = s.catchWindow ?? windowAround(s, s.ball.aim);
         out.route = s.byId[id].route ? s.byId[id].route.key : null;
         if (s.physics === 2 && s.throwInfo) guess = s.throwInfo.t - t + flightAndCarry(s.throwInfo.type, s.throwInfo.dist);
-        if (left && s.throwInfo) Object.assign(left, { release: s.throwInfo.t, dist: s.throwInfo.dist, flight: s.t - s.throwInfo.t });
+        if (left && s.throwInfo) Object.assign(left, { release: s.throwInfo.t, dist: s.throwInfo.dist, flight: cut ? s.ball.T : s.t - s.throwInfo.t });
+        early = cut;
       }
     }
     if (s.throwInfo) outs++;
@@ -302,6 +313,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, lef
   const n = variants;
   // Seconds from the press to the whistle when it's caught, for the clock.
   if (guess !== null) out.span = Math.round((comp ? span / comp : guess) * 100) / 100;
+  if (touched) out.touched = touched / n;
   out.out = outs / n;
   out.type = type;
   out.comp = comp / n;
@@ -321,7 +333,7 @@ export function analyzeSnap(setup, opts = {}) {
   // the first the game allows).
   const snapAt = opts.snapAt === undefined ? SNAP_AT_CLOCK : opts.snapAt;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = freshSnap(setup, {}, snapAt, true);
+  const scan = scanSnap(() => freshSnap(setup, {}, snapAt, true), opts.sackT === undefined, variants > 1 ? setup : null, snapAt, freshSnap);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -336,34 +348,47 @@ export function analyzeSnap(setup, opts = {}) {
   let sackT = Infinity;
   let tick = 0;
   const wanted = scanOnly(scan, routeReady);
+  // Lanes are read only as far as a moment can be chosen (`last`, below).
+  const unbounded = scan.drop.shovel || scan.drop.ride || scan.screen || scan.reads.some((rd) => scan.byId[rd.id] && scan.byId[rd.id].route && scan.byId[rd.id].route.key === "screen");
+  const kept = new Set(scan.reads.map((rd) => rd.id));
+  const glance = laneScan(unbounded ? Infinity : Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH)) + scan.knobs.rhythmWidth + wind + 0.15, (r) => kept.has(r.id) && routeReady(r));
   const trace = leadTrace(scan);
   const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
-    step(scan);
+    scanStep(scan);
     if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
     }
     if (trace && scan.t >= traceFrom) traceLead(trace, scan);
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
-      for (const s of readSnapshot(scan, wanted)) {
+      for (const s of readSnapshot(scan, wanted, glance)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
-        curves.get(s.id).push({ t: scan.t - wind, open: s.open, depth: s.depth });
+        const c = { t: scan.t - wind, open: s.open, depth: s.depth };
+        if (s.look !== undefined) Object.assign(c, { look: s.look, risk: s.risk, held: !!s.held });
+        curves.get(s.id).push(c);
       }
     }
   }
+  scanDone(scan);
+  // (The first of these snaps also answers snapsInMotion.)
+  const seen = { inMotion: null };
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
-    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
+    scannedSack(scan, horizon, sackT);
+    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon, 0, 0, at === null ? seen : null));
     // A press lands on any frame: the first chance and the early count a frame
     // or two either side too (a blitz can get home on one and not the next).
     for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
   }
   const reads = [];
+  // (How open he looks is what makes a trap: a man sitting in the lane is
+  // the trap itself, so that keeps the picture without the lane.)
+  const lookOf = (c) => (c.look !== undefined ? c.look : c.open);
   for (const rd of scan.reads) {
-    const curve = curves.get(rd.id) || [];
+    const curve = steadyLanes(curves.get(rd.id) || []);
     let best = null;
     // On an RPO he throws before the mesh or the ball rides to the back. On
     // the shovel option he presses during the ride and the flip comes at
@@ -395,7 +420,7 @@ export function analyzeSnap(setup, opts = {}) {
     }
     if (!best) continue;
     // The shovel's moment is the press during the ride; the engine flips it later.
-    const read = { id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open };
+    const read = { id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: lookOf(best) };
     // A read is thrown on its rhythm beat or one hitch later: the later beat
     // is studied too (step 2), with no timing cost, if he can still get the
     // ball out there.
@@ -403,7 +428,7 @@ export function analyzeSnap(setup, opts = {}) {
     // (Inside the scan, which is where the rush is timed.)
     if (!flip && hitch < Math.min(sackT - margin, before, horizon - margin) && hitch <= last) {
       const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
-      read.hitch = { t: hitch, open: at.open };
+      read.hitch = { t: hitch, open: lookOf(at) };
     }
     reads.push(read);
   }
@@ -416,7 +441,7 @@ export function analyzeSnap(setup, opts = {}) {
     const beat = study(setup, rd.id, rd.idealT, variants, snapAt, 0, left);
     if (left && left.release !== undefined) lefts.set(rd.id, left);
     const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
-    const later = hitch && hitch.value > beat.value;
+    const later = hitch && (hitch.value > beat.value ? clearAnswer(hitch, [beat]) === hitch : clearAnswer(beat, [hitch]) === hitch);
     const take = later ? hitch : beat;
     const leave = later ? beat : hitch;
     if (leave) rd.other = { t: later ? rd.idealT : rd.hitch.t, open: later ? rd.openAtIdeal : rd.hitch.open, ...leave, beat: later ? "rhythm" : "hitch" };
@@ -442,6 +467,8 @@ export function analyzeSnap(setup, opts = {}) {
     rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
     for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) rd[k] = again[k];
     if (again.span !== undefined && again.comp > 0) rd.span = again.span;
+    if (again.touched !== undefined) rd.touched = again.touched;
+    else delete rd.touched;
   };
   let beaten = false;
   if (best) {
@@ -549,11 +576,11 @@ export function analyzeSnap(setup, opts = {}) {
   // Snapped the moment the game first allows, a man still in jet motion runs
   // the flat (engine.js snap): that snap has its own key, which the engine
   // takes when the ball is snapped that way (engine.js keyAtSnap).
-  if (!opts.inMotion && snapsInMotion(setup)) key.inMotion = analyzeSnap(setup, { ...opts, snapAt: null, inMotion: true, sackT });
+  if (!opts.inMotion && (seen.inMotion ?? snapsInMotion(setup))) key.inMotion = analyzeSnap(setup, { ...opts, snapAt: null, inMotion: true, sackT });
   return key;
 }
 
 function snapsInMotion(setup) {
-  const s = freshSnap(setup, {}, null, true);
-  return s.offense.some((p) => p.jetSnap);
+  return jetSnapped(freshSnap(setup, {}, null, true));
 }
+const jetSnapped = (s) => s.offense.some((p) => p.jetSnap);

@@ -121,6 +121,7 @@ export const GRADE_LINES = [
   ["too-early", (f) => f.thrown && /^Thrown (to \S+ )?before he was on time/.test(f.why) && f.v < 0, "You threw too early. Give your receiver more time."],
   ["too-early-even", (f) => f.thrown && /^Thrown (to \S+ )?before he was on time/.test(f.why) && f.v === 0, "You threw early. A throw that early can't earn more than 0."],
   ["early", (f) => f.thrown && /^Early( to \S+)?:/.test(f.why) && f.v < 0, "You threw a little early. Wait a moment longer."],
+  ["late-closed", (f) => f.thrown && /^Late[.,]/.test(f.why) && /A defender had already closed on the back/.test(f.why) && f.v < 0, "You threw late, after a defender had closed on your back."],
   ["late-worse", (f) => f.thrown && /^Late[.,]/.test(f.why) && /was the better read/.test(f.why) && f.v < 0, "You threw late, and another receiver was the better choice."],
   ["late", (f) => f.thrown && /^Late( to \S+)?[.,:]/.test(f.why) && f.v < 0, "You threw late. Let it go a little sooner."],
   ["call-missed", (f) => f.thrown && /^Missed the call at the line/.test(f.why) && f.v < 0, "This play needed a blocking change before the snap."],

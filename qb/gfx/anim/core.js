@@ -20,6 +20,7 @@ import { routeBreak, createBreakHint } from "./route.js";
 import { createSoften, soften } from "./soften.js";
 import { seatChest, settleHips } from "./twist.js";
 import { createDrawnGuard, createSeat } from "./guard.js";
+import { aroundEye } from "./solid-drawn.js";
 import { carry, createCarry } from "./lanes.js";
 import { createReach, stepReach, applyReach, bringDown, sourceFrame } from "./reach.js";
 import { fitThrow, createThrow, stepThrow, applyThrow } from "./throw.js";
@@ -96,7 +97,7 @@ export function createCore({ clips, theme, builds, locomotion = true, contact = 
   // that shows its aftermath over.
   let field = null, again = null, watcher = null;
   const ground = new Map();
-  const keepOut = createDrawnGuard(), seat = createSeat();
+  const keepOut = aroundEye(createDrawnGuard()), seat = createSeat();
   let guardT = 0;
   const over = createLayers(locomotion ? layers : false, { builds, theme, eyes: { ...EYES, ...eyes } }), hooks = over.on;
   let lens = null, pace = null;

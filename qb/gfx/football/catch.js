@@ -3,6 +3,7 @@
 // `c` is described in stage.js.
 import { clamp, smooth, sub, mix, along } from "./flight.js";
 import { growShare, eyesSize, reachBend, contestShare, bendShare } from "./handling.js";
+import { contestAim, contestBend } from "./contest-aim.js";
 import { LENGTH, gapOf, midOf } from "./stage.js";
 import { heldLength, broadcastBall } from "./ball-size.js";
 import { outsideFlight, eyesFlight, catchOver } from "./ball-size-ease.js";
@@ -17,6 +18,8 @@ export function createCatch() {
     aim(c, shot, F) {
       const { d, ctx, info, scale, dt } = c;
       const { left, span, tid, thrownAway, rh, end } = F;
+      const duel = contestAim(c, shot, F);
+      if (duel) return duel;
       const over = Math.min(0.22, span * 0.5);
       const velIt = (it) => (it.v ? [it.v[0], it.v[1], 0] : d.loose ? [0, 0, 0] : [it.p.vx || 0, it.p.vy || 0, 0]);
       const offEnd = (it, w, k) => Math.hypot(it.x + w[0] * left * k - end[0], it.y + w[1] * left * k - end[1]);
@@ -52,7 +55,7 @@ export function createCatch() {
 
     // The drawn point `tt` seconds into the throw.
     path(c, shot, F, over, tt) {
-      const p = along(F.base(tt), shot.bend, bendShare(c.b.T - tt, over));
+      const p = along(F.base(tt), shot.bend, (shot.duel && !shot.duelLate ? contestBend : bendShare)(c.b.T - tt, over));
       p[2] = Math.max(0.12, p[2]);
       return p;
     },

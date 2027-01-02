@@ -9,9 +9,11 @@ import { tapeEase } from "./ease.js";
 import { sidelineCatch } from "./layers/catch/sideline.js";
 import { rememberApart } from "../../js/gameday/tape-kept.js";
 import { createClear, clearOut, noteBody } from "./clear.js";
+import { trimsRoom } from "./solid-room.js";
 import { createAvoid } from "./avoid.js";
 import { createLanes } from "./lanes.js";
 import { rememberLanes } from "./tape-kept-lanes.js";
+import { createSwayed } from "../../js/gameday/fight-sway.js";
 import { separatePresnapDefense, shouldCutDeadJump } from "../../js/gameday/scene.js";
 
 const GHOST = Object.fromEntries(["jersey", "pants", "socks", "helmet", "stripe", "mask", "skin", "shoe", "glove"].map((k) => [k, "#9fb0c8"]));
@@ -28,8 +30,9 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
   const aside = createClear(), lanes = rememberLanes(createLanes());
   // After the whistle a man going round the camera starts from there.
   const spaced = { get(id) { const a = apart.get(id), o = lanes.get(id); return o ? [(a ? a[0] : 0) + o[0], (a ? a[1] : 0) + o[1]] : a; }, gliding: (id) => apart.gliding(id) };
+  const sway = createSwayed(), left = sway.with(spaced);
   const captured = createCaptured(clips);
-  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart()), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
+  const motion = createMotion(), catchEase = tapeEase(createCatchEase()), meshEase = createMeshEase(), apart = rememberApart(createApart(true)), after = createAfter(), before = createBefore(), eyeGuard = createEyeGuard();
   const offsets = new Map(), falls = new WeakMap(), builds = new WeakMap(), lying = [], owners = [];
   const clock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let fallers = null, pace = null, lens = null, drawnAt = null, wasLoose = false, seenAt = 0;
@@ -85,7 +88,8 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: rewound && ctx.replay }, !!ctx.snap || rewound);
     const meshed = meshEase.update(play, now, rewound, ctx.replay, tape);
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || NONE;
-    if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart: spaced, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
+    sway.frame(play, moment);
+    if (!tail) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured.down, bodies: lying, apart: left, scale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme.road ? "D" : "O" });
     before.update(play, { now, cut: ctx.snap, scale, defense: theme.defense });
     const tackled = tackleEase(play, ctx.fallers, ctx.deadFor);
     const item = (p, uni) => {
@@ -96,7 +100,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
       let build = builds.get(p);
       if (build === undefined) builds.set(p, (build = buildOf(p, uni)));
       const it = { p, uni, cold: false, build, pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
-      if (on && on !== run) { it.x += on.dx; it.y += on.dy; }
+      if (on && on !== run) { it.x += on.dx; it.y += on.dy; } else sway.add(it);
       if (led) { it.x += led.dx; it.y += led.dy; }
       if (eased && p.id === eased.id) { it.x += eased.dx; it.y += eased.dy; }
       if (meshed && p.id === meshed.id) { it.x += meshed.dx; it.y += meshed.dy; }
@@ -127,7 +131,7 @@ export function createDriver(clips, theme, clear = true, avoid = true) {
     if (around) around(list, ctx, scale, dt, !!ctx.snap || first || rewound);
     const give = clear && loose && !ctx.huddle;
     if (!give || ctx.snap || first) { aside.men.clear(); aside.bodies.length = 0; }
-    if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play) });
+    if (give) clearOut(aside, list, { fallers: ctx.fallers, down: captured.down, scale, dt, deadFor: ctx.deadFor, holder: ballHolder(play), solid: trimsRoom(play) });
     aside.bodies.length = 0;
     wasLoose = loose;
     lying.length = 0;

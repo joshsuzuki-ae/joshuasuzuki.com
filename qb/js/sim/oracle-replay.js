@@ -8,6 +8,11 @@
 //   sameSack     snaps taken at different moments of the play clock often
 //                start from the same state, and then the rush gets home at
 //                the same time. That state is played once.
+//   sackSnap     such a snap is known before its bodies are planned, so
+//                they are not planned again. The key's own scan counts as
+//                one played.
+//   scanStep     moments of that scan are kept, and the studied throws start
+//                from them.
 //   unseen       what only the picture or the grade reads is not kept up.
 //
 // Anything in a snap's state that can't be copied or compared (a closure
@@ -15,13 +20,13 @@
 // key, and its snaps are played from the start as before.
 
 import { step, command, DT } from "./engine.js";
-import { markStudied } from "./unseen.js";
+import { markStudied, markUnwatched, unwatched, askAtSnap } from "./unseen.js";
 import { copyRng, rngStands } from "./rng.js";
 
 // Switches and counts, for the tests that hold the fast way to the plain one.
 // `windup`: the fewest throws of one study worth sharing the windup for.
-export const REPLAY = { shared: true, sacks: true, unseen: true, every: 60, windup: 4 };
-export const replayed = { copies: 0, sacks: 0, windups: 0 };
+export const REPLAY = { shared: true, sacks: true, early: true, scanned: true, fromScan: true, unseen: true, every: 60, windup: 4 };
+export const replayed = { copies: 0, sacks: 0, windups: 0, unplanned: 0, fromScan: 0 };
 
 const OBJ = Object.prototype;
 const isRng = (v) => typeof v.next === "function" && rngStands(v) !== undefined;
@@ -121,7 +126,9 @@ export function copySnap(state, setup = state.setup, common = null) {
     return v;
   };
   try {
-    return copy(state);
+    const c = copy(state);
+    if (unwatched(state)) markUnwatched(c);
+    return c;
   } catch (e) {
     if (e === UNCOPYABLE) return null;
     throw e;
@@ -134,6 +141,7 @@ export function copySnap(state, setup = state.setup, common = null) {
 // the picture only: the engine writes it and never reads it back.
 function unseen(s) {
   if (REPLAY.unseen) for (const side of [s.offense, s.defense]) for (const p of side) if (p.kin) p.kin = null;
+  if (REPLAY.unseen) markUnwatched(s);
   return s;
 }
 
@@ -141,6 +149,7 @@ function unseen(s) {
 // routes are ready. (state.reads is settled by the snap.)
 export function scanOnly(scan, ready) {
   if (!REPLAY.unseen) return null;
+  markUnwatched(scan);
   const ids = new Set(scan.reads.map((rd) => rd.id));
   return (r) => ids.has(r.id) && ready(r);
 }
@@ -149,7 +158,7 @@ export function scanOnly(scan, ready) {
 let key = null;
 let watching = null;
 export function newKey() {
-  key = { start: undefined, setup: null, snapAt: null, sacks: sameSacks() };
+  key = { start: undefined, setup: null, snapAt: null, sacks: sameSacks(), scan: null };
 }
 
 // freshSnap passes each setup through here. While a shared start is being
@@ -157,6 +166,18 @@ export function newKey() {
 export function watchSeed(setup) {
   if (!watching) return setup;
   const seen = watching;
+  if (seen.scan) {
+    // (The scan's own setup, which names no dice and reads as before.)
+    Object.defineProperty(setup, "throwSeed", {
+      enumerable: false,
+      configurable: true,
+      get() {
+        seen.read = true;
+        return undefined;
+      },
+    });
+    return setup;
+  }
   const throwSeed = setup.throwSeed;
   Object.defineProperty(setup, "throwSeed", {
     enumerable: true,
@@ -190,7 +211,10 @@ export function studySnap(setup, throwSeed, snapAt, variants, fresh, limit, acts
     if (key.start === undefined || key.setup !== setup || key.snapAt !== snapAt) {
       key.setup = setup;
       key.snapAt = snapAt;
-      key.start = sharedStart(make, limit);
+      const scan = key.scan && key.scan.setup === setup && key.scan.snapAt === snapAt ? key.scan : null;
+      key.scan = null;
+      key.start = sharedStart(make, limit, scan);
+      if (scan && key.start) replayed.fromScan++;
     }
     const got = key.start && key.start(acts, throwSeed, variants >= REPLAY.windup ? act : null);
     if (got) {
@@ -206,22 +230,27 @@ const WINDUP_MOST = 120;
 
 // `make(throwSeed)` builds the snap. Returns `(acts, throwSeed, act)` giving
 // [s, i, pressed], or null when the snap has to be played from the start.
-export function sharedStart(make, limit = 1500) {
-  const seen = { read: false };
+// `scan`: the same snap as the key's scan played it (scanSnap).
+export function sharedStart(make, limit = 1500, scan = null) {
+  const seen = scan ? scan.seen : { read: false };
   let head;
-  watching = seen;
-  try {
-    head = make(1);
-  } finally {
-    watching = null;
+  if (scan) head = copySnap(scan.kept[scan.kept.length - 1].s, scan.watched, scan.common);
+  else {
+    watching = seen;
+    try {
+      head = make(1);
+    } finally {
+      watching = null;
+    }
+    if (seen.read) return null;
   }
-  if (seen.read) return null;
-  const twin = make(1);
-  const common = heldInCommon(head, twin);
+  if (!head) return null;
+  const twin = scan ? scan.twin : make(1);
+  const common = scan ? scan.common : heldInCommon(head, twin);
   seen.read = false;
   // Kept moments in order, { s, i }. The head is the latest and moves on.
-  const kept = [];
-  let i = 0;
+  const kept = scan ? scan.kept : [];
+  let i = scan ? kept[kept.length - 1].i : 0;
   let over = false;
   let broken = false;
   let lastActs = null;
@@ -426,26 +455,136 @@ function stands(s) {
 // starting state is played once.
 function sameSacks() {
   const known = new Map();
-  return (s, horizon, run) => {
-    if (s.phase !== "live") return run();
+  // What was found of a snap built by `build`, before its planning.
+  let early = null;
+  const look = (s, horizon, before) => {
     const print = snapPrint(s);
-    if (print === null) return run();
+    if (print === null) return null;
     const h = stands(s);
     let group = known.get(h);
     if (!group) known.set(h, (group = []));
-    for (const g of group) {
-      if (g.horizon === horizon && samePrint(g.print, print)) {
-        replayed.sacks++;
-        return g.r;
-      }
+    for (const g of group) if (g.horizon === horizon && g.before === before && samePrint(g.print, print)) return { s, had: g };
+    return { s, group, print, horizon, before };
+  };
+  const play = (s, horizon, run) => {
+    if (s.phase !== "live") return run();
+    const at = early && early.s === s && (early.had || early).horizon === horizon ? early : look(s, horizon, false);
+    early = null;
+    if (at === null || at.none) return run();
+    if (at.had) {
+      replayed.sacks++;
+      return at.had.r;
     }
     const r = run();
-    group.push({ print, horizon, r });
+    at.group.push({ print: at.print, horizon, before: at.before, r });
     return r;
   };
+  // `build()` makes a snap for `play`. Everything done to it between the
+  // snap and `play` has to be the same each time.
+  const build = (horizon, make) => {
+    early = null;
+    askAtSnap((s) => {
+      if (early) return false;
+      early = look(s, horizon, true) || { s, none: true, horizon };
+      if (early.had) replayed.unplanned++;
+      return !!early.had;
+    });
+    try {
+      return make();
+    } finally {
+      askAtSnap(null);
+    }
+  };
+  // The scan was built before its horizon was known.
+  const scanned = (s, horizon, r) => {
+    const at = early;
+    early = null;
+    if (at && at.s === s && at.print) at.group.push({ print: at.print, horizon, before: true, r });
+  };
+  return { play, build, scanned };
+}
+
+// The snap `make()` builds for sameSack(s, horizon, ...).
+export function sackSnap(horizon, make) {
+  return key && REPLAY.sacks && REPLAY.early ? key.sacks.build(horizon, make) : make();
+}
+
+// The key's scan, built as a sack snap is: `scanSnap` builds it and
+// `scannedSack` tells when the rush got home on it, played to `horizon`.
+// Given the `setup` and `snapAt` it is built for and `fresh` (oracle.js
+// freshSnap), moments of the scan are kept for the studied throws to start
+// from, so that stretch isn't played again. Between `scanSnap` and
+// `scanDone` the scan is only stepped, by `scanStep`, and read.
+export function scanSnap(make, timed = true, setup = null, snapAt = null, fresh = null) {
+  if (!key) return make();
+  const build = () => (timed && REPLAY.sacks && REPLAY.early && REPLAY.scanned ? unseen(key.sacks.build(NaN, make)) : make());
+  if (!setup || !REPLAY.shared || !REPLAY.fromScan || !setup.auto || "throwSeed" in setup) return build();
+  const seen = { read: false, scan: true };
+  let s;
+  watching = seen;
+  try {
+    s = build();
+  } finally {
+    watching = null;
+  }
+  // (An RPO's scan keeps the ball and its throws don't.)
+  if (seen.read || s.phase !== "live" || !s.reads.length || s.drop.rpo || s.drop.run) return s;
+  unseen(s);
+  const twin = unseen(fresh(setup, { throwSeed: 1 }, snapAt));
+  const common = heldInCommon(s, twin);
+  const c = copySnap(s, s.setup, common);
+  if (!c) return s;
+  key.scan = { s, setup, snapAt, seen, twin, common, watched: s.setup, kept: [{ s: c, i: 0 }], i: 0, on: true, feel: s.feel };
+  if (s.feel) s.feel = { ...s.feel };
+  return s;
+}
+
+// Reading the scan fills in state.feel (ball.js throwFeel). The steps keep
+// one of their own, so a kept moment holds only what playing filled in.
+function putFeel(s, feel) {
+  if (feel === undefined) delete s.feel;
+  else s.feel = feel;
+}
+
+// One step of the scan.
+export function scanStep(s) {
+  const scan = key && key.scan;
+  if (!scan || !scan.on || scan.s !== s) return step(s);
+  const read = s.feel;
+  if (read !== scan.feel) putFeel(s, scan.feel);
+  step(s);
+  scan.feel = s.feel;
+  if (scan.seen.read) scan.on = false;
+  else if (++scan.i % REPLAY.every === 0) keepScan(scan);
+  if (read !== undefined) s.feel = read;
+  else if (s.feel) s.feel = { ...s.feel };
+}
+
+function keepScan(scan) {
+  const c = copySnap(scan.s, scan.watched, scan.common);
+  if (c) scan.kept.push({ s: c, i: scan.i });
+  else key.scan = null;
+}
+
+// The scan is over.
+export function scanDone(s) {
+  const scan = key && key.scan;
+  if (!scan) return;
+  if (scan.on && scan.kept[scan.kept.length - 1].i < scan.i) {
+    const read = s.feel;
+    putFeel(s, scan.feel);
+    keepScan(scan);
+    putFeel(s, read);
+  }
+  scan.on = false;
+  scan.s = null;
+}
+
+export function scannedSack(s, horizon, r) {
+  if (key && REPLAY.sacks && REPLAY.early && REPLAY.scanned) key.sacks.scanned(s, horizon, r);
 }
 
 export function sameSack(s, horizon, run) {
   unseen(s);
-  return key && REPLAY.sacks ? key.sacks(s, horizon, run) : run();
+  return key && REPLAY.sacks ? key.sacks.play(s, horizon, run) : run();
 }

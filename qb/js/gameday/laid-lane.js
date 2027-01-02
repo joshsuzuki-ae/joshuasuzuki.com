@@ -2,6 +2,7 @@
 // the simulation lays the fake out itself (state.playAction). He is given
 // room on the side the two are planned to meet on, which is fixed at the
 // snap, so a replay takes the same lane.
+import { isSolid } from "../sim/solid-read.js";
 
 // Whether the simulation laid a fake out for `p`.
 export function fakeLaneOn(state, p) {
@@ -25,13 +26,15 @@ export function fakeLane(state) {
 // The side, in x, a spare back sets off to in a pocket the simulation
 // shapes itself (state.pocket), or 0 for any other man. With nobody to
 // block he steps out to his own side of where the pocket sets, and to +x
-// from straight behind the ball.
+// from straight behind the ball, unless the simulation sent him out of
+// the fake's way (k.side, fixed at the snap).
 export function spareSide(state, p) {
   const k = p.block;
   if (state.physics !== 2 || !state.pocket || !k || !k.help || k.rusherId || !p.home || !Number.isFinite(state.ballX)) return 0;
   const home = p.home.x - state.ballX;
   if (p.pos === "TE" && Math.abs(home) > 3.2) return 0;
-  const off = state.ballX + (state.bootSide || 0) * 7 + (home <= -0.3 ? -1 : 1) * 1.2 - state.qbStart.x;
+  const way = Math.abs(home) < 0.3 && k.side && isSolid(state) ? k.side : home <= -0.3 ? -1 : 1;
+  const off = state.ballX + (state.bootSide || 0) * 7 + way * 1.2 - state.qbStart.x;
   return Math.abs(off) > 0.3 ? Math.sign(off) : 0;
 }
 

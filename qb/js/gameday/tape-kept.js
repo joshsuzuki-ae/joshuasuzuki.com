@@ -197,6 +197,7 @@ export function rememberApart(apart) {
   return {
     ...apart,
     frame(play, lead, eyes, scale, dt) {
+      if (apart.frame) apart.frame(play, lead, eyes);
       mem.frame(play, lead, eyes, scale, dt);
       if (mem.on && !C) C = apart.carried();
     },

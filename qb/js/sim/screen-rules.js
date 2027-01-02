@@ -28,6 +28,7 @@ import { noThrowaway } from "./clock-grade.js";
 import { ROUTES } from "./routes.js";
 import { SCREEN_PLAY, screenStart, screenPace, feetTo, bendTo, throughAt, runsScreenRoute, screenRouteStep, meetScreen, screenOut } from "./screen-play.js";
 import { firstRelease } from "./play-clock.js";
+import { clearAim } from "./screen-space.js";
 
 export const SCREEN = {
   // The deepest a protected throw may come down (yards from the line).
@@ -258,6 +259,7 @@ function moveBody(state, R, r, g, t, dt, mayTurn) {
       }
     } else {
       bendTo(pts, i, g.x, g.y, AIM);
+      if (route.clear) clearAim(route, i, g.x, g.y, AIM);
       feetTo(g, AIM.x, AIM.y, screenPace(r, i, g), K.through, dt);
       if (throughAt(pts, i, g.x, g.y) || past) g.route.idx = i + 1;
     }

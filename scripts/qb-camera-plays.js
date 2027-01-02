@@ -86,8 +86,8 @@ export function handedOff() {
 }
 
 // Deep, best, best, deep, sack, scramble, throwaway, handoff.
-export const plays = () => [played("2026-12-31", "reid", "deep"), played("2026-12-29", "mccarthy", "best"), played("2027-01-03", "mcvay", "best"), played("2027-01-01", "shanahan", "deep"), played("2026-12-30", "shanahan", "hold"), played("2026-12-28", "shanahan", "run"), played("2026-12-28", "mcvay", "away"), handedOff()];
-export const PLAYS_OF = { deep: ["2026-12-31", "reid", "deep"], best: ["2026-12-29", "mccarthy", "best"], sack: ["2026-12-30", "shanahan", "hold"], scramble: ["2026-12-28", "shanahan", "run"], away: ["2026-12-28", "mcvay", "away"] };
+export const plays = () => [played("2026-12-31", "reid", "deep"), played("2027-01-11", "shanahan", "best"), played("2027-01-03", "mcvay", "best"), played("2027-01-01", "shanahan", "deep"), played("2026-12-30", "shanahan", "hold"), played("2026-12-28", "shanahan", "run"), played("2026-12-28", "mcvay", "away"), handedOff()];
+export const PLAYS_OF = { deep: ["2026-12-31", "reid", "deep"], best: ["2027-01-11", "shanahan", "best"], sack: ["2026-12-30", "shanahan", "hold"], scramble: ["2026-12-28", "shanahan", "run"], away: ["2026-12-28", "mcvay", "away"] };
 export const SHAPES = [
   { aspect: 16 / 9, under: 0.22, over: 0.08, side: 0 },
   { aspect: 1366 / 650, under: 0.24, over: 0.09, side: 0 },

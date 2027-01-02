@@ -29,19 +29,38 @@ test.before(async () => {
   make = (layers = ["catch", "carry"]) => M.core.createCore({ clips, theme: M.theme, builds, layers, passer: false });
 });
 
-// The first completion found among the preview plays, so the test holds
-// as the simulation is retuned.
+// The first completion found among the preview plays on which staged moves
+// play out undisturbed, so the test holds as the simulation is retuned.
 let found = null;
 const day = (P) => JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8"));
 function find() {
+  let first = null;
   for (const pick of [null, "best", "short"]) for (const P of M.plays.PLAYS) {
     const spec = { ...P, pick: pick || P.pick, pre: 0.05 };
     if (spec.pick === "hold") continue;
     const play = M.plays.createPlay(day(P), spec), s = play.state;
     for (let i = 0; i < 2000 && s.phase !== "yac" && s.phase !== "dead"; i++) play.tick();
-    if (s.phase === "yac" && s.carrier && s.carrier[0] === "o" && s.byId[s.carrier].y < 80) return spec;
+    if (s.phase === "yac" && s.carrier && s.carrier[0] === "o" && s.byId[s.carrier].y < 80) {
+      first ||= spec;
+      found = spec;
+      if (undisturbed()) return spec;
+    }
   }
+  if (first) return first;
   throw new Error("no completion found");
+}
+// Whether the simulation leaves the staged moves alone on `found`, alone
+// and with a man held near as the tests below hold him. A cut it records
+// of its own would take over from them.
+function undisturbed() {
+  return [[1.1, 0.8], [-0.6, 0.4], [2.25, 0.4], [0, 0]].every(([near, stay]) => {
+    let own = false, ran = false;
+    carry({ stage: move("stiff", -1), near, stay, fps: 30, post: 0.01, until: 0.9, each({ s, t }) {
+      if (s.moves.length > 1) own = true;
+      if (t > 0.8) ran = s.phase === "yac" && !s.tackle;
+    } });
+    return ran && !own;
+  });
 }
 // That play, `lead` seconds before the catch.
 function snap(lead = 0.8) {
@@ -72,11 +91,13 @@ const hip = (m) => m.fk.gp[4] / m.sk.rig.world[4];
 const facing = (m) => { const g = m.fk.gp; return m.frame.face - Math.atan2(g[38] - g[68], g[36] - g[66]); };
 
 // Plays the carry. `stage(s, who, t0)` may add records once he is running.
-function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, post = 0.5, caught = false } = {}) {
+// `until` stops it that long after `t0`, for looking a play over.
+function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, post = 0.5, caught = false, until = Infinity } = {}) {
   const { play, s, who } = snap(0.3), core = make(), dt = 1 / fps;
   let now = 1, acc = 0, dead = 0, t0 = null;
   const frame = (cut = false) => core.update({ state: s, theme: M.theme, now, lead: 0, cut, ballScale: 1.5, hide, ...extra });
   for (let i = 0; i < 2000 && dead < post; i++) {
+    if (t0 !== null && s.t - t0 > until) break;
     now += dt; acc += dt;
     while (acc > DT - 1e-9) {
       acc -= DT;
@@ -90,7 +111,7 @@ function carry({ stage, near = 0, stay = 0.8, fps = 60, extra = {}, hide, each, 
     if (t0 === null && (caught ? s.phase === "yac" : m.runner && m.runner.run.w >= 1)) { t0 = caught ? s.yacStart : s.t + 0.05; if (stage) stage(s, who, t0); }
     if (t0 !== null && each) each({ m, s, who, t: s.t - t0, cut: () => { now += 0.001; frame(true); return core.men.get(who); } });
   }
-  assert.ok(t0 !== null, "he runs with the ball");
+  if (until === Infinity) assert.ok(t0 !== null, "he runs with the ball");
   return core.men.get(who);
 }
 const move = (kind, side = 1, len = 0.64) => (s, id, t0) => { s.moves = [{ id, kind, side, t0, t1: t0 + len }]; };

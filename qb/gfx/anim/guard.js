@@ -43,11 +43,11 @@ export function createDrawnGuard() {
     let given = view && view.state && view.state.free ? aside(men, me, eye, cut, view) : aside(men, me, null, cut, view);
     const kept = by(men, me, eye, cut, view, lens);
     if (kept) given = given ? new Map([...kept, ...given]) : kept;
-    const list = [{ p: { id: me } }];
+    const list = [{ p: { id: me } }], fits = wide && room.fits(view), near = fits ? NEAR + 2.5 * Math.max(1, view.scale || 1) : NEAR;
     for (const m of men) {
       if (m.id === me) continue;
       const W = (b) => toWorld(m.frame, P(m.fk, b)), pelvis = W(1);
-      if (Math.hypot(pelvis[0] - eye[0], pelvis[1] - eye[1]) > NEAR && !moved.has(m.id) && !(given && given.has(m.id))) continue;
+      if (Math.hypot(pelvis[0] - eye[0], pelvis[1] - eye[1]) > near && !moved.has(m.id) && !(given && given.has(m.id))) continue;
       const hq = Q(m.fk, 6), mid = toWorld(m.frame, at(m.fk, 6, m.sk.head.mid)), up = dirWorld(m.frame, qv(hq, UP)), k = m.it.J.k;
       const J = {
         // The guard places the helmet's middle a little above this point.
@@ -61,6 +61,7 @@ export function createDrawnGuard() {
       if (r) o = o ? [o[0] + r[0], o[1] + r[1]] : r;
       list.push({ m, p: m.it.p, build: m.it.build, x: o ? o[0] : 0, y: o ? o[1] : 0, J });
     }
+    if (fits) room.keep(list, view);
     guard.clear(list, me, now, eye, cut);
     moved.clear();
     for (let i = 1; i < list.length; i++) {

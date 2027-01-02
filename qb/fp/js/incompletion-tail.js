@@ -1,6 +1,8 @@
 import { FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../../js/sim/field.js";
 import { DT } from "../../js/sim/engine.js";
 import { deadBall } from "../../js/gameday/motion.js";
+import { tailTouch } from "../../js/gameday/solid-loose.js";
+import { createTailBodies, stepTailBodies, tailKeeps } from "../../js/gameday/tail-bodies.js";
 
 // Single tunable constant for how long live play and All-22 / Teach Tape
 // replay keep rolling after an incomplete pass before the result comes up.
@@ -108,9 +110,13 @@ export function createIncompleteTail(state, meta = {}) {
     elapsed: 0,
     active: true,
   };
+  // Knocked loose, it leaves as the touch sent it.
+  const touch = tailTouch(state);
+  if (touch) tail.touch = touch;
   state.incompleteTail = tail;
 
   let stepIndex = 0;
+  const bodies = createTailBodies(state, all);
 
   const film = {
     kind: "incomplete",
@@ -189,12 +195,13 @@ export function createIncompleteTail(state, meta = {}) {
 
       // Gentle velocity-level separation so standing players don't walk
       // through each other while easing up (never moves the QB camera).
+      if (bodies) stepTailBodies(bodies, dt, elapsed);
       for (let i = 0; i < n; i++) {
         const a = all[i];
         if (a.down > 0) continue;
         for (let j = i + 1; j < n; j++) {
           const c = all[j];
-          if (c.down > 0) continue;
+          if (c.down > 0 || (bodies && tailKeeps(a, c))) continue;
           const dx = c.x - a.x;
           const dy = c.y - a.y;
           const dist = Math.hypot(dx, dy);

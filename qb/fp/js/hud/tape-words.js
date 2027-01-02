@@ -71,6 +71,7 @@ const SHORT = [
   [/, into a ([\d.]+)-yd window/, ", $1-yd window"],
   [/ \(his moment was ([\d.]+ s)\)/, " (on time at $1)"],
   [/ was the better read/, " was better"],
+  [/: a defender had already closed on the back/, ": a defender had closed on the back"],
   [/, and a defender got to it/, ""],
   [/, and a defender got to yours/, ""],
   [/Your pre-snap call beat the look\./, "Your call beat the look."],

@@ -9,7 +9,7 @@ import { firesOut } from "../../pairs/cover/read.js";
 export const NONE = "", FIRE = "fire", ZONE = "zone", DOWN = "down", PULL = "pull", CLIMB = "climb", DOUBLE = "double", STALK = "stalk", CONVOY = "convoy", EASE = "ease";
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const gap = (a, b) => hyp(a.x - b.x, a.y - b.y);
-const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0);
+const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0) + (it.swayV ? it.swayV[0] : 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0) + (it.swayV ? it.swayV[1] : 0);
 const down = (it) => it.pose.kind === "down";
 
 export const createScene = () => ({

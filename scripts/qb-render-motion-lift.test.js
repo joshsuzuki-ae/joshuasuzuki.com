@@ -23,6 +23,7 @@ test.before(async () => {
     flight: "gfx/anim/layers/catch/flight.js", ball: "js/sim/ball.js", plays: "../scripts/gfx-preview/plays.js",
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", vision: "js/sim/vision.js", knobs: "js/sim/knobs.js",
+    solid: "js/sim/solid.js", loose: "js/gameday/solid-loose.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -153,7 +154,11 @@ test("a defender in the lane goes for a ball his body can reach", () => {
   assert.notEqual(M.flight.laneAt(f2, x, y, 0, 0, body - 0.01), at);
 });
 
-test("a missed pass comes loose from the lifted arc", () => {
+test("a missed pass comes loose from the lifted arc", (t) => {
+  // Without solid bodies; the next test has them.
+  const solid = M.solid.SOLID.on;
+  M.solid.SOLID.on = false;
+  t.after(() => { M.solid.SOLID.on = solid; });
   for (const spec of [OVER, DROP]) {
     const play = snap(spec), s = play.state, b = s.ball, k = 1.75, step = bare(s, k);
     let was = null, now = null;
@@ -169,6 +174,34 @@ test("a missed pass comes loose from the lifted arc", () => {
     const hit = Math.min(b.T, s.t - b.releaseT), want = b.z + liftOf(b, k).at(hit);
     near(now.f.fall[2], was.at[2], 1e-6, "the catch follows it");
     // Cut in at the whistle, with no flight before it.
+    const cut = bare(s, k)();
+    near(cut.ball.at[2], want, 0.02, "cut in at the whistle");
+    near(cut.f.fall[2], want, 0.15, "the catch's reading, cut in");
+    let last = now;
+    for (let i = 1; i <= 270; i++) last = step(i * DT);
+    assert.ok(last.ball.at[2] < 0.6, "comes to rest on the turf");
+  }
+});
+
+test("a pass knocked loose off a touch comes loose where it met the lifted arc", () => {
+  for (const spec of [OVER, DROP]) {
+    const play = snap(spec), s = play.state, b = s.ball, k = 1.75, step = bare(s, k);
+    let was = null, now = null;
+    for (let i = 0; i < 600; i++) {
+      play.tick();
+      now = step();
+      if (s.ball.state !== "air") break;
+      was = { at: [...now.ball.at], vel: [...now.ball.vel], e: s.t - b.releaseT };
+    }
+    assert.equal(s.result.kind, "incomplete");
+    const touch = M.loose.looseTouch(s), hit = Math.min(b.T, (touch ? touch.t : s.t) - b.releaseT), want = b.z + liftOf(b, k).at(hit);
+    assert.equal(!!touch, spec === DROP);
+    // The drawn ball keeps the simulation's time, so a touch may come
+    // partway through the frame.
+    const on = was.at.map((v, i) => v + was.vel[i] * (touch ? Math.min(DT, Math.max(0, hit - was.e)) : DT));
+    assert.ok(Math.min(dist(now.ball.at, was.at), dist(now.ball.at, on)) < 0.05, `jumps ${dist(now.ball.at, on)}`);
+    if (touch) near(now.ball.at[2], want, 0.02, "at the lifted touch");
+    near(now.f.fall[2], was.at[2], 1e-6, "the catch follows it");
     const cut = bare(s, k)();
     near(cut.ball.at[2], want, 0.02, "cut in at the whistle");
     near(cut.f.fall[2], want, 0.15, "the catch's reading, cut in");

@@ -6,6 +6,7 @@
 import { scrambling, freeRunner } from "../../js/gameday/free-animation.js";
 import { clamp, smooth } from "./locomotion/math.js";
 import { P, at, toWorld } from "./skeleton.js";
+import { solidDrawn, LENS_CLEAR } from "./solid-drawn.js";
 
 // Yards from the camera to the middle of a chest or helmet.
 export const CLEAR = Object.freeze({ room: 1.0, soft: 0.35, ahead: 0.3, most: 1.6, out: 7, back: 2.5, accel: 60, rise: 0.2, turn: 5 });
@@ -14,8 +15,9 @@ const hyp = Math.hypot;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 // How far off a point `d` yards away is shown.
+let K = CLEAR;
 function eased(d) {
-  const R = CLEAR.room, S = CLEAR.soft;
+  const R = K.room, S = K.soft;
   if (d >= R + S) return d;
   return d <= R - S ? R : d + ((R + S - d) * (R + S - d)) / (4 * S);
 }
@@ -44,13 +46,16 @@ export function createFreeClear() {
     if (!eye || !s || !s.free || !s.qb || me !== s.qb.id) { if (on || held.size) drop(); of = null; return null; }
     if (cut || of !== s.offense) drop();
     of = s.offense;
+    // Solid bodies stop him themselves: only the lens is kept clear.
+    const solid = solidDrawn(s);
+    K = solid ? LENS_CLEAR : CLEAR;
     const k = Math.max(1, view.scale || 1), dt = clamp(view.dt || 0, 0, 0.1);
-    const live = !(f && f.handover) && s.phase === "live" && !s.carrier && scrambling(s) && !freeRunner(s);
+    const live = !(f && f.handover) && s.phase === "live" && !s.carrier && scrambling(s) && (solid || !freeRunner(s));
     const fresh = !!cut && live;
-    on = fresh ? 1 : clamp(on + (live ? dt : -dt) / CLEAR.rise, 0, 1);
+    on = fresh ? 1 : clamp(on + (live ? dt : -dt) / K.rise, 0, 1);
     if (on <= 0 && !held.size) return null;
     const q = s.qb, vx = q.vx || 0, vy = q.vy || 0, v = hyp(vx, vy);
-    const px = (vx * CLEAR.ahead) / k, py = (vy * CLEAR.ahead) / k, runs = smooth(1, 3, v);
+    const px = (vx * K.ahead) / k, py = (vy * K.ahead) / k, runs = smooth(1, 3, v);
     out.clear(); byId.clear();
     for (const m of men) if (m.id !== me) byId.set(m.id, m);
     for (const o of held.values()) o.gx = o.gy = 0;
@@ -68,7 +73,7 @@ export function createFreeClear() {
         const H = rel(toWorld(fr, at(m.fk, 6, sk.head.mid)));
         const B = rel(toWorld(fr, P(m.fk, 1)));
         const cx = (C[0] + H[0]) / 2, cy = (C[1] + H[1]) / 2;
-        if (o || hyp(cx, cy) < CLEAR.room + CLEAR.soft + hyp(px, py) + 0.5) {
+        if (o || hyp(cx, cy) < K.room + K.soft + hyp(px, py) + 0.5) {
           // Aside from his path, on the side the body and its root are on.
           let ax = cx, ay = cy;
           const n = hyp(ax, ay);
@@ -80,17 +85,17 @@ export function createFreeClear() {
             if (o && o.side && o.ux * ux + o.uy * uy < 0.5) side = -o.ax * uy + o.ay * ux < 0 ? -1 : 1;
             const sx = -uy * side, sy = ux * side;
             // Behind him the straight way out serves as well.
-            const along = cx * ux + cy * uy, w = runs * smooth(-CLEAR.room, 0, along + 0.3);
+            const along = cx * ux + cy * uy, w = runs * (K.aside ?? 1) * smooth(-K.room, 0, along + 0.3);
             ax += (sx - ax) * w; ay += (sy - ay) * w;
             const e = hyp(ax, ay) || 1; ax /= e; ay /= e;
             if (!o) held.set(m.id, (o = make(ax, ay)));
             o.side = side; o.ux = ux; o.uy = uy;
           }
           if (o && hyp(o.x, o.y) > 0.05) {
-            const was = Math.atan2(o.ay, o.ax), a = was + clamp(wrap(Math.atan2(ay, ax) - was), -CLEAR.turn * dt, CLEAR.turn * dt);
+            const was = Math.atan2(o.ay, o.ax), a = was + clamp(wrap(Math.atan2(ay, ax) - was), -K.turn * dt, K.turn * dt);
             ax = Math.cos(a); ay = Math.sin(a);
           }
-          const far = Math.min(CLEAR.most, Math.max(need(C[0], C[1], px, py, ax, ay), need(H[0], H[1], px, py, ax, ay), need(B[0], B[1], px, py, ax, ay) - 0.15, need(C[0], C[1], 0, 0, ax, ay), need(H[0], H[1], 0, 0, ax, ay))) * smooth(0, 1, on);
+          const far = Math.min(K.most, Math.max(need(C[0], C[1], px, py, ax, ay), need(H[0], H[1], px, py, ax, ay), need(B[0], B[1], px, py, ax, ay) - 0.15, need(C[0], C[1], 0, 0, ax, ay), need(H[0], H[1], 0, 0, ax, ay))) * smooth(0, 1, on);
           if (far > 1e-3) {
             if (!o) held.set(m.id, (o = make(ax, ay)));
             o.ax = ax; o.ay = ay;
@@ -117,10 +122,10 @@ export function createFreeClear() {
       if (fresh) { o.x = gx; o.y = gy; }
       else if (dt > 0) {
         let wx = (gx - o.x) * 14, wy = (gy - o.y) * 14;
-        const w = hyp(wx, wy), most = hyp(gx, gy) > hyp(o.x, o.y) ? CLEAR.out : CLEAR.back;
+        const w = hyp(wx, wy), most = hyp(gx, gy) > hyp(o.x, o.y) ? K.out : K.back;
         if (w > most) { wx *= most / w; wy *= most / w; }
         let ex = wx - o.vx, ey = wy - o.vy;
-        const e = hyp(ex, ey), cap = CLEAR.accel * dt;
+        const e = hyp(ex, ey), cap = K.accel * dt;
         if (e > cap) { ex *= cap / e; ey *= cap / e; }
         o.vx += ex; o.vy += ey;
         o.x += o.vx * dt; o.y += o.vy * dt;

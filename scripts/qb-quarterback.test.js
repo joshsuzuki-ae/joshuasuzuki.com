@@ -15,7 +15,7 @@ const load = (file) => import(pathToFileURL(path.join(qbDir, file)).href);
 let loaded = null;
 function world() {
   loaded ||= (async () => {
-    const names = { E: "js/sim/engine.js", K: "js/sim/knobs.js", M: "js/gameday/motion.js", C: "js/gameday/captured.js", Rig: "js/gameday/rig.js", Steps: "js/gameday/player-steps.js", B: "js/gameday/ball.js", three: "js/gameday/vendor/three.module.min.js" };
+    const names = { E: "js/sim/engine.js", K: "js/sim/knobs.js", M: "js/gameday/motion.js", C: "js/gameday/captured.js", Rig: "js/gameday/rig.js", Steps: "js/gameday/player-steps.js", B: "js/gameday/ball.js", Solid: "js/sim/solid.js", three: "js/gameday/vendor/three.module.min.js" };
     const w = Object.fromEntries(await Promise.all(Object.entries(names).map(async ([k, f]) => [k, await load(f)])));
     const b = fs.readFileSync(path.join(qbDir, "js/gameday/assets/mocap.bin"));
     w.lib = w.C.parseClips(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
@@ -289,7 +289,14 @@ function throughFake({ stops = false } = {}) {
   };
 }
 
-test("a back coming up the quarterback's line goes round him, starting early, after a play-action fake too", async () => {
+// A test of the way round him that is drawn on snaps without solid bodies.
+const loose = (name, fn) => test(name, async () => {
+  const { SOLID } = (await world()).Solid, was = SOLID.on;
+  SOLID.on = false;
+  try { await fn(); } finally { SOLID.on = was; }
+});
+
+loose("a back coming up the quarterback's line goes round him, starting early, after a play-action fake too", async () => {
   const w = await world();
   for (const more of [{}, { formation: "iPro", concept: "yankee" }, { formation: "iPro", concept: "paBoot" }, { formation: "aceTwins", concept: "longDig" }])
     for (const scale of [1.14, 1.75]) {
@@ -326,7 +333,7 @@ test("a back coming up the quarterback's line goes round him, starting early, af
     }
 });
 
-test("handoffs, mesh plays and the view from his eyes are left as they are", async () => {
+loose("handoffs, mesh plays and the view from his eyes are left as they are", async () => {
   const w = await world();
   const still = (list) => list.forEach(({ p, x, y }) => assert.ok(x === p.x && y === p.y, `${p.id} was moved`));
   routed(w, snapOf(w, { formation: "iPro", concept: "zoneRun", runType: "insideZone" }), { each: still });
@@ -335,7 +342,7 @@ test("handoffs, mesh plays and the view from his eyes are left as they are", asy
   routed(w, eyes, { each: still, eyes: eyes.qb.id });
 });
 
-test("going round him holds on a held frame and comes out the same when sought on the tape", async () => {
+loose("going round him holds on a held frame and comes out the same when sought on the tape", async () => {
   const w = await world();
   const state = snapOf(w);
   let tape = null;
@@ -373,7 +380,7 @@ function tracker() {
 // quarterback he is when it is thrown.
 const SHORT_THROW = { seed: 11, past: 0.3 };
 
-test("a short throw to a back passing the quarterback eases him back through the catch, and the ball meets him there", async () => {
+loose("a short throw to a back passing the quarterback eases him back through the catch, and the ball meets him there", async () => {
   const w = await world();
   const state = snapOf(w, { auto: false, seed: SHORT_THROW.seed });
   const rb = state.offense.find((p) => p.pos === "RB");
@@ -412,16 +419,17 @@ test("a short throw to a back passing the quarterback eases him back through the
   assert.equal(after, 0, "and then he is back on his line");
 });
 
-test("on a longer throw the man thrown to is back on his line by the catch", async () => {
+loose("on a longer throw the man thrown to is back on his line by the catch", async () => {
   const w = await world();
   const state = snapOf(w, { auto: false });
   const rb = state.offense.find((p) => p.pos === "RB");
   w.E.command(state, { type: "snap" });
   const steer = throughFake();
-  while (rb.y < state.qb.y) {
+  for (let i = 0; i < 300 && rb.y < state.qb.y && state.phase === "live"; i++) {
     w.E.step(state);
     steer(state);
   }
+  assert.ok(rb.y >= state.qb.y, "the back came up to him");
   // (Beside him no throw is that long: a long flight is laid over the moment.)
   const at = (since) => {
     const long = Object.assign(Object.create(state), { phase: "air", t: state.t + since, carrier: null, throwInfo: { t: state.t, targetId: rb.id }, ball: { state: "air", T: 1 } });
@@ -436,7 +444,7 @@ test("on a longer throw the man thrown to is back on his line by the catch", asy
   assert.ok(at(0.99) < 0.01, `as the ball arrives he is ${at(0.99).toFixed(2)} off his line`);
 });
 
-test("a back who has slowed past the quarterback eases back onto his line as the drop goes on", async () => {
+loose("a back who has slowed past the quarterback eases back onto his line as the drop goes on", async () => {
   const w = await world();
   for (const more of [{ formation: "iPro", concept: "longDig" }, { concept: "longDig" }]) {
     const state = snapOf(w, more);
@@ -460,7 +468,7 @@ test("a back who has slowed past the quarterback eases back onto his line as the
   }
 });
 
-test("a running back turns into his way round and straightens after", async () => {
+loose("a running back turns into his way round and straightens after", async () => {
   const w = await world();
   const state = snapOf(w);
   let most = 0;
@@ -486,7 +494,7 @@ test("a running back turns into his way round and straightens after", async () =
   assert.equal(was, 0);
 });
 
-test("steering the quarterback into the side a back took moves that back gently", async () => {
+loose("steering the quarterback into the side a back took moves that back gently", async () => {
   const w = await world();
   for (const x of [-1, 1]) {
     const state = snapOf(w, { scramble: true });
@@ -509,7 +517,7 @@ test("steering the quarterback into the side a back took moves that back gently"
   }
 });
 
-test("a man snapped in jet motion goes round from where the snap found him", async () => {
+loose("a man snapped in jet motion goes round from where the snap found him", async () => {
   const w = await world();
   const state = snapOf(w, { motion: { type: "jet" }, snapCount: 1 });
   w.E.command(state, { type: "set" });
@@ -532,6 +540,116 @@ test("a man snapped in jet motion goes round from where the snap found him", asy
     },
   });
   assert.ok(near > 0.7, `passes ${near.toFixed(2)} from him`);
+});
+
+// With solid bodies the simulation takes backs round him itself, and the
+// scene adds only a little spacing (gameday/solid-drawn.js).
+function spaced(w, state, { scale = 1.14, until = 3, each, act } = {}) {
+  const A = w.M.createApart();
+  let first = true;
+  const space = (list, dt = 1 / 60) => {
+    A.frame(state, 0, null);
+    A.update(list, scale, dt, first, true, dt);
+    first = false;
+    return list;
+  };
+  routed(w, state, {
+    scale, until, act,
+    each(list) {
+      for (const { p, x, y } of list) assert.ok(x === p.x && y === p.y, `${p.id} was drawn going round him`);
+      each(space(list), (dt) => space(state.offense.map((p) => ({ p, x: p.x, y: p.y })), dt));
+    },
+  });
+}
+
+test("with solid bodies a back goes round the quarterback where the simulation takes him", async () => {
+  const w = await world();
+  for (const more of [{}, { formation: "iPro", concept: "yankee" }, { formation: "iPro", concept: "paBoot" }, { formation: "aceTwins", concept: "longDig" }])
+    for (const scale of [1.14, 1.75]) {
+      const state = snapOf(w, more);
+      const track = tracker();
+      let sim = 99, drawn = 99, n = 0;
+      spaced(w, state, {
+        scale,
+        each(list, again) {
+          const q = list.find((it) => it.p === state.qb);
+          for (const it of list) {
+            const { p } = it;
+            if (p.pos === "OL" || p === state.qb) continue;
+            sim = Math.min(sim, Math.hypot(p.x - state.qb.x, p.y - state.qb.y));
+            drawn = Math.min(drawn, Math.hypot(it.x - q.x, it.y - q.y));
+            const { off, v } = track(it);
+            if (state.t > 0.6) {
+              assert.ok(v <= 4.5 * scale, `${p.id} moved at ${v.toFixed(1)} yd/s`);
+              assert.ok(off < 0.6 * scale, `${p.id} is ${off.toFixed(2)} off his line`);
+            }
+          }
+          if (++n % 15 === 0) again(0).forEach((it, i) => assert.ok(Math.hypot(it.x - list[i].x, it.y - list[i].y) < 1e-9, `${it.p.id} moved on a held frame`));
+        },
+      });
+      assert.equal(state.solid, 1);
+      const what = `${state.concept} (${state.drop.name}) at ${scale}x`;
+      assert.ok(sim > 0.6, `${what}: the simulation passes ${sim.toFixed(2)} off`);
+      assert.ok(drawn > sim - 0.05, `${what}: drawn ${drawn.toFixed(2)} from him`);
+    }
+});
+
+test("with solid bodies a back thrown to beside the quarterback is drawn where the ball meets him", async () => {
+  const w = await world();
+  const state = snapOf(w, { auto: false, seed: SHORT_THROW.seed });
+  const rb = state.offense.find((p) => p.pos === "RB");
+  const ball = w.B.createBall((o) => new w.three.MeshStandardMaterial(o));
+  const cam = new w.three.PerspectiveCamera(40, 1.6, 0.1, 900);
+  cam.position.set(26, 15, 14);
+  let thrown = false, end = null, after = null;
+  spaced(w, state, {
+    act: (s) => {
+      if (!thrown && s.phase === "live" && rb.y - s.qb.y > SHORT_THROW.past) thrown = !!w.E.command(s, { type: "throw", id: rb.id, throwType: "bullet" });
+    },
+    each(list) {
+      const it = list.find((q) => q.p === rb), off = Math.hypot(it.x - rb.x, it.y - rb.y);
+      const air = state.ball.state === "air";
+      const c = state.carrier ? list.find((q) => q.p.id === state.carrier) : null;
+      const drawn = ball.update(state, air ? null : c ? [c.x, c.y, 1.3] : [state.qb.x, state.qb.y, 1.6], 1.5, cam, 1.2, 0, 0, air ? [state.qb.x, state.qb.y, 2.1] : null, { qbHeld: !c });
+      if (air && state.ball.T - (state.t - state.ball.releaseT) < 1 / 60) end = { drawn, off, want: [state.ball.target.x + it.x - rb.x, state.ball.target.y + it.y - rb.y] };
+      if (state.phase === "yac" && state.t - state.yacStart > 0.6) after = off;
+    },
+  });
+  assert.ok(thrown && state.carrier === rb.id);
+  assert.ok(end && end.off < 0.05, "at the catch he is on his line");
+  assert.ok(Math.hypot(end.drawn.x - end.want[0], end.drawn.y - end.want[1]) < 0.35, "the ball ends where he is drawn");
+  assert.ok(after !== null && after < 0.05, "and he stays on it");
+});
+
+test("with solid bodies a man in jet motion turns into his bend behind the quarterback and straightens after", async () => {
+  const w = await world();
+  const state = snapOf(w, { motion: { type: "jet" }, snapCount: 1 });
+  w.E.command(state, { type: "set" });
+  for (let i = 0; i < 500 && state.phase === "presnap"; i++) {
+    if (w.E.readyToSnap(state)) w.E.command(state, { type: "snap" });
+    if (state.phase === "presnap") w.E.step(state);
+  }
+  assert.ok(state.snapInMotion);
+  const man = state.byId[state.motion.id];
+  const track = tracker();
+  let near = 99, most = 0, turned = 0, last = null;
+  spaced(w, state, {
+    scale: 1.75,
+    until: 1.5,
+    each(list) {
+      const it = list.find((q) => q.p === man), q = list.find((o) => o.p === state.qb);
+      const { v, off } = track(it);
+      assert.ok(it.y - man.y <= 0.05, `shoved ${(it.y - man.y).toFixed(2)} upfield`);
+      assert.ok(v < 9 && off < 1.4, `moved at ${v.toFixed(1)} yd/s, ${off.toFixed(2)} off`);
+      if (it.bendV && Math.hypot(...it.bendV) > 1) turned++;
+      near = Math.min(near, Math.hypot(it.x - q.x, it.y - q.y));
+      most = Math.max(most, off);
+      last = it;
+    },
+  });
+  assert.ok(near > 0.55 * 1.75 && most > 0.2, `passes ${near.toFixed(2)} from him`);
+  assert.ok(turned > 5, "he turns into the bend");
+  assert.ok(!last.bendV && Math.hypot(last.x - man.x, last.y - man.y) < 0.05, "and straightens after");
 });
 
 // A drop on which he has turned to face downfield while still going back.

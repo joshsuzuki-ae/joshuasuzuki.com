@@ -21,7 +21,8 @@ import { moveDir, steer, brake, speedOf, delayedState, closeTime, S0_OVER_TOP } 
 import { createRng } from "./rng.js";
 import { fitTime } from "./ball.js";
 import { routeAhead } from "./route-run.js";
-import { spaceFace } from "./cover-space.js";
+import { spaceFace, startRoom, spotFor, spotTagged, spotHeld, unstep, roomOf, jamOf, hipSide, handsOn, JOB, SPACE, chaseAim, outletEnd } from "./cover-space.js";
+import { gapOf } from "./solid-read.js";
 import { COVERAGES } from "./defense.js";
 
 export const COVER = {
@@ -332,6 +333,7 @@ export function startCover(state, d) {
     reads: !deep && !(state.drop.run || state.drop.rpo || state.drop.option || state.drop.shovel), read: null,
     wound: 0, face: null,
   };
+  if (state.solid) startRoom(state, d);
 }
 
 // Logs a change of gait once it has lasted, and no sooner than `dwell`
@@ -423,11 +425,201 @@ function square(d, x, share) {
   d.faceTarget = { x: d.x + dx, y: d.y - 8 };
 }
 
+// Works d's velocity toward (wx, wy) on his feet, as in close quarters.
+function close(d, wx, wy, top, dt) {
+  const a = d.attrs;
+  const w = hypot(wx, wy);
+  if (w > top) {
+    wx *= top / w;
+    wy *= top / w;
+  }
+  let ex = wx - d.vx;
+  let ey = wy - d.vy;
+  const e = hypot(ex, ey);
+  const lim = Math.min(a.decel, a.lat) * SPACE.jam.feet * dt;
+  if (e > lim) {
+    ex *= lim / e;
+    ey *= lim / e;
+  }
+  d.vx += ex;
+  d.vy += ey;
+  if (d.kin) {
+    d.kin.want = Math.min(w, top);
+    d.kin.asked = true;
+  }
+}
+
+// The jam in press: he steps up to meet his man on the shoulder, gets his
+// hands on him, and rides him a moment before he opens. True when it moved him.
+function pressStep(state, d, r, dt) {
+  const J = SPACE.jam;
+  const L = d.legs;
+  const t = state.t;
+  if (!J.on || (L.room && L.room.jam && L.room.jam.press === 3)) return false;
+  const room = roomOf(state, d);
+  if (!room) return false;
+  const R = room.jam || jamOf(state, d, room);
+  if (R.press === 0) {
+    const g = hypot(d.x - r.x, d.y - r.y);
+    R.press = g < J.press && !(r.startAt > 0.9) ? 1 : 3;
+    R.side = Math.abs(d.x - r.x) > 0.1 ? Math.sign(d.x - r.x) : L.inside;
+  }
+  if (R.press === 3) return false;
+  unstep(d);
+  const g = hypot(d.x - r.x, d.y - r.y);
+  const body = gapOf(d, r) + J.ride;
+  if (R.press === 1 && g < handsOn(d, r)) {
+    R.press = 2;
+    R.at = t;
+  }
+  if (state.ball.state !== "held" || state.scramble || r.status !== "route" || (R.press === 1 && (t > J.by || d.y - r.y < -0.3)) || (R.press === 2 && (t - R.at > J.hold || g > handsOn(d, r) + 0.5))) {
+    R.press = 3;
+    L.sq = false;
+    L.t = -1;
+    if (r.vy > 2) openHips(d, t);
+    return false;
+  }
+  const sx = Math.min(J.side, body * 0.9);
+  const sy = Math.sqrt(Math.max(0, body * body - sx * sx));
+  const tx = r.x + R.side * sx;
+  const ty = r.y + sy;
+  let wx = r.vx + (tx - d.x) * 4;
+  let wy = r.vy + (ty - d.y) * 5;
+  if (R.press === 1) {
+    // He holds his ground until his hands are on, then gives with him.
+    wy = clamp((Math.max(state.los + J.floor, ty) - d.y) * 3, -J.step, 0);
+    wy += Math.max(0, r.vy) * clamp(1 - (g - handsOn(d, r)) / 0.4, 0, 1) * 0.5;
+    wx = clamp(wx, -sideOf(d), sideOf(d));
+  }
+  spotHeld(state, d, JOB.square, r, d.x, d.y);
+  d.faceTarget = { x: lerp(d.x, r.x, 0.5), y: Math.min(r.y, d.y - 3) };
+  L.t = -1;
+  const w = hypot(wx, wy);
+  note(d, t, w < 0.4 ? "still" : wy > Math.abs(wx) ? "pedal" : "shuffle");
+  close(d, wx, wy, d.attrs.speed * 0.8, dt);
+  return true;
+}
+
+const crossAt = (state, r, T) => (r.route && r.route.run ? routeAhead(state, r, T) : { x: r.x + r.vx * T, y: r.y + r.vy * T });
+const MEET = { T: 0, x: 0, y: 0, late: 0 };
+
+// The first place on r's path that d can step into ahead of him without
+// running back at him. `late` is how many seconds short of it he is.
+function meetAt(state, d, r, dir, up, body, top) {
+  const J = SPACE.jam;
+  MEET.late = 9;
+  const v = d.vx * dir;
+  for (let T = 0.1; T <= J.ahead + 1e-6; T += 0.1) {
+    const q = crossAt(state, r, T);
+    const x = q.x;
+    const y = q.y + up * body * J.into;
+    // He won't come back toward him further than his momentum takes him.
+    const back = (d.x + (v < 0 ? d.vx * 0.3 : 0) - x) * dir;
+    if (back > 0.6 && T < J.ahead - 0.05) continue;
+    const D = hypot(x - d.x, y - d.y) || 1e-6;
+    const late = closeTime(d, Math.max(0, D - J.hands), (d.vx * (x - d.x) + d.vy * (y - d.y)) / D, top) - T;
+    if (late < MEET.late) {
+      MEET.T = T;
+      MEET.x = x;
+      MEET.y = y;
+      MEET.late = late;
+    }
+    if (late <= 0) break;
+  }
+  return MEET;
+}
+
+// Seconds until d can cut crosser r, or -1 when he can't get to him inside
+// the five yards where contact is legal.
+export function cutChance(state, d, r) {
+  const J = SPACE.jam;
+  if (state.t < J.read || r.status !== "route" || !r.route || !r.route.run) return -1;
+  const dir = r.home ? -Math.sign(r.home.x - state.ballX) : Math.sign(r.vx);
+  const ahead = (d.x - r.x) * dir;
+  if (ahead < J.front || ahead > J.reach || Math.abs(d.y - r.y) > 5 || r.vx * dir < J.seen || r.y - state.los > 7) return -1;
+  // Only a route that runs flat across inside those five yards.
+  const q = crossAt(state, r, 0.8);
+  const across = (q.x - r.x) * dir;
+  const depth = q.y - state.los;
+  if (across < 2.5 || across < 1.5 * Math.abs(q.y - r.y) || depth < 0.5 || depth > 5) return -1;
+  const m = meetAt(state, d, r, dir, d.y >= r.y - 0.3 ? 1 : -1, gapOf(d, r) + J.ride, d.attrs.speed * J.pace);
+  return m.late <= J.slack && m.y - state.los < 5.6 ? m.T : -1;
+}
+
+// Cutting a crosser: into his path to meet him on the shoulder, with him
+// while he has hold of him, and on his hip after. True when it moved him.
+export function cutStep(state, d, r, cut, dt) {
+  const J = SPACE.jam;
+  const L = d.legs;
+  const t = state.t;
+  unstep(d);
+  const body = gapOf(d, r) + J.ride;
+  const sp = hypot(r.vx, r.vy);
+  if (cut.t0 === undefined) {
+    cut.t0 = t;
+    cut.dir = Math.sign(r.vx) || 1;
+    cut.up = d.y >= r.y - 0.3 ? 1 : -1;
+    cut.look = -1;
+    cut.at = t;
+    cut.x = d.x;
+    cut.y = d.y;
+    cut.late = 0;
+  }
+  const dir = sp > 1.5 ? Math.sign(r.vx) || cut.dir : cut.dir;
+  const holding = !!r.contact && r.contact.by === d.id;
+  const top = paceWith(d, J.pace, sp);
+  if (!cut.collided) {
+    if (t - cut.t0 > J.quit || r.status !== "route") return false;
+    if (t >= cut.look) {
+      const m = meetAt(state, d, r, dir, cut.up, body, top);
+      cut.look = t + J.every;
+      cut.at = t + m.T;
+      cut.x = m.x;
+      cut.y = m.y;
+      cut.late = m.late;
+    }
+    if (cut.late > J.slack + 0.5 && t - cut.t0 > 0.4) return false;
+    spotHeld(state, d, JOB.cut, r, cut.x, cut.y);
+    const ex = cut.x - d.x;
+    const ey = cut.y - d.y;
+    const e = hypot(ex, ey) || 1e-6;
+    // Down into his path, and across with him as he comes.
+    const left = Math.max(0.1, cut.at - t);
+    const T = Math.max(left, 0.25);
+    const wy = clamp(ey / T + r.vy * 0.3, -top, top);
+    const wx = (ex * dir > 0 ? ex / T : ex * 1.5) + r.vx * J.roll * clamp(1 - (left - 0.1) / 0.8, 0, 1);
+    L.t = -1;
+    L.sq = false;
+    d.faceTarget = e < 2.5 ? { x: r.x, y: r.y } : null;
+    if (!L.open && e >= 2.5) openHips(d, t);
+    note(d, t, "run");
+    close(d, wx, wy, top, dt);
+    return true;
+  }
+  if (state.ball.state !== "held" || r.status !== "route") return false;
+  // On the shoulder he met him on, easing off once he lets go.
+  const off = holding ? body : J.carry;
+  const along = holding ? clamp((d.x - r.x) * dir, -0.2, 0.45) : -0.1;
+  const tx = r.x + dir * along;
+  const ty = r.y + cut.up * Math.sqrt(Math.max(0.1, off * off - along * along));
+  if (holding) spotHeld(state, d, JOB.cut, r, tx, ty);
+  else spotHeld(state, d, JOB.help, r, tx, ty);
+  L.t = -1;
+  L.sq = false;
+  if (!L.open && sp > 3) openHips(d, t);
+  d.faceTarget = L.open ? null : { x: r.x, y: r.y };
+  note(d, t, sp < 0.5 ? "still" : "run");
+  close(d, r.vx + (tx - d.x) * J.gain, r.vy + (ty - d.y) * J.gain, top, dt);
+  return true;
+}
+
 // A man defender's technique before he opens. True when it moved him.
 export function squareStep(state, d, r, dt) {
   const L = d.legs;
   const tech = d.cover.tech;
   const t = state.t;
+  if (!L.sq) return false;
+  if (state.solid && tech === "press" && pressStep(state, d, r, dt)) return true;
   if (!L.sq) return false;
   const T = COVER[tech];
   const seen = delayedState(r, t, d.ai.react);
@@ -481,6 +673,10 @@ export function squareStep(state, d, r, dt) {
   else square(d, lerp(r.x, state.qb.x, 0.3), 1);
   const w = hypot(wx, wy);
   L.t = -1;
+  if (state.solid) {
+    spotHeld(state, d, JOB.square, r, d.x, d.y);
+    unstep(d);
+  }
   if (w < 0.3) {
     note(d, t, "still");
     brake(d, dt, COVER.brake);
@@ -495,6 +691,7 @@ export function squareStep(state, d, r, dt) {
 // as his man sinks, driving on the break he saw a reaction ago.
 export function manStep(state, d, r, dt, trail) {
   const L = d.legs;
+  if (L.room) unstep(d);
   const M = COVER.man;
   const a = d.attrs;
   const t = state.t;
@@ -513,7 +710,7 @@ export function manStep(state, d, r, dt, trail) {
     L.peak = sp;
   }
   // Inside him, fading out across the middle of the field.
-  const inside = clamp((state.ballX - r.x) / 3, -1, 1);
+  let inside = clamp((state.ballX - r.x) / 3, -1, 1);
   const slack = L.slack * M.vary;
   const still = r.status === "settled" || sp < 1;
   const X = COVER.cross;
@@ -527,6 +724,7 @@ export function manStep(state, d, r, dt, trail) {
   let top;
   if (up) {
     const over = trail ? M.under - slack : (d.cover.tech === "press" ? M.overPress : M.over) + slack;
+    if (state.solid && Math.abs(inside) > 0.5) inside *= hipSide(state, d, r, Math.sign(inside)) * Math.sign(inside);
     tx = seen.x + inside * M.hip;
     ty = seen.y + over;
     L.broke = false;
@@ -543,10 +741,18 @@ export function manStep(state, d, r, dt, trail) {
       L.low = d.y < r.y - 0.3;
     }
     const low = trail || (L.broke && L.low);
+    const end = L.room && !L.back ? outletEnd(r) : null;
     const lead = still ? 0 : L.back ? M.lead + 0.15 : M.lead - lerp(M.behind * across, X.trail, drag);
     tx = seen.x + seen.vx * lead + inside * M.hip * 0.8 * (1 - across);
     ty = Math.max(state.los + 1, seen.y + seen.vy * Math.max(0, lead) + (low ? -room * 0.7 : room));
     if (L.sink && seen.vy > 0) fy = seen.vy * Math.max(low ? 0 : M.carry, clamp(Math.abs(seen.vx) / 4, 0, 1));
+    if (end) {
+      // He pulls up over the spot his man will work back to. Matching his
+      // pace toward the sideline would carry a late man through it.
+      tx = end.bx + inside * M.hip * 0.8;
+      ty = Math.max(state.los + 1, end.by + (low ? -room * 0.7 : room));
+      fx = fy = 0;
+    }
     top = a.speed * (sp > 4.5 ? M.run : M.drive);
     if (drag > 0.5) {
       top = paceWith(d, M.run, hypot(r.vx, r.vy));
@@ -564,6 +770,11 @@ export function manStep(state, d, r, dt, trail) {
       fx = seen.vx * 0.8;
       fy = Math.max(0, seen.vy) * clamp((seen.y + M.backOver - wait + 2) / 2, 0, 1);
     }
+  }
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.man, r, tx, ty);
+    tx = q.x;
+    ty = q.y;
   }
   const ex = tx - d.x;
   const ey = ty - d.y;
@@ -585,7 +796,7 @@ export function manStep(state, d, r, dt, trail) {
   const gx = d.x - r.x;
   const gy = d.y - r.y;
   const gap = hypot(gx, gy);
-  if (gap < M.body) {
+  if (gap < M.body && !(L.room && L.room.t === t && SPACE.room.on)) {
     const side = Math.abs(gx) > 0.15 ? Math.sign(gx) : L.inside;
     const push = (M.body - gap) * 3;
     if (Math.abs(gy) > Math.abs(gx) * 1.5 && !up) wy += Math.sign(gy) * push;
@@ -671,11 +882,19 @@ export function ahead(state, r, T, see = 0.25) {
 export function deepStep(state, d, r, tx, floor, over, dt) {
   const D = COVER.deep;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const p = ahead(state, r, D.lead, D.see);
   const up = p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.6;
   tx = clamp(tx, 1, FIELD_W - 1);
+  if (state.solid) {
+    const y0 = Math.max(floor, (up ? r.y : p.y) + over);
+    const q = spotFor(state, d, JOB.deep, r, tx, y0);
+    tx = q.x;
+    over += q.y - y0;
+    if (q.y > y0) floor += q.y - y0;
+  }
   const ex = tx - d.x;
   const top = up ? paceWith(d, D.run, hypot(r.vx, r.vy)) : a.speed * D.run;
   // Across: never faster than he can stop in.
@@ -741,11 +960,18 @@ export const climbing = (r) => r.status === "route" && r.vy > 2.5 && Math.abs(r.
 export function carryStep(state, d, r, tx, floor, most, over, dt) {
   const U = COVER.under;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const p = ahead(state, r, U.lead, U.see);
-  const ty = clamp(r.y + over, floor, most);
+  let ty = clamp(r.y + over, floor, most);
   tx = clamp(tx, 1, FIELD_W - 1);
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.carry, r, tx, ty);
+    tx = q.x;
+    over += q.y - ty;
+    ty = q.y;
+  }
   const ex = tx - d.x;
   const top = paceWith(d, U.run, hypot(r.vx, r.vy));
   const cx = Math.min(Math.abs(ex) * U.gain, Math.sqrt(a.decel * 1.1 * Math.abs(ex))) * Math.sign(ex);
@@ -811,6 +1037,7 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   const a = d.attrs;
   const L = d.legs;
   const t = state.t;
+  if (L.room) unstep(d);
   // The spot's own motion.
   const gapT = t - L.t;
   const mx = tx - L.x;
@@ -825,6 +1052,11 @@ export function coverSteer(state, d, tx, ty, dt, opts) {
   L.x = tx;
   L.y = ty;
   L.t = t;
+  if (state.solid && !(opts && opts.own)) {
+    const q = spotTagged(state, d, tx, ty);
+    tx = q.x;
+    ty = q.y;
+  }
   const sv = hypot(L.vx, L.vy);
   const ex = tx - d.x;
   const ey = ty - d.y;
@@ -1004,6 +1236,7 @@ const SET = { speed: 0, vEnd: 0, drive: 1, brake: 0.9, turn: 1, free: true };
 export function biteStep(state, d, r, dt) {
   const B = COVER.bite;
   const L = d.legs;
+  if (L.room) unstep(d);
   const a = d.attrs;
   const t = state.t;
   const b = r.breaks && r.breaks[0];
@@ -1051,8 +1284,13 @@ export function biteStep(state, d, r, dt) {
   const early = Math.max(0, L.meet - soon);
   const going = roll - early;
   const lag = early <= 0 ? 0 : 0.5 * B.push * (roll * roll - (going > 0 ? going * going : 0));
-  const tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
-  const ty = Math.max(state.los + 6, p.y - uy * lag);
+  let tx = clamp(p.x - ux * lag, 1.5, FIELD_W - 1.5);
+  let ty = Math.max(state.los + 6, p.y - uy * lag);
+  if (state.solid) {
+    const q = spotFor(state, d, JOB.bite, r, tx, ty);
+    tx = q.x;
+    ty = q.y;
+  }
   const ex = tx - d.x;
   const ey = ty - d.y;
   const e = hypot(ex, ey);
@@ -1174,6 +1412,10 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
   L.t = -1;
   L.sq = false;
   L.bail = false;
+  if (state.solid) {
+    unstep(d);
+    spotHeld(state, d, JOB.ball, null, tx, ty);
+  }
   note(d, state.t, "run", true);
   BALL.speed = a.speed * Math.min(COVER.ballPace, (opts && opts.speedFrac) ?? 1);
   if (opts && opts.arrive === false) {
@@ -1184,6 +1426,11 @@ export function ballSteer(state, d, tx, ty, dt, opts) {
     BALL.vEnd = clamp(need, 1.5, COVER.ballEnd);
     BALL.speed = Math.min(BALL.speed, Math.max(need * 1.3, 3));
     if (inStride(state, d, tx, ty, remain, dt)) return;
+    if (state.solid) {
+      const q = chaseAim(state, d, tx, ty, remain, a.speed * COVER.ballPace);
+      tx = q.x;
+      ty = q.y;
+    }
   }
   steer(d, tx, ty, dt, BALL);
 }

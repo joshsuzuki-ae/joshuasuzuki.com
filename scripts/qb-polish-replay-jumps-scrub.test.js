@@ -14,11 +14,21 @@ import { createCatchEase, createApart, createRoundQb, createMotion, momentOf, ca
 import { rememberApart } from "../qb/js/gameday/tape-kept.js";
 import { rememberRoundQb } from "../qb/js/gameday/tape-kept-round.js";
 import { scrubbable, spacingDt } from "../qb/js/gameday/tape-scrub.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import { DT, PHASES, played } from "./qb-camera-plays.js";
 
+// Runs `fn` on snaps without solid bodies.
+function unsolid(fn) {
+  const was = SOLID.on;
+  SOLID.on = false;
+  try { return fn(); } finally { SOLID.on = was; }
+}
+
 // A catch with a hop onto the ball of over 0.3 yd, and a sack.
-const PASS = played("2027-01-07", "reid", "best");
+const PASS = played("2026-12-29", "mcvay", "best");
 const SACK = played("2027-01-01", "shanahan", "hold");
+// The same sack without solid bodies, where more of the spacing is drawn.
+const LOOSE = unsolid(() => played("2027-01-01", "shanahan", "hold"));
 const bytes = fs.readFileSync(new URL("../qb/js/gameday/assets/mocap.bin", import.meta.url));
 const clips = parseClips(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 const theme = resolveTheme({ playbook: "reid", seedKey: "scrub", kickoff: "day", weather: { kind: "clear" } });
@@ -151,7 +161,7 @@ test("the new renderer draws the catcher in the same place however the moment is
 });
 
 // The standard renderer's spacing over a tape, driven as scene.js drives it.
-function spacer(P, { apart = rememberApart(createApart()), round = null, qb1 = false } = {}) {
+function spacer(P, { apart = rememberApart(createApart()), round = null, qb1 = false, scale = 1 } = {}) {
   const overlay = createStateOverlay(), motion = createMotion();
   let last = null, now = 1;
   return (x, { paused = false, cut = false, eyes } = {}) => {
@@ -165,11 +175,11 @@ function spacer(P, { apart = rememberApart(createApart()), round = null, qb1 = f
     const list = [...P.s.offense, ...P.s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead), fixed: p.id === eyes }));
     const spaceDt = spacingDt(play, dt);
     if (round) {
-      if (round.frame) round.frame(play, lead, eyes, 1, DT);
-      round.update(list, play, { scale: 1, dt: spaceDt, lead, cut, eyes });
+      if (round.frame) round.frame(play, lead, eyes, scale, DT);
+      round.update(list, play, { scale, dt: spaceDt, lead, cut, eyes });
     } else {
-      if (apart.frame) apart.frame(play, lead, eyes, 1, DT);
-      apart.update(list, 1, DT, cut, true, spaceDt);
+      if (apart.frame) apart.frame(play, lead, eyes, scale, DT);
+      apart.update(list, scale, DT, cut, true, spaceDt);
     }
     return list.map((it) => [it.x - aheadX(it.p, lead), it.y - aheadY(it.p, lead)]);
   };
@@ -192,12 +202,13 @@ function worstStep(P, seen, make) {
   return worst;
 }
 
-test("spacing sought back to a played step is what was drawn there", () => {
-  const P = SACK, n = Math.min(200, P.frames.length - 1);
-  const plain = playThrough(spacer(P, { apart: createApart() }), n);
-  const at = spacer(P), seen = playThrough(at, n);
-  seen.forEach((s, x) => assert.equal(gap(s, plain[x]), 0, `first pass unchanged at ${x}`));
-  const [was, x] = worstStep(P, seen, () => spacer(P, { apart: createApart() }));
+// Plays `P` through, then seeks about in it and expects the spacing drawn.
+function soughtBack(P, scale) {
+  const n = Math.min(200, P.frames.length - 1), plain = () => spacer(P, { apart: createApart(), scale });
+  const bare = playThrough(plain(), n);
+  const at = spacer(P, { scale }), seen = playThrough(at, n);
+  seen.forEach((s, x) => assert.equal(gap(s, bare[x]), 0, `first pass unchanged at ${x}`));
+  const [was, x] = worstStep(P, seen, plain);
   assert.ok(was > 0.1, `settling afresh differs (${was})`);
   const held = { paused: true };
   assert.ok(gap(at(x, held), seen[x]) < 1e-5, "sought back");
@@ -218,8 +229,18 @@ test("spacing sought back to a played step is what was drawn there", () => {
   assert.ok(gap(mid, want) < 0.02, "between two kept steps");
   // From the helmet nothing was kept, so it settles as it did.
   const eyes = P.s.qb.id;
-  assert.ok(gap(at(x, { paused: true, cut: true, eyes }), spacer(P, { apart: createApart() })(x, { eyes })) < 0.05);
+  assert.ok(gap(at(x, { paused: true, cut: true, eyes }), plain()(x, { eyes })) < 0.05);
+}
+
+test("spacing sought back to a played step is what was drawn there", () => {
+  soughtBack(LOOSE, 1);
   assert.match(src("js/gameday/scene.js"), /rememberApart\(createApart\(\)\)[\s\S]*apart\.frame\(play, pLead, frame\.eyes, figScale, dt\);\n\s*apart\.update\(/);
+});
+
+test("with solid bodies the spacing sought back to is what was drawn there", () => {
+  assert.equal(SACK.s.solid, 1);
+  // Drawn larger, as on a phone held upright, where more of them need room.
+  soughtBack(SACK, 1.75);
 });
 
 test("spacing on a step never played, and on QB1's tape, is as it was", () => {
@@ -244,7 +265,7 @@ test("the new renderer spaces players alike however the moment is reached", () =
 });
 
 test("the bend round the quarterback is put back on a seek", () => {
-  const P = SACK, n = Math.min(200, P.frames.length - 1);
+  const P = LOOSE, n = Math.min(200, P.frames.length - 1);
   const plain = () => spacer(P, { round: createRoundQb() });
   const at = spacer(P, { round: rememberRoundQb(createRoundQb()) }), seen = playThrough(at, n);
   playThrough(plain(), n).forEach((s, x) => assert.equal(gap(s, seen[x]), 0, `first pass unchanged at ${x}`));
@@ -255,4 +276,15 @@ test("the bend round the quarterback is put back on a seek", () => {
   assert.ok(gap(at(x, { paused: true }), seen[x]) < 1e-9);
   for (let i = x + 1; i <= x + 20; i++) assert.ok(gap(at(i), seen[i]) < 1e-6, `plays on as before at ${i}`);
   assert.match(src("js/gameday/scene.js"), /rememberRoundQb\(createRoundQb\(\)\)[\s\S]*roundQb\.frame\(play, pLead, frame\.eyes, figScale, dt\);\n\s*roundQb\.update\(/);
+});
+
+test("with solid bodies nobody bends round the quarterback, played or sought", () => {
+  const P = SACK, n = Math.min(200, P.frames.length - 1), none = (m, what) => assert.ok(m.every((v) => v[0] === 0 && v[1] === 0), what);
+  assert.equal(P.s.solid, 1);
+  const at = spacer(P, { round: rememberRoundQb(createRoundQb()) });
+  playThrough(at, n).forEach((m, x) => none(m, `played to ${x}`));
+  none(at(60, { paused: true }), "sought back");
+  none(at(75, { paused: true }), "sought forward");
+  for (let i = 76; i <= 95; i++) none(at(i), `plays on at ${i}`);
+  none(spacer(P, { round: createRoundQb() })(60), "settled afresh");
 });

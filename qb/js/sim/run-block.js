@@ -12,6 +12,7 @@
 //
 // State a picture may read: s.blocks, s.runFit.jobs, d.rush.shedAt.
 
+import { solidStep } from "./solid.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, sin, log } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
@@ -83,6 +84,42 @@ export const SCHEMES = {
   draw: { kind: "draw", flow: 0.3, flowFor: 1.5, fire: 2.6, give: 1.4, lb: 0.6, combos: 1, combo: 0.8, sell: 0.8 },
 };
 
+// A pair that has been locked up a while settles onto its feet. The first
+// stretch of a wide zone keeps its pace; after that no pair is carried
+// faster than two men fighting each other can go.
+export const SETTLE = {
+  on: true,
+  from: 1.4, // seconds after the snap when pairs begin to settle
+  over: 0.9, // and how long that takes
+  vary: 0.4, // how much sooner or later each pair does
+  free: 4, // yd/s allowed as that begins
+  most: 1.25, // and once it has settled
+  flow: 0.45, // share of the front's flow it keeps
+  surge: 0.5, // and of the surge downfield
+  surgeFrom: 2, // when the surge begins to die away
+  surgeFor: 1.4, // and over how many seconds
+  left: 0.25, // share of it left then
+  held: 0.8, // seconds a block has lasted before it can be torn apart
+  torn: 1.7, // yards apart at which a pair knocked apart lets go
+  drag: 4.5, // yd/s at which one carried along does
+  dragFor: 0.25, // after this many seconds of it
+};
+
+// A block that holds gives only so much ground. A beaten one and a draw's
+// rushers still come on.
+export const ANCHOR = {
+  on: true,
+  give: 0.6, // yards a pair may be driven back from the deepest it got
+  two: 0.3, // and a double team
+  lost: 1.3, // and a beaten block
+  vary: 0.3, // how much more or less each pair gives
+  most: 0.8, // yd/s back at most while it has all of that left
+  lostMost: 1.6, // and a beaten block
+  push: 3, // yd/s on for each yard it has been carried past that
+  acc: 10, // yd/s per second it digs in at
+  join: 0.25, // yards more reach for the second man of a double team
+};
+
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${what}`);
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
 
@@ -149,6 +186,7 @@ export function fitStep(state, dt) {
   const rb = state.byId[m.rb];
   meshStep(state, rb, dt);
   moveFit(state, dt, null);
+  if (state.solid) solidStep(state, dt, "fit");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
   return state.t >= m.at - dt * 0.5;
@@ -449,8 +487,38 @@ export function fitRun(state, runType, side, kept = null) {
 
 // ------------------------------------------------------------ blocks
 
-export const foeOf = (fit, id) => fit.foes.find((d) => d.id === id);
-export const manOf = (fit, id) => fit.men.find((m) => m.id === id);
+export function foeOf(fit, id) {
+  const L = fit.foes;
+  for (let i = 0; i < L.length; i++) if (L[i].id === id) return L[i];
+  return undefined;
+}
+export function manOf(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].id === id) return L[i];
+  return undefined;
+}
+// The first man going for defender `id`.
+function manOn(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].on === id) return L[i];
+  return undefined;
+}
+function wanted(fit, id) {
+  const L = fit.men;
+  for (let i = 0; i < L.length; i++) if (L[i].on === id || L[i].next === id) return true;
+  return false;
+}
+// The fit moveFit() is working on, whose players BODIES holds.
+let fitting = null;
+// The player of record `r`.
+function bodyOf(state, fit, r) {
+  if (fit === fitting) {
+    const nb = fit.men.length;
+    for (let i = nb; i < BODIES.length; i++) if (BODIES[i].r === r) return BODIES[i].p;
+    for (let i = 0; i < nb; i++) if (BODIES[i].r === r) return BODIES[i].p;
+  }
+  return state.byId[r.id];
+}
 
 function kindOf(m, d) {
   if (m.job === "pull") return "pull";
@@ -491,6 +559,7 @@ function engage(state, fit, m, d) {
   const p = state.byId[m.id];
   const q = state.byId[d.id];
   m.since = state.t;
+  if (!d.by.length) d.top = q.y;
   const l = dist(p, q) || 1;
   m.ox = (p.x - q.x) / l;
   m.oy = (p.y - q.y) / l;
@@ -526,6 +595,7 @@ export function release(state, m, d, rest = 0.6) {
   m.on = null;
   m.until = 0;
   m.cake = 0;
+  if (m.drag) m.drag = 0;
   m.leave = 0;
   m.rest = state.t + rest;
   m.was = d.id;
@@ -603,9 +673,13 @@ export function moveFit(state, dt, run) {
   const flow = flowAt(S, t) * side;
   const rb = state.byRole.rb;
   before(state, fit);
-
-  for (const d of fit.foes) {
-    const q = state.byId[d.id];
+  fitting = fit;
+  ahead = false;
+  const F = fit.foes;
+  const nb = fit.men.length;
+  for (let i = 0; i < F.length; i++) {
+    const d = F[i];
+    const q = BODIES[nb + i].p;
     if (q.down > 0) {
       q.down = Math.max(0, q.down - dt);
       ease(q, 0, 0, dt, 8);
@@ -629,8 +703,10 @@ export function moveFit(state, dt, run) {
       }
     }
   }
-  for (const m of fit.men) {
-    const p = state.byId[m.id];
+  const M = fit.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    const p = BODIES[i].p;
     if (p.down > 0) {
       p.down = Math.max(0, p.down - dt);
       ease(p, 0, 0, dt, 8);
@@ -640,6 +716,14 @@ export function moveFit(state, dt, run) {
     else seek(state, fit, S, m, p, flow, dt, run, rb);
   }
   apart(state, fit, dt, run);
+  fitting = null;
+}
+
+// The share of its pace (vx, vy) a pair `calm` of the way settled keeps.
+function settled(vx, vy, calm, k) {
+  const v = hypot(vx, vy);
+  const most = lerp(SETTLE.free, SETTLE.most * k, calm);
+  return v > most ? most / v : 1;
 }
 
 // An engaged defender and the men on him.
@@ -650,13 +734,17 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   const age = state.t - m.since;
   let vx;
   let vy;
+  const Z = SETTLE;
+  const calm = Z.on && state.solid && m.job !== "stalk" ? clamp((state.t - Z.from + (m.luck - 0.5) * Z.vary) / Z.over, 0, 1) : 0;
+  if (calm > 0) flow *= 1 - (1 - Z.flow) * calm;
   if (d.lvl === 0) {
     const edge = Math.abs(d.l) > 3.5 * fit.wide;
     let push = B.drive + m.push + fit.bias + (two ? B.comboPush : 0) + (fit.lean || 0);
     if (m.lost) push -= 1.2;
     // The first surge dies away, and the front rolls on after the back.
     push *= clamp(1.2 - age / 2.5, 0.3, 1.2);
-    const surge = B.surge * clamp((state.t - 1.2) / 0.8, 0, 1) * (m.lost ? 0 : 1);
+    let surge = B.surge * clamp((state.t - 1.2) / 0.8, 0, 1) * (m.lost ? 0 : 1);
+    if (calm > 0) surge *= lerp(1, Z.surge * clamp(1 - (state.t - Z.surgeFrom) / Z.surgeFor, Z.left, 1), calm);
     vx = flow * m.k * (edge && S.kind !== "zone" ? 0.6 : 0.9);
     vy = push + surge;
     if (m.kick) {
@@ -669,6 +757,11 @@ function pair(state, fit, S, d, q, flow, dt, run) {
       vy = -1.2 * clamp(1.5 - age, 0.2, 1.2);
       vx = Math.sign(d.l) * fit.side * 0.8;
     } else if (m.job === "base" && edge) vx += Math.sign(d.l) * fit.side * 0.3 * clamp(1.2 - age, 0, 1);
+    if (calm > 0) {
+      const k = settled(vx, vy, calm, m.k);
+      vx *= k;
+      vy *= k;
+    }
     // A little give and take.
     vy += 0.45 * sin(state.t * 3.1 + m.luck * 40);
     vx += 0.4 * sin(state.t * 2.3 + m.luck * 70);
@@ -678,18 +771,41 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     if (m.job === "stalk") {
       vx *= 0.5;
       vy = 0.2 + m.push * 0.4;
+    } else if (calm > 0) {
+      const k = settled(vx, vy, calm, m.k);
+      vx *= k;
+      vy *= k;
     }
   }
   // Working off toward the side he'll win on.
   if (!two && m.until && age > m.until - 0.5 && run) vx += (q.rush ? q.rush.winSide : Math.sign(run.rb.x - q.x) || 1) * 0.8;
   // The hole opens for the carrier.
+  let acc = age < 0.5 ? (q.vy < -1.5 ? 11 : 8) : 5;
   if (run) {
-    const c = clearOf(q, run, 1.5);
+    let c = clearOf(q, run, 1.5);
+    if (run.part) c = run.part(d, q, c);
+    if (c.own) {
+      vx *= 1 - c.own;
+      vy *= 1 - c.ownY;
+      acc = Math.max(acc, 8);
+    }
     vx += c.x * 3;
     vy += c.y * 3;
   }
-  ease(q, vx, vy, dt, age < 0.5 ? (q.vy < -1.5 ? 11 : 8) : 5);
-  face(q, state.byId[m.id]);
+  const A = ANCHOR;
+  if (A.on && state.solid && d.lvl === 0 && !(S.kind === "draw" && d.role === "rush")) {
+    // He digs in before he is walked back.
+    if (!(d.top >= q.y)) d.top = q.y;
+    const give = (m.lost ? A.lost : two ? A.two : A.give) * (1 + (m.luck - 0.5) * 2 * A.vary);
+    const left = give - (d.top - q.y);
+    const least = left > 0 ? -(m.lost ? A.lostMost : A.most) * Math.min(1, left / 0.3) : Math.min(1.5, -left * A.push);
+    if (vy < least) {
+      vy = least;
+      if (q.vy < least - 0.3) acc = Math.max(acc, A.acc);
+    }
+  }
+  ease(q, vx, vy, dt, acc);
+  face(q, bodyOf(state, fit, m));
   if (q.rush) q.rush.engagedT += dt;
 }
 
@@ -699,25 +815,44 @@ const backEndOf = (fit) => {
   return b;
 };
 
-const CL = { x: 0, y: 0 };
+const CL = { x: 0.5, y: 0.5 };
+// The carrier's path just ahead of him, the same for everyone in one step
+// of moveFit(): x, y and heading at four moments.
+const AHEAD = new Float64Array(16);
+let ahead = false;
 // A push away from the carrier's path just ahead of him.
 function clearOf(q, run, room) {
   CL.x = 0;
   CL.y = 0;
+  if (!ahead) {
+    for (let i = 0; i < 16; i += 4) {
+      const c = run.at(run.t + (i >> 2) * 0.25);
+      AHEAD[i] = c.x;
+      AHEAD[i + 1] = c.y;
+      AHEAD[i + 2] = c.hx;
+      AHEAD[i + 3] = c.hy;
+    }
+    ahead = true;
+  }
   let best = room;
-  for (let i = 0; i < 4; i++) {
-    const c = run.at(run.t + i * 0.25);
-    const dx = q.x - c.x;
-    const dy = q.y - c.y;
+  const far2 = room * room * 1.0001 + 1e-9;
+  const qx = q.x;
+  const qy = q.y;
+  for (let i = 0; i < 16; i += 4) {
+    const dx = qx - AHEAD[i];
+    const dy = qy - AHEAD[i + 1];
+    if (dx * dx + dy * dy > far2) continue;
     const d = hypot(dx, dy);
     if (d < best) {
       best = d;
+      const hx = AHEAD[i + 2];
+      const hy = AHEAD[i + 3];
       // Sideways off his line.
-      let s = dx * c.hy - dy * c.hx;
+      let s = dx * hy - dy * hx;
       s = Math.abs(s) < 0.05 ? (q.num % 2 ? 1 : -1) : Math.sign(s);
       const w = (room - d) / room;
-      CL.x = c.hy * s * w;
-      CL.y = -c.hx * s * w;
+      CL.x = hy * s * w;
+      CL.y = -hx * s * w;
     }
   }
   return CL;
@@ -725,7 +860,7 @@ function clearOf(q, run, room) {
 
 function hold(state, fit, S, m, p, dt, run) {
   const d = foeOf(fit, m.on);
-  const q = state.byId[d.id];
+  const q = bodyOf(state, fit, d);
   const age = state.t - m.since;
   // Where he wants to stand on his man.
   let wx = m.lev * fit.side;
@@ -799,6 +934,16 @@ function hold(state, fit, S, m, p, dt, run) {
   }
   if (d.by.length > 1) return;
   let over = age > m.until;
+  // Knocked off his man, or swept along with the play: the block is over.
+  // (The one he means to run into holds on for that.)
+  if (run && !over && SETTLE.on && state.solid && m.job !== "stalk" && age > SETTLE.held && state.t > SETTLE.from) {
+    const dragged = hypot(q.vx, q.vy) > SETTLE.drag;
+    if (dragged || m.drag) m.drag = Math.max(0, (m.drag || 0) + (dragged ? dt : -dt));
+    if (g > SETTLE.torn || m.drag > SETTLE.dragFor) {
+      const W = state.runWay;
+      over = !(W && ((W.into && W.intoG === d.id) || (W.drive === d.id && !W.hits)));
+    }
+  }
   // Once the carrier is well past, the block is let go.
   if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6 + (m.unit === "line" ? PICK.past : 0)) over = true;
   if (over && (run || m.lost)) {
@@ -808,7 +953,7 @@ function hold(state, fit, S, m, p, dt, run) {
   }
 }
 
-const OFF = { x: 0, y: 0 };
+const OFF = { x: 0.5, y: 0.5 };
 function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const B = RUNBLOCK;
   const t = state.t;
@@ -816,7 +961,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const X = (l) => state.ballX + l * side;
   if (t < m.off) return ease(p, 0, 0, dt);
   let d = m.on ? foeOf(fit, m.on) : null;
-  let q = d ? state.byId[d.id] : null;
+  let q = d ? bodyOf(state, fit, d) : null;
   if (q && (q.down > 0 || (d.by.length && !(m.job === "combo" || m.mate)) || (run && d.id === run.tackler && run.left < 0.9) || (run && d.id === run.misser))) {
     m.on = null;
     d = q = null;
@@ -860,7 +1005,8 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
 
   if (q) {
     const gap = dist(p, q);
-    if (gap < B.touch + (d.lvl === 0 ? 0 : 0.1) && t >= m.rest) return engage(state, fit, m, d);
+    const join = d.by.length && ANCHOR.on && state.solid ? ANCHOR.join : 0;
+    if (gap < B.touch + (d.lvl === 0 ? 0 : 0.1) + join && t >= m.rest) return engage(state, fit, m, d);
     // Aim at the half of him he means to take.
     let ax = q.x + q.vx * 0.25;
     let ay = q.y + q.vy * 0.25 - 0.6;
@@ -930,10 +1076,9 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     for (const e of fit.foes) {
       if (e.by.length || e.id === m.was || e.lvl === 2 || e.role === "read") continue;
       if (run && (e.id === run.tackler || e.id === run.misser)) continue;
-      if (fit.men.some((o) => o.on === e.id || o.next === e.id)) continue;
-      const o = state.byId[e.id];
+      const o = bodyOf(state, fit, e);
       const g = dist(o, p);
-      if (g < bd && o.y > p.y - 0.5 && !(o.down > 0)) {
+      if (g < bd && o.y > p.y - 0.5 && !(o.down > 0) && !wanted(fit, e.id)) {
         bd = g;
         best = e;
       }
@@ -1020,7 +1165,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
 
   const x0 = state.ballX + d.l * side;
   if (d.lvl === 0) {
-    const claimed = fit.men.some((m) => m.on === d.id);
+    const claimed = manOn(fit, d.id) !== undefined;
     d.claimed = claimed;
     face(q, rb);
     if (d.role === "rush" || (S.sell && t < S.sell + 0.2)) {
@@ -1028,7 +1173,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
       runTo(q, x0 + out * (d.role === "rush" ? 0.8 : 0), los - (d.role === "rush" ? 2.6 : 0.8), d.role === "rush" ? 4.2 : 2.6, dt, 0.5);
       return;
     }
-    if (claimed && d === backEndOf(fit) && S.kind === "gap" && d.l < -3.4 * fit.wide) {
+    if (claimed && S.kind === "gap" && d.l < -3.4 * fit.wide && d === backEndOf(fit)) {
       // The backside end on a gap run comes inside to the hinge.
       return runTo(q, state.ballX - side * 3.2 * fit.wide, los + d.f - S.give, 2.4, dt, 0.3);
     }
@@ -1068,7 +1213,7 @@ function foe(state, fit, S, d, q, flow, dt, run, rb) {
 
   // Deep men: give ground, then come downhill once they read run.
   face(q, rb);
-  const stalker = fit.men.find((m) => m.on === d.id);
+  const stalker = manOn(fit, d.id);
   if (t < d.read + (S.sell ? 0.8 : 0)) {
     ease(q, side * 0.3, d.f < 3 ? 1.5 : 1.3 * d.k, dt, 4);
     return;
@@ -1128,8 +1273,26 @@ function chase(state, fit, d, q, dt, run) {
 // gives way less than a free one, and his whole block moves with him; the
 // carrier, the quarterback and the man making the tackle give none.
 const BODIES = [];
-const FIX = [];
-const MEET = { x: 0, y: 0, hard: false };
+let FIX = new Float64Array(64);
+const MEET = { x: 0.5, y: 0.5, hard: false };
+// Where each body stands and how it moves, for one pass of apart().
+let PX = new Float64Array(32), PY = new Float64Array(32), PVX = new Float64Array(32), PVY = new Float64Array(32);
+
+// Whether parting() is sure to find nothing for any room whose square is under `room2` and
+// any look up to `look`.
+function unmet(rx, ry, vx, vy, room2, look) {
+  if (!(rx * rx + ry * ry > room2)) return false;
+  const vv = vx * vx + vy * vy;
+  if (vv > 1) {
+    const tc = -(rx * vx + ry * vy) / vv;
+    if (tc > 0 && tc < look) {
+      const mx = rx + vx * tc;
+      const my = ry + vy * tc;
+      return mx * mx + my * my > room2;
+    }
+  }
+  return true;
+}
 
 // The change in b's velocity relative to a that keeps them `room` apart.
 function parting(a, b, room, look, most, tie) {
@@ -1142,7 +1305,6 @@ function parting(a, b, room, look, most, tie) {
   const vx = b.vx - a.vx;
   const vy = b.vy - a.vy;
   const vv = vx * vx + vy * vy;
-  const g = hypot(rx, ry);
   const tc = vv > 1 ? -(rx * vx + ry * vy) / vv : -1;
   if (tc > 0 && tc < look) {
     const mx = rx + vx * tc;
@@ -1159,6 +1321,7 @@ function parting(a, b, room, look, most, tie) {
       if (tc < 0.25) MEET.hard = true;
     }
   }
+  const g = rx * rx + ry * ry > room * room * 1.0001 + 1e-9 ? room : hypot(rx, ry);
   if (g < room) {
     const nx = g > 0.03 ? rx / g : tie;
     const ny = g > 0.03 ? ry / g : 0;
@@ -1177,9 +1340,10 @@ function parting(a, b, room, look, most, tie) {
 // steering, which goes on underneath as if it weren't there.
 function before(state, fit) {
   const nb = fit.men.length;
-  BODIES.length = nb + fit.foes.length;
-  for (let i = 0; i < BODIES.length; i++) {
-    const B = BODIES[i] || (BODIES[i] = { p: null, r: null, w: 1, lead: -1, held: false, lim: 0, vx: 0, vy: 0 });
+  const n = nb + fit.foes.length;
+  if (BODIES.length !== n) BODIES.length = n;
+  for (let i = 0; i < n; i++) {
+    const B = BODIES[i] || (BODIES[i] = { p: null, r: null, w: 0.5, lead: -1, held: false, lim: 0.5, vx: 0.5, vy: 0.5 });
     const r = (B.r = i < nb ? fit.men[i] : fit.foes[i - nb]);
     const p = (B.p = state.byId[r.id]);
     if (r.sx === undefined) r.sx = r.sy = 0;
@@ -1198,6 +1362,13 @@ function apart(state, fit, dt, run) {
   const A = RUNBLOCK.apart;
   const nb = fit.men.length;
   const n = BODIES.length;
+  if (PX.length < n) {
+    PX = new Float64Array(n * 2);
+    PY = new Float64Array(n * 2);
+    PVX = new Float64Array(n * 2);
+    PVY = new Float64Array(n * 2);
+    FIX = new Float64Array(n * 4);
+  }
   for (let i = 0; i < n; i++) {
     const B = BODIES[i];
     const p = B.p;
@@ -1226,18 +1397,32 @@ function apart(state, fit, dt, run) {
       B.p.vy += B.r.sy;
       B.r.sx = B.r.sy = 0;
     }
+    PX[i] = B.p.x;
+    PY[i] = B.p.y;
+    PVX[i] = B.p.vx;
+    PVY[i] = B.p.vy;
   }
   const reach = A.gap + 10 * A.lookRb;
+  // The most room and the longest look any pair below can have.
+  const widest = Math.max(A.gap, 0.6, PICK.spread, run && run.gap ? run.gap : 0) + 0.15;
+  const wide2 = widest * widest * 1.0001 + 1e-9;
+  const longest = Math.max(A.look, A.lookRb);
   for (let i = 0; i < n; i++) {
     const I = BODIES[i];
     const a = I.p;
+    const ax = PX[i];
+    const ay = PY[i];
+    const avx = PVX[i];
+    const avy = PVY[i];
     for (let j = i + 1; j < n; j++) {
+      const dx = PX[j] - ax;
+      if (dx > reach || dx < -reach) continue;
+      const dy = PY[j] - ay;
+      if (dy > reach || dy < -reach) continue;
+      if (unmet(dx, dy, PVX[j] - avx, PVY[j] - avy, wide2, longest)) continue;
       const J = BODIES[j];
-      const b = J.p;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
       if (I.lead === J.lead || I.w + J.w === 0) continue;
+      const b = J.p;
       let room = A.gap;
       if (i < nb && j >= nb) {
         const m = fit.men[i];
@@ -1253,6 +1438,7 @@ function apart(state, fit, dt, run) {
         if (m.on && m.on === o.on) room = 0.6;
         else if (m.unit === "line" && o.unit === "line" && m.job !== "pull" && o.job !== "pull") room = PICK.spread;
       } else if (i >= nb && I.held && J.held) room = PICK.spread;
+      else if (i >= nb && run && run.gap) room = run.gap;
       // The man going for the tackle is seen sooner.
       const one = I.w === 0 || J.w === 0;
       if (!parting(a, b, one ? room + 0.15 : room, one ? A.lookRb : I.held && J.held ? A.look * 0.5 : A.look, one ? A.mostRb : A.most, (i + j) % 2 ? 1 : -1)) continue;
@@ -1272,21 +1458,32 @@ function apart(state, fit, dt, run) {
     if (I.w === 0) continue;
     for (let c = 0; c < 2; c++) {
       const o = c ? qb : rb;
-      const room = c ? A.qb : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : A.rb;
+      let room = c ? A.qb : isFoe ? (run && run.left < 0.3 ? 0.9 : 1.25) : A.rb;
+      if (!c && run && run.room && !(room = run.room(a, I.held, isFoe, room))) continue;
       const far = room + 10 * A.lookRb;
       if (Math.abs(a.x - o.x) > far || Math.abs(a.y - o.y) > far) continue;
+      if (unmet(a.x - o.x, a.y - o.y, a.vx - o.vx, a.vy - o.vy, room * room * 1.0001 + 1e-9, A.lookRb)) continue;
       const tie = (a.x - o.x) * o.vy - (a.y - o.y) * o.vx >= 0 ? -1 : 1;
       if (!parting(o, a, room, A.lookRb, A.mostRb, tie)) continue;
       shift(i, MEET.x, MEET.y, (MEET.hard ? A.hardRb : A.acc) * dt);
     }
   }
 
+  const still = A.mostRb >= 0 && A.back * dt >= 0;
   for (let i = 0; i < n; i++) {
     const B = BODIES[i];
     const a = B.p;
     const r = B.r;
     let x = FIX[2 * i];
     let y = FIX[2 * i + 1];
+    if (x === 0 && y === 0 && r.sx === 0 && r.sy === 0 && still) {
+      // No step aside now or before: what follows would leave him as he is.
+      r.sx += x - r.sx;
+      r.sy += y - r.sy;
+      if (a.y > END_LINE_OPP - 1 && a.vy > 0) a.vy = Math.max(0, a.vy - 8 * dt);
+      else if (a.y < END_LINE_OWN + 1 && a.vy < 0) a.vy = Math.min(0, a.vy + 8 * dt);
+      continue;
+    }
     const l = hypot(x, y);
     if (l > A.mostRb) {
       x *= A.mostRb / l;

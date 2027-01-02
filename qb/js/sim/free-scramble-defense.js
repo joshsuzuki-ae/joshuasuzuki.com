@@ -23,6 +23,7 @@ import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./p
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
 import { COVER } from "./cover-move.js";
+import { overTop, jarred } from "./solid-scramble.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -570,6 +571,11 @@ export function freeDefenseTick(state, dt) {
   if (measured(state)) {
     readDodge(state, D, sp, dt);
     readWash(state, D, sp, dt);
+    // Driven out by real pressure, he doesn't knock his own blocks loose.
+    if (state.solid === 1) {
+      const go = f.left || f.go;
+      D.holdOn = (D.awake !== null && D.escape) || (!!go && hot(go, state));
+    }
   }
   if (D.awake === null) {
     if (!left) {
@@ -1119,9 +1125,12 @@ function shedTime(state, D, r) {
 // leaves him to rushStep.
 export function freeRush(state, r, dt) {
   const D = awake(state);
+  // The quarterback ran into this block and knocked it loose.
+  const loose = state.qbBody && state.qbBody.jar && r.rush.phase === "engaged" ? jarred(state, r) : -1;
   if (!D) {
     const A = defOf(state);
     if (!A || state.phase !== "live") return false;
+    if (loose >= 0) r.rush.winT = Math.min(r.rush.winT, r.rush.engagedT + loose);
     return (A.dodge > 0 && dodgeStep(state, A, r, dt)) || (A.wash > 0 && washStep(state, A, r, dt));
   }
   if (state.phase !== "live") return false;
@@ -1133,12 +1142,12 @@ export function freeRush(state, r, dt) {
   const m = man(state, D, r);
   const edge = edgeOf(D, r);
   if (m.on === null) m.on = D.awake + (edge ? DEFEND.edgeRead : DEFEND.rushRead) * vary(r);
-  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape)))) return (D.dodge > 0 && dodgeStep(state, D, r, dt)) || (D.wash > 0 && washStep(state, D, r, dt));
+  if (t < m.on && !(rs.phase === "engaged" && (inLane(state, r, D) || (edge && !D.escape) || loose >= 0))) return (D.dodge > 0 && dodgeStep(state, D, r, dt)) || (D.wash > 0 && washStep(state, D, r, dt));
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
 
   if (b && rs.phase === "engaged") {
     if (m.win0 === null) m.win0 = rs.winT;
-    const due = t + shedTime(state, D, r);
+    const due = t + (loose >= 0 ? Math.min(loose, shedTime(state, D, r)) : shedTime(state, D, r));
     if (m.shedAt === null || due < m.shedAt) m.shedAt = due;
     const rate = 1 + state.pocketCollapse * 0.8 + state.qbDrift * 0.6 * (rs.edge ? 1 : 0.2);
     rs.engagedT += dt * rate;
@@ -1483,6 +1492,11 @@ export function keepGather(state, d, dt, tx, ty, v) {
   const K = state.rpoRun.meet || (state.rpoRun.meet = { men: {} });
   const qb = state.qb;
   const g = hypot(qb.x - d.x, qb.y - d.y);
+  if (state.solid && !(K.men[d.id] && K.men[d.id].ctl) && overTop(state, d, tx, ty, v, dt)) {
+    if (d.gathering != null) ungather(state, d);
+    noteGait(state, d);
+    return true;
+  }
   if (g > 1e-6 && !(d.tackleCd && state.t < d.tackleCd) && control(state, K, d, dt, tx, ty, v, 0, g, qb, 0, DEFEND.bKeepReach)) {
     noteGait(state, d);
     return true;

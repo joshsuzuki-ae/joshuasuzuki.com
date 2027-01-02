@@ -39,6 +39,7 @@ import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
+import { solidQb, glideStep, leanOff, pressedUp } from "./solid-scramble.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
 export const FREE = {
@@ -128,7 +129,7 @@ export const FREE = {
   // Carry.
   carryHold: 0.2, // seconds it holds after he lets go or eases off
   fade: 9, // then yd/s per second it fades
-  // Brushing through his own blockers.
+  // Brushing through his own blockers, without solid bodies.
   room: 0.8, // yards from one at which contact starts
   rub: 0.15, // share of speed it costs
   slip: 0.4, // seconds of contact before he slips free
@@ -390,6 +391,8 @@ function capPace(r, vx, vy, most) {
 // The pace he may catch the drop up at.
 const catchPace = (state, g) => Math.max(FREE.regain, hypot(g.vx, g.vy), Math.min(legsOf(state.qb), hypot(g.vx, g.vy) + FREE.regainOver));
 
+const LEAN = { x: 0, y: 0 }; // scratch for one tick
+
 // One tick of catching up with the drop after a brief breakout. `lag` is
 // how far off the drop's path he is and how fast that changes. `g` has
 // taken its velocity for this tick.
@@ -401,6 +404,14 @@ function regain(state, r, dt) {
   const close = spent ? 0 : Math.min(Math.sqrt(2 * FREE.regainAccel * 0.5 * d), d * 6, d / dt);
   let wx = g.vx - (d > 1e-6 ? (l.x / d) * close : 0);
   let wy = g.vy - (d > 1e-6 ? (l.y / d) * close : 0);
+  if (state.solid) {
+    LEAN.x = wx;
+    LEAN.y = wy;
+    if (leanOff(state, LEAN)) {
+      wx = LEAN.x;
+      wy = LEAN.y;
+    }
+  }
   const w = hypot(wx, wy);
   const top = catchPace(state, g);
   if (w > top) {
@@ -762,7 +773,7 @@ export function freeResume(state, mv, dt) {
   if (mv && readInput(mv).pace >= FREE.rideBreak) {
     k.spent += dt;
     // Pressed on up into the line, he has committed.
-    if (qb.vy > 0 && state.los - qb.y < FREE.briefNear) k.spent = Math.max(k.spent, FREE.brief);
+    if ((qb.vy > 0 && state.los - qb.y < FREE.briefNear) || (state.qbBody && pressedUp(state))) k.spent = Math.max(k.spent, FREE.brief);
     if (k.spent >= FREE.brief - 1e-6) {
       k.out = false;
       k.path = null;
@@ -857,8 +868,10 @@ function buildUp(state, f, sp, dt) {
 // Brushing through one of his own blockers costs a little speed. He is
 // never stopped or turned aside: blockers stand between him and the rush,
 // so a wall would trap him and steering round them would dodge the rush
-// for him. Contact that lasts lets him slip free.
+// for him. Contact that lasts lets him slip free. (On solid bodies he
+// meets them for real, in solid-scramble.js.)
 function brush(state, k, weight, dt) {
+  if (solidQb(state)) return 1;
   const qb = state.qb;
   let touch = 0;
   if (weight > 0 && state.blockers) {
@@ -881,6 +894,15 @@ function brush(state, k, weight, dt) {
 function gainAt(sp, legs, dt) {
   const a = FREE.accel * (1 - FREE.taper * clamp(sp / legs, 0, 1));
   return (sp < legs * FREE.step ? Math.max(a, FREE.stepAccel) : a) * dt;
+}
+
+// drive(), unless contact has just turned him off that way.
+function strideTo(state, qb, k, ux, uy, want, legs, dt) {
+  if (state.qbBody && glideStep(state, ux, uy, want, gainAt(hypot(qb.vx, qb.vy), legs, dt), dt)) {
+    k.cut = 0;
+    return;
+  }
+  drive(qb, k, ux, uy, want, legs, dt);
 }
 
 // Take his velocity toward heading (ux, uy) at `want` yd/s.
@@ -1062,11 +1084,11 @@ function stride(state, f, dt) {
       const wx = k.ux * want;
       const w = hypot(wx, wy);
       if (w < 0.3) slow(qb, FREE.brake, dt);
-      else drive(qb, k, wx / w, wy / w, w, legs, dt);
-    } else drive(qb, k, k.ux, k.uy, want, legs, dt);
+      else strideTo(state, qb, k, wx / w, wy / w, w, legs, dt);
+    } else strideTo(state, qb, k, k.ux, k.uy, want, legs, dt);
     easeTo(state, -FREE.guardAt, dt);
     capAt(state, FREE.holdAt, dt);
-  } else drive(qb, k, k.ux, k.uy, want, legs, dt);
+  } else strideTo(state, qb, k, k.ux, k.uy, want, legs, dt);
   if (runner) noteMove(state, k);
   holdLine(state, dt);
   trackGo(state, f, k.ux, k.uy);
@@ -1143,7 +1165,7 @@ function assist(state, mv, dt) {
     f.effort = Math.max(0, f.effort - FREE.drain * dt);
     f.top = legs * (mv.hitch ? 0.33 : FREE.climb);
   }
-  drive(qb, k, ux, uy, f.top * braced(f), legs, dt);
+  strideTo(state, qb, k, ux, uy, f.top * braced(f), legs, dt);
   holdLine(state, dt);
 }
 

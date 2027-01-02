@@ -6,7 +6,16 @@ import { freePressure } from "./free-scramble-defense.js";
 import { letGoStep, squareUp } from "./screen-play.js";
 import { quickRush, quickBlock, fixHold, fixRush } from "./line-engine.js";
 import { isWide, inNarrow, narrow } from "./front.js";
+import { FIGHT_RULES, wayOn, plainHip, offHip } from "./solid-fight.js";
+import { afterThrowMan } from "./line-late.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
+
+// Scratch for one match: the cheapest way to each point of it, how that
+// way got there, and what each rusher costs left free.
+let DP = new Float64Array(256);
+let HOW = new Uint8Array(256);
+let FREE_COST = new Float64Array(32);
+let ENTRY = new Float64Array(32);
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -20,7 +29,9 @@ export function assignProtection(blockers, rushers, slide, ballX, count = null) 
   // (The rules below are written for the narrower front: front.js.)
   if (isWide(blockers, ballX)) return assignProtection(inNarrow(blockers, ballX), inNarrow(rushers, ballX), slide, ballX, count);
   if (count) return countProtection(blockers, rushers, slide, ballX, count);
-  const lanes = blockers.map((b) => {
+  const B = new Array(blockers.length);
+  for (let i = 0; i < blockers.length; i++) {
+    const b = blockers[i];
     let lane = b.x;
     // Half-slide: the center and the slide-side linemen step to their slide
     // gap; the man-side guard and tackle block whoever is over them.
@@ -28,72 +39,88 @@ export function assignProtection(blockers, rushers, slide, ballX, count = null) 
     if (b.pos === "OL") lane = sliding ? b.x + slide * 0.65 : b.x;
     else if (b.pos === "RB" || b.pos === "FB") lane = ballX - slide * 2.8;
     const priority = b.pos === "OL" ? 0 : 1.8; // backs and TEs pick up only what's left
-    return { b, lane, priority, sliding };
-  });
+    // A lineman can only reach so far from his gap; a back can scan wider.
+    const reach = b.pos === "OL" ? (b.label === "LT" || b.label === "RT" ? 3.4 : 2.6) : 3.8;
+    B[i] = { b, lane, priority, sliding, reach };
+  }
   // Order-preserving match across the field (nobody crosses another blocker's
   // face). Leaving a rusher free is expensive, more so on the slide side, so
   // surplus rushers end up free on the man side, away from the slide.
-  const B = [...lanes].sort((a, b) => a.lane - b.lane);
+  B.sort((a, b) => a.lane - b.lane);
   // Protection is about gaps at the pocket: a rusher aligned wide still
   // enters at the edge of the box.
-  const entry = (r) => clamp(r.x, ballX - 5.5, ballX + 5.5);
-  const R = [...rushers].sort((a, b) => entry(a) - entry(b));
+  const R = rushers.slice().sort((a, b) => clamp(a.x, ballX - 5.5, ballX + 5.5) - clamp(b.x, ballX - 5.5, ballX + 5.5));
   const n = B.length;
   const m = R.length;
-  const FREE = 10;
-  const freeCost = (r) => FREE + (slide * (r.x - ballX) > 0 ? 2 : 0) + (r.y - (B[0]?.b.y ?? 0) > 3 ? -0.5 : 0);
-  // A lineman can only reach so far from his gap; a back can scan wider.
-  const matchCost = (L, r) => {
-    const dx = Math.abs(entry(r) - L.lane);
-    const tackle = L.b.label === "LT" || L.b.label === "RT";
-    const reach = L.b.pos === "OL" ? (tackle ? 3.4 : 2.6) : 3.8;
-    if (dx > reach) return Infinity;
-    // Sliding linemen own the gap toward the slide; working back against it
-    // is a stretch they rarely make.
-    const against = L.sliding && (entry(r) - L.lane) * slide < -1.0 ? 1.4 : 0;
-    return dx + L.priority + against + (r.y - L.b.y > 3 ? 0.6 : 0);
-  };
-  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
-  const how = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  dp[0][0] = 0;
+  const w = m + 1;
+  const size = (n + 1) * w;
+  if (size > DP.length) {
+    DP = new Float64Array(size * 2);
+    HOW = new Uint8Array(size * 2);
+  }
+  if (m > ENTRY.length) {
+    FREE_COST = new Float64Array(m * 2);
+    ENTRY = new Float64Array(m * 2);
+  }
+  const dp = DP;
+  const how = HOW;
+  const front = B[0]?.b.y ?? 0;
+  for (let j = 0; j < m; j++) {
+    const r = R[j];
+    FREE_COST[j] = 10 + (slide * (r.x - ballX) > 0 ? 2 : 0) + (r.y - front > 3 ? -0.5 : 0);
+    ENTRY[j] = clamp(r.x, ballX - 5.5, ballX + 5.5);
+  }
+  dp.fill(Infinity, 0, size);
+  how.fill(0, 0, size);
+  dp[0] = 0;
   for (let i = 0; i <= n; i++) {
+    const L = i < n ? B[i] : null;
     for (let j = 0; j <= m; j++) {
-      const c = dp[i][j];
+      const at = i * w + j;
+      const c = dp[at];
       if (c === Infinity) continue;
-      if (i < n && c < dp[i + 1][j]) {
-        dp[i + 1][j] = c;
-        how[i + 1][j] = 1; // blocker unused
+      if (i < n && c < dp[at + w]) {
+        dp[at + w] = c;
+        how[at + w] = 1; // blocker unused
       }
-      if (j < m && c + freeCost(R[j]) < dp[i][j + 1]) {
-        dp[i][j + 1] = c + freeCost(R[j]);
-        how[i][j + 1] = 2; // rusher free
+      if (j === m) continue;
+      const fc = c + FREE_COST[j];
+      if (fc < dp[at + 1]) {
+        dp[at + 1] = fc;
+        how[at + 1] = 2; // rusher free
       }
-      if (i < n && j < m) {
-        const mc = c + matchCost(B[i], R[j]);
-        if (mc < dp[i + 1][j + 1]) {
-          dp[i + 1][j + 1] = mc;
-          how[i + 1][j + 1] = 3;
+      if (i < n) {
+        const off = ENTRY[j] - L.lane;
+        const dx = Math.abs(off);
+        if (dx > L.reach) continue;
+        // Sliding linemen own the gap toward the slide; working back against it
+        // is a stretch they rarely make.
+        const against = L.sliding && off * slide < -1.0 ? 1.4 : 0;
+        const mc = c + (dx + L.priority + against + (R[j].y - L.b.y > 3 ? 0.6 : 0));
+        if (mc < dp[at + w + 1]) {
+          dp[at + w + 1] = mc;
+          how[at + w + 1] = 3;
         }
       }
     }
   }
-  const usedB = new Set();
-  const usedR = new Set();
+  const usedB = [];
   const out = new Map();
   for (let i = n, j = m; i > 0 || j > 0; ) {
-    const k = how[i][j];
+    const k = how[i * w + j];
     if (k === 1) i--;
     else if (k === 2) j--;
     else {
       out.set(R[j - 1].id, B[i - 1].b.id);
-      usedB.add(B[i - 1].b.id);
-      usedR.add(R[j - 1].id);
+      usedB.push(B[i - 1].b.id);
       i--;
       j--;
     }
   }
-  const free = rushers.filter((r) => !usedR.has(r.id)).map((r) => r.id);
-  const spare = blockers.filter((b) => !usedB.has(b.id)).map((b) => b.id);
+  const free = [];
+  for (let j = 0; j < m; j++) if (!out.has(rushers[j].id)) free.push(rushers[j].id);
+  const spare = [];
+  for (let i = 0; i < n; i++) if (!usedB.includes(blockers[i].id)) spare.push(blockers[i].id);
   return { byRusher: out, free, spare };
 }
 
@@ -221,9 +248,14 @@ export function reviewProtection({ blockers, rushers, down, ballX, mikeId, slide
   const made = plan(mikeId, slide);
   let best = { mikeId, slide, free: made.free };
   const blitzers = rushers.filter((r) => !down.includes(r.id)).map((r) => r.id);
+  let centerFree = center.mikeId === mikeId && center.slide === slide ? made.free.slice() : null;
   for (const m of [mikeId, ...blitzers.filter((id) => id !== mikeId)]) {
     for (const sl of [slide, -slide]) {
+      // The call made is already planned, and nothing beats nobody free.
+      if (m === mikeId && sl === slide) continue;
+      if (best.free.length === 0) break;
       const p = plan(m, sl);
+      if (!centerFree && m === center.mikeId && sl === center.slide) centerFree = p.free.slice();
       if (p.free.length < best.free.length) best = { mikeId: m, slide: sl, free: p.free };
     }
   }
@@ -231,7 +263,7 @@ export function reviewProtection({ blockers, rushers, down, ballX, mikeId, slide
     mikeId,
     slide,
     free: made.free,
-    centerFree: plan(center.mikeId, center.slide).free,
+    centerFree: centerFree || plan(center.mikeId, center.slide).free,
     changed: mikeId !== center.mikeId || slide !== center.slide,
     best,
     blitzers,
@@ -287,6 +319,9 @@ function rushAim(state, r) {
 // the blocker instead, and is picked up as he draws level with him.
 const MEET_MISS = 0.9; // yards off his path from which the blocker would be missed
 const MEET_REACH = 2.2; // yards from which the blocker gets a hand on him as he draws level
+// A tackle who crashed out on a twist plants and turns in harder, to win
+// back what bodies cost him on the way across.
+const TWIST_GO = { arrive: false, speedFrac: 0.92, turn: 1 };
 function meetBlocker(state, r, b, aim, dt) {
   // (Linemen releasing on a screen let their men through.)
   if (!b.block || (state.screen && state.screen.ol.includes(b.id))) return false;
@@ -306,6 +341,11 @@ function meetBlocker(state, r, b, aim, dt) {
     return true;
   }
   if (off < MEET_MISS && along > 0 && along < l) return false;
+  if (r.rush.crash && wayOn(state)) {
+    TWIST_GO.turn = FIGHT_RULES.twistTurn;
+    steer(r, b.x, b.y, dt, TWIST_GO);
+    return true;
+  }
   steer(r, b.x, b.y, dt, { arrive: false, speedFrac: 0.92 });
   return true;
 }
@@ -313,6 +353,8 @@ function meetBlocker(state, r, b, aim, dt) {
 const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
 
 const FREE_GO = { arrive: false, speedFrac: 0.92, turn: 0.8, drive: 1 };
+const WON_GO = { arrive: false, speedFrac: 0.92, turn: 0.8, drive: 1 };
+const HIP = { x: 0, y: 0 };
 const COME_GO = { arrive: false, speedFrac: 0.85 };
 
 export function rushStep(state, r, dt) {
@@ -367,6 +409,12 @@ export function rushStep(state, r, dt) {
   if (rs.phase === "free" || !b) {
     const aim = rushAim(state, r);
     if (rs.letGo !== undefined && letGoStep(state, r, aim, dt)) return;
+    if (b && rs.shedAt != null && wayOn(state) && !state.qbRunner && !state.scramble) {
+      WON_GO.speedFrac = FREE_GO.speedFrac + FIGHT_RULES.plain;
+      WON_GO.drive = FIGHT_RULES.drive;
+      steer(r, aim.x, aim.y, dt, WON_GO);
+      return;
+    }
     steer(r, aim.x, aim.y, dt, state.physics === 2 ? FREE_GO : { arrive: false });
     return;
   }
@@ -428,6 +476,7 @@ const ENGAGED_TOP = 7;
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
+  if (state.lateHolds && afterThrowMan(state, b, dt)) return;
   if (state.playAction && holdHole(state, b, dt)) return;
   if (state.pocket && shaped(state)) return pocketBlock(state, b, dt);
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
@@ -447,8 +496,14 @@ export function blockStep(state, b, dt) {
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
     const l = hypot(dx, dy) || 1;
-    const tx = r.x + (dx / l) * 0.95 - b.x;
-    const ty = r.y + (dy / l) * 0.95 - b.y;
+    let tx = r.x + (dx / l) * 0.95 - b.x;
+    let ty = r.y + (dy / l) * 0.95 - b.y;
+    const hip = wayOn(state) ? plainHip(state, r.rush) : 0;
+    if (hip > 0) {
+      offHip(r.rush, dx / l, dy / l, hip, HIP);
+      tx = r.x + HIP.x * 0.95 - b.x;
+      ty = r.y + HIP.y * 0.95 - b.y;
+    }
     const gap = hypot(tx, ty);
     const k = gap > ENGAGED_SHUFFLE * dt ? (ENGAGED_SHUFFLE * dt) / gap : 1;
     // He moves with his man, plus the shuffle (the step integrates it), no
@@ -479,9 +534,10 @@ export function blockStep(state, b, dt) {
     let near = null;
     let nd = 4;
     for (const rr of state.rushers) {
+      if (rr.rush.phase === "engaged") continue;
       if (blk.only && !blk.only.has(rr.id)) continue;
       const d = hypot(rr.x - b.x, rr.y - b.y);
-      if (d < nd && rr.rush.phase !== "engaged") {
+      if (d < nd) {
         nd = d;
         near = rr;
       }
@@ -507,12 +563,15 @@ export function pressureRead(state) {
   if (chased) return chased;
   let best = Infinity;
   let from = null;
-  for (const r of state.rushers) {
+  const R = state.rushers;
+  const shape = !!state.pocket && shaped(state);
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i];
     const d = hypot(r.x - qb.x, r.y - qb.y);
     // Closing speed: a QB rolling away from a trailing rusher buys time; one
     // standing in the pocket reads as before.
     const away = d > 1e-6 ? (qb.vx * (qb.x - r.x) + qb.vy * (qb.y - r.y)) / d : 0;
-    if (state.pocket && shaped(state)) {
+    if (shape) {
       const ttc = pocketTtc(state, r, d, Math.max(0, away));
       if (ttc < best) {
         best = ttc;

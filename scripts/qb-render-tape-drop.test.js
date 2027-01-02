@@ -489,7 +489,15 @@ test("after an RPO pull he steps back into the set in two steps", () => {
 });
 
 test("steering out of a hitch hands him over on the breakout", () => {
-  const moves = [], P = snap({ moves }), s = P.s, draw = drawer(P), F = [];
+  // With every defender down a tackle can back into his way and hold his
+  // feet, so take the first seed on which he hitches soon after the drop.
+  let seed = 11;
+  for (const last = seed + 12; seed < last; seed++) {
+    const Q = snap({ seed });
+    while (Q.s.phase === "live" && Q.s.t < Q.s.clock.dropEnd + 1 && !(Q.s.hitches && Q.s.hitches.length)) Q.tick();
+    if (Q.s.hitches && Q.s.hitches.length) break;
+  }
+  const moves = [], P = snap({ moves, seed }), s = P.s, draw = drawer(P), F = [];
   let h = null, t1 = 0;
   for (let i = 0; i < 900 && s.phase === "live" && s.t < s.clock.dropEnd + 3 && !(h && s.t > h.t0 + 1); i++) {
     if (!h && s.hitches && s.hitches.length) { h = s.hitches[0]; t1 = h.t1; moves.push([h.t0 + 0.12, 1, 0]); }

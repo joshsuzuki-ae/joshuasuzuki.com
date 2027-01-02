@@ -17,6 +17,7 @@
 // argument.
 import { createContact, DT } from "./index.js";
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { fightSways } from "../solid-read.js";
 import { Pose, blankPose, blendPose, followWay, fwdOf } from "./rig.js";
 import { hash, spring, ramp, sat, smooth, smoother, clampLen, wrap, clamp } from "./math.js";
 import { createInertia } from "./inertia.js";
@@ -24,11 +25,13 @@ import { floorFeet } from "./fight/rep/floor.js";
 import { buildOf, findBlocks, blockOutcome, findTackle, snapSeed, carrierOf, chasing, shedIn, outsideOf, isSpare, boundsOf, running, byWay, findRunBlocks, runPlay, oddsOf } from "./sim-adapter.js";
 import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js";
 import { spanOf, spotSpan, shove } from "./space.js";
+import { ROOM, trimsRoom, trimStep } from "../solid-room.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
 import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { createCover, letGo } from "./cover/hold.js";
+import { createRoom } from "./drive/room.js";
 import { FILL, stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -156,14 +159,16 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // block recorded there jumps. { from, left }: the last tick seen, and
   // the share of that way still ahead.
   let bridge = null;
+  // The push and give of a held block, drawn on top of where he stands.
+  const sways = new Map(), STILL = { x: 0, y: 0, vx: 0, vy: 0 }, swayOf = (id) => (sways.size && sways.get(id)) || STILL;
   const back = (id, ticks = 0) => {
     const o = bridge && last.get(id), p = o && s.byId[id];
     if (!p) return null;
-    const k = bridge.left + ticks / (due - bridge.from);
-    return [(o.x - p.x / scale) * k, (o.y - p.y / scale) * k];
+    const k = bridge.left + ticks / (due - bridge.from), w = swayOf(id);
+    return [(o.x - (p.x + w.x) / scale) * k, (o.y - (p.y + w.y) / scale) * k];
   };
   const man = (p) => {
-    const m = { x: p.x / scale, y: p.y / scale, vx: (p.vx || 0) / scale, vy: (p.vy || 0) / scale, yaw: p.facing }, d = back(p.id);
+    const w = swayOf(p.id), m = { x: (p.x + w.x) / scale, y: (p.y + w.y) / scale, vx: ((p.vx || 0) + w.vx) / scale, vy: ((p.vy || 0) + w.vy) / scale, yaw: p.facing }, d = back(p.id);
     if (d) { m.x += d[0]; m.y += d[1]; }
     return m;
   };
@@ -228,7 +233,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (p === a || p === b || gapOf(p, a) > 3.2 * scale || fitted(b, p.id)) continue;
       const P = shown.get(p.id);
       if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
-      const d = back(p.id), x = p.x / scale + (d ? d[0] : 0), y = p.y / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
+      const d = back(p.id), w = swayOf(p.id), x = (p.x + w.x) / scale + (d ? d[0] : 0), y = (p.y + w.y) / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
       if (!U) list.push({ x, y, r: 0.35, span: spotSpan(x, y, 0.28), gain: 0.8 });
       // Downed men outside a pair lie under the ones standing.
       else if (p.down > 0 && p.side === "D") continue;
@@ -351,6 +356,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
   let look = null, showing = null;
+  const room = extras ? createRoom({ scale, pairs, live, edits, recording, watch, raw, own, taken, man }) : null;
   const covers = cover && runBlocks && extras ? createCover() : null;
   const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; } };
   function stepLoose(id, L) {
@@ -422,7 +428,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     for (const [id, e] of edits) {
       const w = anticipate(e.a, e.goal, DT), j = sat(spring(e.j, e.join, e.join > e.j.x ? 11 : 7, DT));
       const O = e.best < 0 && s.phase !== "dead" && s.byId[e.on];
-      if (O) { e.gx = O.x / scale; e.gy = O.y / scale; }
+      if (O) { const W = swayOf(O.id); e.gx = (O.x + W.x) / scale; e.gy = (O.y + W.y) / scale; }
       if (e.gx !== undefined) { e.tx += (e.gx - e.tx) * 0.3; e.ty += (e.gy - e.ty) * 0.3; e.tz += (e.gz - e.tz) * 0.2; }
       const [gx, gy] = clampLen([e.ox, e.oy, 0], e.aside ? 1 : 2);
       const ws = e.aside && (gx || gy) ? 11 : e.meta.kind === "space" || e.meta.kind === "help" ? (gx || gy ? 12 : 6) : 8;
@@ -476,9 +482,17 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     }
   }
 
+  // Where a neighbour is drawn, for trimming a step aside on solid snaps.
+  const spot = [0, 0];
+  const spotOf = (q) => {
+    const P = shown.get(q.id);
+    if (P) { spot[0] = P.p[1][0]; spot[1] = P.p[1][1]; return spot; }
+    if (q.down > 0) return null;
+    const M = man(q); spot[0] = M.x; spot[1] = M.y; return spot;
+  };
   // A free man beside a pair gives a little ground.
   function giveWay() {
-    const push = new Map(), all = everyone();
+    const push = new Map(), all = everyone(), trim = trimsRoom(s);
     for (const o of pairs.values()) {
       if (o.kind !== "block") continue;
       const on = ramp(o.n, 0, 12) * (o.c.kept ? o.c.share : 1), S = [null, null];
@@ -487,7 +501,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         const U = under(p.id);
         if (!U) continue;
         // The second man of a double team fits in hip to hip.
-        const slack = o.c.core.mate && o.c.core.mate(p) ? -0.3 : 0.06;
+        const slack = o.c.core.mate && o.c.core.mate(p) ? -0.3 : trim ? ROOM.slack : 0.06;
         for (let k = 0; k < 2; k++) {
           const v = shove(U, S[k] || (S[k] = spanOf(o.c.poses[k])), 0, 0, slack);
           if (!v) continue;
@@ -498,7 +512,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       }
     }
     for (const [id, q] of push) {
-      const [dx, dy] = clampLen([q.x, q.y, 0], 0.35), e = edits.get(id);
+      let [dx, dy] = clampLen([q.x, q.y, 0], 0.35);
+      const e = edits.get(id), U = trim && under(id);
+      if (U) [dx, dy] = trimStep(s.byId[id], U.a[0], U.a[1], dx, dy, ROOM.give, all, spotOf);
       if (e && e.best >= 0) { e.ox += dx; e.oy += dy; e.join *= 1 - 0.5 * ramp(hypot2(q.x, q.y), 0.2, 0.5); } else want(id, "rush", "space", q.who, q.at, { dx, dy });
     }
   }
@@ -507,7 +523,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   // beside the pile and reaches over it.
   function crowd() {
     const { c, a: A, b: Bm, sides } = fall, rest = c.core.rest || c.poses, t = c.t;
-    const take = fall.take, lying = rest.map(span), clear = take ? 0.7 : 0.8;
+    const take = fall.take, lying = rest.map(span), trim = trimsRoom(s), clear = trim ? ROOM.clear : take ? 0.7 : 0.8;
     const mid = [(rest[0].p[1][0] + rest[1].p[1][0]) / 2, (rest[0].p[1][1] + rest[1].p[1][1]) / 2];
     // Men still letting go of a block or a set give way too, where the fall is in sight.
     // Before the whistle another block may take him up from where that left him.
@@ -565,6 +581,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       // Round a pile that forms while they are still running, a shorter
       // step aside, taken up gradually.
       if (take) [dx, dy] = clampLen([dx, dy, 0], 0.8 * ramp(t, -0.2, 0.5));
+      if (trim) [dx, dy] = trimStep(p, at[0], at[1], dx, dy, ROOM.crowd, everyone(), spotOf, (q) => q === A || q === Bm || (take && take.ids.has(q.id)));
       if (hypot2(dx, dy) < 0.01 && join <= 0) continue;
       const C = c.poses[0].p[4];
       want(p.id, "rush", second ? "second" : "clear", A.id, [C[0], C[1], Math.max(0.85, C[2])], { join, dx, dy });
@@ -614,6 +631,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     spans.clear();
     if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     if (takedown) down = s.tackle ? takedown.of(s, tick * DT) : null;
+    if (room) room.begin();
     if (down) { recording.asWas = true; seize(); }
     const locked = down ? findBlocks(s).filter((q) => !taken(q.a.id) && !taken(q.b.id)) : findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
@@ -658,7 +676,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (into) exit = [into, exit[1]];
       if (watch) o.eased = !!into;
       // A man lost sight of on the way out goes on from where he was last going, so the other keeps his.
-      if (exit && !blind && o.went && !exit.every(Boolean)) exit = exit.map((P, i) => P || o.went[i].twin().shift([((i ? o.b : o.a).vx || 0) * DT / scale, ((i ? o.b : o.a).vy || 0) * DT / scale, 0]));
+      if (exit && !blind && o.went && !exit.every(Boolean)) exit = exit.map((P, i) => P || o.went[i].twin().shift([(((i ? o.b : o.a).vx || 0) + swayOf((i ? o.b : o.a).id).vx) * DT / scale, (((i ? o.b : o.a).vy || 0) + swayOf((i ? o.b : o.a).id).vy) * DT / scale, 0]));
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
       if (exit && o.c.leaving) o.went = exit.map((P) => P.twin());
       const c = o.c;
@@ -683,6 +701,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (watch) watch.step();
     if (down && fall && fall.take) { fall.c.t = tick * DT - down.P.fallT; if (tick * DT >= down.P.fallT - 0.2) fall.on = true; }
     think();
+    if (room) room.step(s, tick, look);
   }
 
   // His first pose belongs one step after he was last drawn. Playback starts
@@ -724,6 +743,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       else if (tick >= 0 && !(dt > 0)) return out;
       s = state; get = poseOf || null; look = o.look || null; showing = o.showing || null; frame.clear(); blind = !!o.blind;
       if (s.physics === 2) recording.layer = true;
+      fightSways(s, clock && s.phase !== "dead" ? s.t + Math.min(0.05, Math.max(0, t - s.t)) : s.t, sways);
       due = o.onTime && clock && !tackled && s.phase === "dead" && findTackle(s) ? whistleTick(s) : -1;
       if (due >= 0 && t < s.t) t = s.t;
       if (due >= 0 && tick >= 0 && s.t - time > BEHIND) {
@@ -731,7 +751,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         // everything from here on starts where the whistle found them.
         for (const q of pairs.values()) q.c.dispose();
         for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
-        if (watch) watch.reset();
+        if (watch) watch.reset(); if (room) room.reset();
         tick = due - 1; acc = s.t; ahead = 0;
       } else if (due >= 0 && tick >= 0 && due - tick > 2) {
         bridge = { from: tick, left: 1 };
@@ -773,7 +793,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     skipTo(state) {
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
-      if (watch) watch.reset();
+      if (watch) watch.reset(); if (room) room.reset();
       if (covers) covers.reset();
       down = null; seized.clear(); bridge = null;
       tick = Math.max(tick, Math.ceil(state.t / DT - 1e-3) - 1);
@@ -784,7 +804,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
-      if (watch) watch.reset();
+      if (watch) watch.reset(); if (room) room.reset();
       if (covers) covers.reset();
       down = null; seized.clear();
       tackled = false; due = -1; bridge = null; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;

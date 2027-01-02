@@ -16,7 +16,7 @@ import { OPEN } from "./stance/getoff.js";
 import { leanRoom } from "./trench.js";
 import { createShape, shape, chestYaw, leanOf, strideOf, open } from "./runblock/shape.js";
 import { createScene, createRead, readScene, readBlocker, blocker, NONE, ZONE, DOWN, PULL, CLIMB, DOUBLE, STALK, CONVOY, EASE } from "./runblock/scene.js";
-import { createMate, mateTurn, mateOpen, mateSpot, mateShape, mateHand } from "./runblock/tandem.js";
+import { createMate, mateTurn, mateOpen, mateSpot, mateShape, mateHand, mateKeep, mateMoved } from "./runblock/tandem.js";
 import { CARRY } from "./runblock/carry.js";
 import { roomFrom } from "./runblock/cover.js";
 import { createSteps, startSteps, stepSteps } from "./runblock/steps.js";
@@ -194,7 +194,8 @@ export default function create() {
     fitTo(o, m, F, dt, cut, k);
     I.x += o.ox.x; I.y += o.oy.x;
     // Settling back into a fit is no reason to backpedal.
-    I.vx += o.ox.v * 0.6; I.vy += o.oy.v > 0 ? o.oy.v * 0.6 : 0; I.speed = hyp(I.vx, I.vy);
+    const hd = o.M.hold, vy1 = o.oy.v + hd.cy;
+    I.vx += (o.ox.v + hd.cx) * 0.6; I.vy += vy1 > 0 ? vy1 * 0.6 : 0; I.speed = hyp(I.vx, I.vy);
 
     o.goal = heading(o, m, F, k, cut);
     if (!o.steer) {
@@ -231,7 +232,9 @@ export default function create() {
       // A guessed double keeps near his own spot.
       const q = cut || o.guessed ? null : F.last(R.mate.p.id), b = q && q.owned > 0.3 && !q.over && q.took && q.took.body;
       const drawn = !!(b && b.pelvis && hyp(b.pelvis[0] - ax, b.pelvis[1] - ay) < 1.5 * k);
-      if (drawn) { ax = b.pelvis[0]; ay = b.pelvis[1]; }
+      const mv = mateMoved(o.M, drawn && o.has ? F.last(R.foe.p.id) : null, W.s, dt, !cut);
+      if (o.has && drawn) { o.fx += mv.sx; o.fy += mv.sy; }
+      if (drawn) { ax = b.pelvis[0] + mv.sx; ay = b.pelvis[1] + mv.sy; }
       o.ax = ax; o.ay = ay; o.az = drawn ? b.pelvis[2] : 0;
       // The way both drive: from between them, kept near straight ahead.
       const mid = Math.atan2(R.foe.y - (R.mate.y + I.y) / 2, R.foe.x - (R.mate.x + I.x) / 2);
@@ -261,7 +264,7 @@ export default function create() {
         // side and clear of his partner's shoulder.
         o.track += mateOpen(W.s && W.s.qb, R.foe.x, R.foe.y, sd);
         const vx = Math.cos(o.track), vy = Math.sin(o.track);
-        mateSpot(mateTurn(o.M, R.foe.p.id, t), -(ax - fx) * vy + (ay - fy) * vx, (ax - fx) * vx + (ay - fy) * vy, sd, k, SPOT);
+        mateSpot(mateTurn(o.M, R.foe.p.id, t, W.s), -(ax - fx) * vy + (ay - fy) * vx, (ax - fx) * vx + (ay - fy) * vy, sd, k, SPOT);
         tx = fx + vx * SPOT[0] - vy * SPOT[1]; ty = fy + vy * SPOT[0] + vx * SPOT[1];
       }
       // The hips ride a little behind his spot.
@@ -280,10 +283,11 @@ export default function create() {
       gx = ROOM[0]; gy = ROOM[1];
       if (F.eye) { const c = smooth(1.5, 3, hyp(F.eye[0] - I.x, F.eye[1] - I.y) / k); gx *= c; gy *= c; }
     }
-    if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; return; }
-    const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 : 0.12) : o.guessed ? 0.12 : 0.2;
+    if (cut) { o.ox.x = gx; o.oy.x = gy; o.ox.v = o.oy.v = 0; o.M.hold.on = false; o.M.hold.cx = o.M.hold.cy = 0; return; }
+    const keep = mateKeep(o.M, o.ox, o.oy, gx, gy, dt, k, o.M.on && o.age > 0.3, o.fx - I.x, o.fy - I.y);
+    const half = R.mode === DOUBLE ? (o.guessed ? 0.1 : o.M.on ? 0.09 - 0.03 * keep : 0.12) : o.guessed ? 0.12 : 0.2;
     spring(o.ox, gx, half, dt); spring(o.oy, gy, half, dt);
-    const sv = hyp(o.ox.v, o.oy.v), cap = (o.M.on ? 2.4 : 1.8) * k;
+    const sv = hyp(o.ox.v, o.oy.v), cap = (o.M.on ? 2.4 + 1.2 * keep : 1.8) * k;
     if (sv > cap) { o.ox.v *= cap / sv; o.oy.v *= cap / sv; }
   }
 
@@ -759,7 +763,7 @@ export default function create() {
         }
         startSteps(St, AT, head);
       }
-      stepSteps(St, px, py, o.on ? o.vx + o.ox.v : I.vx, o.on ? o.vy + o.oy.v : I.vy, head, u, t * BEAT, dt);
+      stepSteps(St, px, py, o.on ? o.vx + o.ox.v + o.M.hold.cx : I.vx, o.on ? o.vy + o.oy.v + o.M.hold.cy : I.vy, head, u, t * BEAT, dt);
       for (let i = 0; i < 2; i++) {
         const f = St.feet[i], dx = (f.x - x) / k, dy = (f.y - y) / k;
         C.at[i * 3] = -dx * fs + dy * fc; C.at[i * 3 + 1] = L0.ankleH + 0.02 * o.u + f.z / k; C.at[i * 3 + 2] = dx * fc + dy * fs;

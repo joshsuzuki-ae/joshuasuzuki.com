@@ -7,6 +7,7 @@ import * as feel from "../qb/fp/js/camera/feel.js";
 import { watch, OVER, overLimit } from "../qb/fp/js/camera/watch.js";
 import { TURN, leaveFor } from "../qb/fp/js/camera/watch-turn.js";
 import { LEAN } from "../qb/fp/js/camera/watch-sight.js";
+import { CLEARING } from "../qb/fp/js/camera/watch-clear.js";
 import { HOLD, createFollow, followOn, holdOf, restYaw, holdLens, holdPitch } from "../qb/fp/js/camera/watch-follow.js";
 import { createTrack, trackTo } from "../qb/fp/js/camera/track.js";
 import { bannerHold } from "../qb/fp/js/hud/live-words.js";
@@ -39,9 +40,10 @@ test("a short catch is seen from his eyes and a middling one from higher when bl
   assert.equal(overLimit(12), 0);
   assert.ok(overLimit(20) > 0.5 && overLimit(20) < OVER.most);
   assert.ok(OVER.most <= 1.2);
-  const s = snap("2027-01-07", "mcvay");
+  // (A short catch after which the view both rises and leans its full way.)
+  const s = snap("2027-01-12", "reid");
   const c = camera();
-  let top = 0, early = 0, off = 0;
+  let top = 0, early = 0, off = 0, flown = 0;
   play(s, [c], {
     act: thrower(s, "short", [c]),
     each(st) {
@@ -49,11 +51,14 @@ test("a short catch is seen from his eyes and a middling one from higher when bl
       top = Math.max(top, c.view.z - 1.8);
       if (st.phase === "air" && st.t - st.throwInfo.t < 0.25) early = Math.max(early, c.view.z - 1.8);
       off = Math.max(off, Math.hypot(c.view.x - c.ctx.eye[0], c.view.y - c.ctx.eye[1]));
+      if (st.phase === "air") flown = off;
     },
   });
   assert.ok(early < 0.1, `no quick rise (${early})`);
   assert.ok(top <= OVER.most + 1e-6, `rises ${top}`);
-  assert.ok(off <= LEAN.reach + 0.01, `leans ${off}`);
+  assert.ok(flown <= LEAN.reach + 0.01, `leans ${flown} in flight`);
+  // (After the catch the view may lean further, round whoever hides the runner.)
+  assert.ok(off <= CLEARING.lean + 0.01, `leans ${off}`);
 });
 
 test("the follow takes up a runner's pace gradually and keeps him in the picture", () => {
@@ -98,7 +103,7 @@ test("at the whistle the head pulls up without swinging back", () => {
 
 test("a completion is followed calmly and comes to rest on the man", () => {
   for (const aspect of [16 / 9, 390 / 844]) {
-    const s = snap("2026-12-28", "shanahan");
+    const s = snap("2027-02-01", "mccarthy");
     const c = camera("helmet", { aspect });
     let n = 0, turn = 0, was = null, up = 0, down = 0;
     play(s, [c], {
