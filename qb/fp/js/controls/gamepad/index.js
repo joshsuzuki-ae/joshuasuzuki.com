@@ -4,6 +4,7 @@ import { nearest, focusables, focusOn, move, FOCUSABLE } from "../../menus/nav.j
 import { pocketMoves } from "../../pocket.js";
 import { stickVector, STICK } from "../stick.js";
 import { freeOn } from "../../../../js/sim/free-scramble.js";
+import { justCrossed } from "../footing/line.js";
 import { FEEL, STRIDE, strideBy, DIRS, MAPS, glyph, findPad, lookBy, createReader, createCarry, createEcho, holdStep, throwSlots, passMap, buttonFor, legendFor } from "./pad.js";
 import { setConnected } from "./options.js";
 import { padCopy } from "./words.js";
@@ -483,7 +484,7 @@ export function create(host) {
     }
     const s = app.state;
     const sit = !!host.isSituation();
-    const rows = legendFor(mode, { sit, slots, lob: carry.lob(reader.held("LT")), run: can.run, plant: can.plant, slide: can.slide });
+    const rows = legendFor(mode, { sit, slots, lob: carry.lob(reader.held("LT")), run: can.run, plant: can.plant, slide: can.slide && !(s && justCrossed(s)) });
     if (mode === "pass" && s && !(s.setup && s.setup.scramble)) rows.splice(rows.findIndex((r) => r[1] === "Move"), 1);
     const fresh = view.show(rows);
     // Measuring the HUD costs a layout: only when it or the legend changed,

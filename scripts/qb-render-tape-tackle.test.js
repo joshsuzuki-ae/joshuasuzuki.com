@@ -288,7 +288,7 @@ test("game flow can ask whether the picture draws the fall early", () => {
   assert.ok(A.drawnEarly(sack));
   game.view.mode = "helmet";
   assert.ok(A.drawnEarly(s));
-  assert.ok(!A.drawnEarly(sack), "a sack seen from the helmet falls after the whistle");
+  assert.ok(A.drawnEarly(sack), "a sack seen from the helmet falls before the whistle too");
   M.page.createAftermath(pageOf(null));
   assert.equal(M.page.drawnEarly(s), false, "not with the earlier renderer");
 });

@@ -1,6 +1,8 @@
 import { postPlayTiming, POST_PLAY_TIMING } from "../view.js";
-import { drawnEarly } from "../motion/aftermath.js";
+import { drawnEarly, fromHelmet } from "../motion/aftermath.js";
 import { inStruggle, tackleOutcome } from "../../../js/app/play-moment.js";
+import { SACK_AFTER } from "../../../js/gameday/down-view.js";
+import { hitOf } from "../camera/measured.js";
 
 // First Person's flow around a tackle that is played out before the whistle
 // (sim/contact.js). Where he is drawn on the ground as the play ends, the
@@ -24,8 +26,21 @@ export const DOWNED = {
 
 const TACKLES = new Set([POST_PLAY_TIMING.completeTackle, POST_PLAY_TIMING.intTackle, POST_PLAY_TIMING.runTackle]);
 
-export function endTiming(s, early = fallsEarly) {
+// A sack seen from the helmet. The fall plays out in the struggle before
+// the whistle (camera/down-fall.js) and only settles after it. With no
+// struggle the whole fall follows the whistle.
+export const SACKED = Object.freeze({
+  settle: Object.freeze({ whistle: 0.05, replay: SACK_AFTER.settle }),
+  late: Object.freeze({ whistle: 0.2, replay: SACK_AFTER.late }),
+});
+
+export function endTiming(s, early = fallsEarly, helmet = fromHelmet) {
   const was = postPlayTiming(s);
+  const r = s && s.result;
+  if (was === POST_PLAY_TIMING.instant && r && r.kind === "sack" && r.by && !r.oob && helmet()) {
+    const T = hitOf(s);
+    return T && s.qb && T.carrier === s.qb.id ? SACKED.settle : SACKED.late;
+  }
   if (!s || !s.tackle || !early(s)) return was;
   if (TACKLES.has(was)) return DOWNED.tackle;
   return was === POST_PLAY_TIMING.scrambleTackle ? DOWNED.scramble : was;

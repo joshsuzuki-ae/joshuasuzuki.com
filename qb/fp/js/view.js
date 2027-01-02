@@ -146,7 +146,8 @@ const goingDown = (s) => isSack(s) || !!sacking(s);
 // (seconds): `whistle` fires once the ending action lands (tackle hits the
 // turf, carrier crosses the sideline paint, scorer enters the end zone, or
 // an incompletion hits the grass), and `replay` hands off to All-22 replay.
-// Sacks and delays cut straight to All-22 with zero turf-staring lock.
+// Delays cut straight to All-22. So do sacks seen from the film camera;
+// from the helmet one settles briefly (SACKED in interface/contact-flow.js).
 export const POST_PLAY_TIMING = Object.freeze({
   instant: Object.freeze({ whistle: 0, replay: 0 }),
   completeTackle: Object.freeze({ whistle: 0.75, replay: 1.15 }),
@@ -1750,27 +1751,6 @@ export function openingYaw(s, aspect, ahead = 7, was = null) {
 
 // Getting out of the pocket on an upright screen, his head comes round that way.
 export const escapeYaw = (dir) => (dir ? -Math.sign(dir) * 0.55 : 0);
-
-// ------------------------------------------------------------ after the whistle
-
-// Whether a nearer body stands between the camera and the man with the ball.
-export function carrierBlocked(s, cam) {
-  const c = s && s.carrier && s.byId && s.byId[s.carrier];
-  if (!c || c === s.qb) return false;
-  const dx = c.x - cam.x;
-  const dy = c.y - cam.y;
-  const far = Math.hypot(dx, dy);
-  if (far < 4) return false;
-  for (const list of [s.offense, s.defense]) {
-    for (const p of list) {
-      if (p === c || p === s.qb) continue;
-      const along = ((p.x - cam.x) * dx + (p.y - cam.y) * dy) / far;
-      if (along < 1.3 || along > far - 2.5) continue;
-      if (Math.abs((p.x - cam.x) * dy - (p.y - cam.y) * dx) / far < 0.45) return true;
-    }
-  }
-  return false;
-}
 
 // Pressure from straight ahead is felt on both edges.
 export const frontalRush = (view, bearing) => Math.abs(angleDiff(view.yaw, bearing)) < 0.35;
