@@ -40,10 +40,10 @@ export const FLIGHT_BODY = {
   crouch: 0.3, // how much lower a lineman plays in the rush
   lean: 0.04, // and a man running hard
   fore: 0.3, // how far ahead of his middle a defender carries his helmet
-  foreRush: 0.2, // and a rusher
-  foreRun: 0.015, // and seconds of his run further, where the drawn ball meets him
+  foreRush: 0.15, // and a rusher
+  foreRun: 0.04, // and more for each yd/s the rusher is running
   foreChest: 0.6, // share of that his chest is ahead
-  foreDrop: 0.1, // how much lower than `tall` that helmet is carried
+  foreDrop: 0.08, // how much lower than `tall` that helmet is carried
   foreWide: 0.8, // share of the trunk's width out there
   shoulder: 0.42, // under the top of the helmet
   arm: 0.92, // share of his `arm` a hand really gets to
@@ -114,10 +114,6 @@ export const FLIGHT_BODY = {
   round: 0.6, // most yards he moves the aim sideways
   duck: 0.25, // how far a teammate ducks under a ball
   give: 0.3, // and how far he leans out of its way
-  // Over the rush.
-  skim: 0.15, // yards of daylight the passer wants over a rusher's helmet
-  skimWide: 0.6, // yards off the line inside which he minds him
-  skimMost: 0.35, // most he lifts the ball there; lower than that it is thrown into him
 
   // Reading a lane ahead of time.
   carry: 0.25, // seconds past his reaction that he runs on as he was
@@ -132,6 +128,7 @@ export const FLIGHT_BODY = {
 
 const F = FLIGHT_BODY;
 const RELEASE_Z = 2.2;
+const TICK = 1 / 60; // the flight is judged before the men move on this step
 const FLIP_Z = 1.0;
 const CATCH_Z = { bullet: 1.5, touch: 1.65, lob: 1.8 };
 
@@ -533,39 +530,6 @@ function shapeThrow(state, b, opts) {
   return { lift: best.dz + best.ds + (best.k - 1) * 3, round: best.sh };
 }
 
-// The passer lifts a ball that would skim a rusher's helmet. One thrown
-// well into him stays as it is.
-function liftOver(state, b, opts, shaped) {
-  if (opts.flip || !(F.skimMost > 0)) return shaped;
-  const fx = b.from.x;
-  const fy = b.from.y;
-  const len = hypot(b.target.x - fx, b.target.y - fy) || 1;
-  const ux = (b.target.x - fx) / len;
-  const uy = (b.target.y - fy) / len;
-  const end = b.T - tailOf(len / b.T);
-  let need = 0;
-  let u = 0;
-  for (const d of state.defense || []) {
-    if (!rushing(d) || down(d)) continue;
-    const o = passBy(d, fx, fy, ux, uy, len / b.T, b.T, 0);
-    if (o.t < F.first || o.t > end || Math.abs(o.off) > F.skimWide) continue;
-    const want = topOf(d) + F.ball + F.crown + F.skim - zAt(b.releaseZ, b.vz0, o.t);
-    if (want > F.skimMost) return shaped;
-    if (want > need) { need = want; u = o.t / b.T; }
-  }
-  if (need <= 0) return shaped;
-  if (need < 0.03) return shaped;
-  // Shared between the release and the catch, as far as each can go.
-  const ds = Math.max(0, Math.min(need, F.slot * 1.5 - Math.max(0, b.releaseZ - RELEASE_Z)));
-  const dz = Math.max(0, Math.min((need - ds * (1 - u)) / u, F.liftTo - b.catchZ, F.lift));
-  if (ds + dz < 0.03) return shaped;
-  b.releaseZ = b.z = b.releaseZ + ds;
-  b.catchZ = b.target.z = b.catchZ + dz;
-  b.vz0 = vzFor(b.releaseZ, b.catchZ, b.T);
-  b.apex = b.vz0 > 0 ? b.releaseZ + (b.vz0 * b.vz0) / (2 * GRAVITY) : b.releaseZ;
-  return { lift: (shaped ? shaped.lift : 0) + ds + dz, round: shaped ? shaped.round : 0 };
-}
-
 // Called as a throw leaves the hand.
 export function launchBody(state, b, opts = {}) {
   if (!flightOn(state)) return;
@@ -573,7 +537,7 @@ export function launchBody(state, b, opts = {}) {
     for (const r of state.reaches || []) if (r.hit === null) r.hit = false;
     return;
   }
-  const shaped = liftOver(state, b, opts, shapeThrow(state, b, opts));
+  const shaped = shapeThrow(state, b, opts);
   const len = hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
   const I = state.throwInfo;
   const g = diceFor(state, b.targetId, I && I.commandT !== undefined && I.t === b.releaseT ? I.commandT : b.releaseT);
@@ -684,7 +648,7 @@ function chanceOf(b, m, d, off, z, t, s) {
 function raise(state, b, m, d, s) {
   const L = b.lane;
   const R = state.reaches;
-  const o = passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, s);
+  const o = passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, s - TICK);
   if (o.t < s) return void (m.done = true);
   const t = meetAt(b, m, d, o);
   if (o.t > L.end + F.front / L.vh || o.t < F.first) {
@@ -897,12 +861,19 @@ function sweepBody(p, m, ax, ay, az, dx, dy, dz, give, duck, mx = 0, my = 0) {
   }
 }
 
+// How far to the left of a throw heading (ux, uy) he carries his helmet.
+// (Only across the throw: along it his hands are out in front.)
+export function foreAcross(p, ux, uy) {
+  const fore = rushing(p) ? Math.min(0.4, F.foreRush + F.foreRun * Math.sqrt(speed2(p))) : F.fore;
+  return fore > 0 ? (sin(p.facing || 0) * ux - cos(p.facing || 0) * uy) * fore : 0;
+}
+
 // The part of him leaning out ahead of his middle: chest and helmet.
 function sweepFore(p, m, ax, ay, az, dx, dy, dz, mx, my, ox, oy) {
   const B = bulkOf(p);
   const top = topOf(p) - (m.rush ? 0 : F.foreDrop);
-  const hz = top - F.helmet;
-  const hr = F.helmet + F.ball;
+  const hz = top - F.helmet + F.crown * 0.5;
+  const hr = F.helmet + F.ball + F.crown * 0.5;
   dx -= mx;
   dy -= my;
   let rx = ax - p.x + mx - ox;
@@ -955,8 +926,8 @@ function tame(o, p, lo, hi) {
 function sweepHands(state, b, m, d, s0, s1) {
   const L = b.lane;
   const rec = state.reaches[m.rec];
-  const rx = d.x - b.from.x;
-  const ry = d.y - b.from.y;
+  const rx = d.x + (d.vx || 0) * TICK * 0.5 - b.from.x;
+  const ry = d.y + (d.vy || 0) * TICK * 0.5 - b.from.y;
   const al = rx * L.ux + ry * L.uy;
   const off = Math.abs(ry * L.ux - rx * L.uy);
   const z0 = zAt(b.releaseZ, b.vz0, clamp(al / L.vh, 0, b.T));
@@ -1017,7 +988,7 @@ export function flightBody(state, dt = 1 / 60) {
       }
       stepToward(state, b, m, d, now, dt);
       if (m.at === undefined) raise(state, b, m, d, now);
-      else follow(b, m, R[m.rec], d, passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, now), now);
+      else follow(b, m, R[m.rec], d, passBy(d, b.from.x, b.from.y, L.ux, L.uy, L.vh, b.T, now - dt), now);
     }
     if (m.done && m.rec >= 0 && R[m.rec].hit === null) R[m.rec].hit = false;
   }
@@ -1035,21 +1006,17 @@ export function flightBody(state, dt = 1 / 60) {
     const d = state.byId[m.id];
     if (down(d) || m.id === theirs) continue;
     if (m.at !== undefined && !m.done) sweepHands(state, b, m, d, s0, s1);
-    const back = now - s0;
+    // (He stands where he was `dt` ago.)
     const span = s1 - s0;
+    const gone = s1 - (now - dt);
     const vx = d.vx || 0;
     const vy = d.vy || 0;
-    const bx = ax + vx * (back - span);
-    const by = ay + vy * (back - span);
+    const bx = ax - vx * gone;
+    const by = ay - vy * gone;
     sweepBody(d, m, bx, by, az, dx, dy, dz, 0, 0, vx * span, vy * span);
-    // He carries his head and chest ahead of his middle.
-    const fore = m.rush ? F.foreRush : F.fore;
-    if (fore > 0 && (bx - d.x) * (bx - d.x) + (by - d.y) * (by - d.y) < 4) {
-      // (Only across the throw: along it his hands are out in front.)
-      const across = (cos(d.facing || 0) * fore + vx * F.foreRun) * -L.uy + (sin(d.facing || 0) * fore + vy * F.foreRun) * L.ux;
-      const ox = -L.uy * across;
-      const oy = L.ux * across;
-      sweepFore(d, m, bx, by, az, dx, dy, dz, vx * span, vy * span, ox, oy);
+    if ((bx - d.x) * (bx - d.x) + (by - d.y) * (by - d.y) < 4) {
+      const across = foreAcross(d, L.ux, L.uy);
+      if (across) sweepFore(d, m, bx, by, az, dx, dy, dz, vx * span, vy * span, -L.uy * across, L.ux * across);
     }
   }
   const m1 = Math.min(s1, b.T - F.last);
@@ -1092,7 +1059,8 @@ function touched(state, b, s) {
     rec.hit = true;
     rec.t = t; rec.t1 = t + F.after; rec.x = x; rec.y = y; rec.z = z;
     const miss = clamp(m.miss / m.hr, 0, 1);
-    const off = Math.abs((p.y - b.from.y) * L.ux - (p.x - b.from.x) * L.uy);
+    const gone = s - (state.t - b.releaseT - TICK);
+  const off = Math.abs((p.y + (p.vy || 0) * gone - b.from.y) * L.ux - (p.x + (p.vx || 0) * gone - b.from.x) * L.uy);
     // Across the line, away from where the hand was.
     const cx = -L.uy * -m.ea;
     const cy = L.ux * -m.ea;
