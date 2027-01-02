@@ -8,6 +8,9 @@
 //   option keeps the defender he reads in the picture. Both only when the
 //   page asks (`ctx.opens`, the player's setting for turning at the snap).
 //
+// While the view is opened, the man Space throws to and the one lit are
+// picked from where the drawn camera looks (openedBy).
+//
 // At the release watch() takes the offset over, so nothing jumps.
 import { DOWNFIELD, DEG, clamp, ease, wrap, tanOf, fovOf } from "./track.js";
 import { manAhead } from "./measured.js";
@@ -18,12 +21,19 @@ import { TURN, leaveFor, farFor, topFor, swing } from "./watch-turn.js";
 // added to the lens. On a shovel the defender read is held `read` off the
 // middle at most, by leaning up to `lean` his way. `home` is the fastest
 // an offset is given back.
-export const OPEN = Object.freeze({ from: 0.1, seat: 0.7, most: 42 * DEG, widen: 0.1, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, own: 0.2, speed: 24 });
+export const OPEN = Object.freeze({ from: 0.1, seat: 0.76, most: 36 * DEG, widen: 0.14, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, reach: 1.45, own: 0.2, speed: 24 });
 
 const AT = { x: 0, y: 0 };
+const opens = new WeakMap(); // view -> its offset
+
+// Radians the drawn camera looks off the view before a throw is pressed.
+export function openedBy(view) {
+  const o = opens.get(view);
+  return o && o.live && view.mode !== "sky" && !o.queued ? o.k.x : 0;
+}
 
 export function createOpen() {
-  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, held: 0 };
+  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, held: 0, from: 1, was: 0 };
 }
 
 function clear(o) {
@@ -104,6 +114,7 @@ function gone(s, ctx) {
 // Once a frame, after the view has moved. `f` is feel.js's state.
 export function stepOpen(f, view, s, ctx, dt, kit) {
   const o = (f.open ||= createOpen());
+  if (opens.get(view) !== o) opens.set(view, o);
   if (view.mode === "sky" || !s.qb || kit.keep || s.phase === "presnap") return clear(o);
   if (f.jumped) clear(o);
   if (!(dt > 0)) return;
@@ -142,16 +153,6 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
       wide = o.wide;
     } else {
       o.queued = null;
-      if (o.kind && o.own && o.held && !gone(s, ctx)) {
-        // Taken over by the player: turning the same way uses the offset
-        // up, so the picture holds while his own look catches it, and
-        // turning away gives it back sooner.
-        const by = o.side * (look - o.page);
-        want = o.side * clamp(Math.abs(o.held) - Math.abs(by) * (by < 0 ? 2 : 1), 0, Math.abs(o.held));
-        if (Math.abs(want) < 0.01) o.held = want = 0;
-        else wide = (OPEN.widen * want) / o.held;
-        top = OPEN.pace;
-      }
       if (o.kind && !o.own) {
         // The player has taken the look himself. (On a shovel the page
         // turns the look away from the defender read in the first moments;
@@ -161,6 +162,25 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
         if (Math.abs(asked - o.page) > 0.06 || gone(s, ctx)) {
           o.own = true;
           o.held = o.kind === "bubble" && !gone(s, ctx) ? k.x : 0;
+          o.from = o.held;
+          o.was = o.page;
+        }
+      }
+      if (o.kind && o.own && o.held) {
+        // Taken over by the player. Turning on the same way keeps the
+        // offset, so the picture answers his hand one for one up to where
+        // a head can turn. Turning back gives the offset up as he goes.
+        const asked = ctx.look ? ctx.look.yaw : look;
+        const by = o.side * (asked - o.was);
+        o.was = asked;
+        let h = Math.abs(o.held);
+        if (by < 0) h = Math.max(0, h + by);
+        h = Math.min(h, Math.max(0, OPEN.reach - o.side * asked));
+        if (gone(s, ctx) || h < 0.01) o.held = 0;
+        else {
+          o.held = want = o.side * h;
+          wide = (OPEN.widen * h) / Math.abs(o.from);
+          top = OPEN.home;
         }
       }
       if (o.kind === "shovel" && !o.own) {

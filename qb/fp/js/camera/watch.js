@@ -10,7 +10,7 @@ import { struggleOf } from "./measured.js";
 import { createFollow, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
 import { TURN, leaveFor, farFor, topFor, setOff, swing, openFor } from "./watch-turn.js";
 import { takeOpen } from "./watch-open.js";
-import { LEAN, createSight, hidden, leanFor, aimLean, leanTo, leaning, stepLean, stepAside, keepSight } from "./watch-sight.js";
+import { LEAN, createSight, leanFor, aimLean, leanTo, leaning, stepLean, leanNow } from "./watch-sight.js";
 import { RUN, createRun, handedOff, startRun, stepRun } from "./watch-run.js";
 
 // ------------------------------------------------------------ the lens
@@ -37,7 +37,7 @@ export function watchLens(far) {
 // between, by how far the ball was thrown. Nothing for a throw inside
 // `none` yards, `short` at `near`, `most` in all (the deep ball's rise
 // included) from `full` on. A short throw is watched from his own eyes.
-export const OVER = Object.freeze({ most: 0.9, short: 0.4, none: 15, near: 20, full: 26, top: 2.1, see: 1.3, core: 0.45, edge: 1.2, gap: 2.6, from: 1.3 });
+export const OVER = Object.freeze({ most: 1.2, short: 0.8, none: 13, near: 17, full: 24, top: 2.1, see: 1.3, core: 0.35, edge: 0.9, gap: 2.6, from: 1.3 });
 
 // The eye height that sees a point `see` high at (x, y) over everyone
 // between, looking `ahead` seconds on.
@@ -70,10 +70,11 @@ export function clearHeight(s, ex, ey, ez, x, y, skip, ahead = 0) {
 }
 // How a rise is taken: over `share` of the flight, between `least` and
 // `most` seconds, and never climbing much faster than `pace` yards a
-// second. `after` is the furthest the page's own lift after the whistle
-// carries it.
-export const CLEAR = Object.freeze({ share: 0.85, least: 1.0, most: 1.8, pace: 1.3, after: 1.5 });
-const riseTime = (climb, flight) => Math.max(clamp(flight * CLEAR.share, CLEAR.least, CLEAR.most), (1.875 * Math.abs(climb)) / CLEAR.pace);
+// second (`brisk` for a blocked look on a short flight). It sets off with
+// a little `push`. `after` is the furthest the page's own lift after the
+// whistle carries it.
+export const CLEAR = Object.freeze({ share: 0.85, least: 0.8, most: 1.8, pace: 1.4, brisk: 1.8, push: 5, after: 1.5 });
+const riseTime = (climb, flight) => Math.max(clamp(flight * CLEAR.share, CLEAR.least, CLEAR.most), (1.875 * Math.abs(climb)) / lerp(CLEAR.brisk, CLEAR.pace, smooth((flight - 0.8) / 0.8)));
 
 export const overLimit = (far) => lerp(OVER.short, OVER.most, smooth((far - OVER.near) / (OVER.full - OVER.near))) * smooth((far - OVER.none) / (OVER.near - OVER.none));
 
@@ -182,23 +183,20 @@ function subject(s, ctx) {
 }
 
 // The height over his own to rise to, when a lean alone leaves the man at
-// (x, y) hidden from `base` up.
-function wantOver(s, f, x, y, skip, ahead, far, base) {
+// (x, y) hidden from `base` up. `man` is the receiver on his way there.
+function wantOver(s, f, x, y, skip, ahead, far, base, man) {
   const ez = f.ez;
   const most = overLimit(far);
   if (!(most > Math.max(f.over, base))) return f.over;
   const on = Math.min(ahead, 1.2);
-  const cover = Math.max(hidden(s, f.ex, f.ey, ez + base, x, y, skip, on), hidden(s, f.ex, f.ey, ez + base, x, y, skip, on * 0.7));
-  if (cover < 0.08) return f.over;
-  // The least height that clears most of it.
-  let up = most;
-  for (let h = base + 0.15; h < most; h += 0.15) {
-    if (hidden(s, f.ex, f.ey, ez + h, x, y, skip, on) < 0.08) {
-      up = h;
-      break;
-    }
+  let need = clearHeight(s, f.ex, f.ey, ez, x, y, skip, on);
+  if (on > 0.2) need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, x, y, skip, on * 0.6));
+  if (man) {
+    // Where he will be just before the ball gets there.
+    const t = Math.max(0, on - 0.15);
+    need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, lerp(x, man.x + (man.vx || 0) * t, 0.5), lerp(y, man.y + (man.vy || 0) * t, 0.5), skip, t));
   }
-  return clamp(lerp(base, up, smooth((cover - 0.05) / 0.25)), 0, most);
+  return clamp(need - ez, 0, most);
 }
 
 // How far the ball was thrown.
@@ -273,11 +271,10 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   const sight = f.own.sight;
   const run = f.own.run;
   const turn = f.own.turn;
-  if (begin) keepSight(view, sight, s.offense);
   const bx = g.x + f.ox * left;
-  const by = g.y + f.oy * left;
-  f.ex = bx + sight.rx * sight.lean;
-  f.ey = by + sight.ry * sight.lean;
+  const by0 = g.y + f.oy * left;
+  f.ex = bx + sight.rx * sight.by;
+  f.ey = by0 + sight.ry * sight.by;
 
   // What to watch.
   let tx;
@@ -322,8 +319,9 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     f.ey = run.y;
   } else if (thrown && !cut) {
     stepLean(sight, dt);
-    f.ex = bx + sight.rx * sight.lean;
-    f.ey = by + sight.ry * sight.lean;
+    const by = leanNow(sight, bx, by0);
+    f.ex = bx + sight.rx * by;
+    f.ey = by0 + sight.ry * by;
   }
   if (begin || !f.own.watch) f.own.watch = createFollow();
   const o = f.own.watch;
@@ -359,16 +357,17 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
       const reach = what === "carry" ? 0.5 : 0;
       const lx = tx + f.cvx * reach;
       const ly = ty + f.cvy * reach;
-      if (begin) aimLean(sight, bx, by, lx, ly);
+      if (begin) aimLean(sight, bx, by0, lx, ly);
       const most = LEAN.most * (ctx.calm ? 0.5 : 1);
       const base = Math.max(rise, f.over);
       // One lean for the flight; after the catch another once it has settled.
-      if (!cut && (begin || (!leaning(sight) && what === "carry"))) leanTo(sight, leanFor(s, bx, by, f.ez + base, lx, ly, skip, ahead, sight.want, most), what === "air" ? ahead * 0.75 : LEAN.slow);
+      if (!cut && (begin || (!leaning(sight) && what === "carry"))) leanTo(sight, leanFor(s, bx, by0, f.ez + base, lx, ly, skip, ahead, sight.want, most), what === "air" ? ahead * 0.75 : LEAN.slow);
       const ex = f.ex;
       const ey = f.ey;
       f.ex = bx + sight.rx * sight.want;
-      f.ey = by + sight.ry * sight.want;
-      f.over = Math.max(f.over, wantOver(s, f, lx, ly, skip, ahead, turn.far, base));
+      f.ey = by0 + sight.ry * sight.want;
+      f.over = Math.max(f.over, wantOver(s, f, lx, ly, skip, ahead, turn.far, base, what === "air" && skip && s.byId ? s.byId[skip] : null));
+      if (reach && !dead) f.over = Math.max(f.over, wantOver(s, f, tx, ty, skip, 0, turn.far, base, null));
       f.ex = ex;
       f.ey = ey;
     }
@@ -378,23 +377,6 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   // (After the whistle the page asks for more when he is still hidden.)
   const over = (run.on ? (kit.may ? RUN.lift * (ctx.calm ? 0.6 : 1) : 0) : Math.max(rise, (ctx.calm ? 0.6 : 1) * f.over)) * down;
   const z = f.ez + Math.max(over, Math.min(Math.max(over + 0.3, CLEAR.after), over + (ctx.lift || 0)));
-  // (From contact on, whoever stepped aside stays there.)
-  if (!cut && !(dead && what === "carry")) {
-    const look = kit.may && (what === "air" || what === "carry") && (thrown || run.on);
-    // (From where the lean is taking the head.)
-    const ax = run.on ? f.ex : bx + sight.rx * sight.want;
-    const ay = run.on ? f.ey : by + sight.ry * sight.want;
-    let lx = tx + f.cvx * 0.4;
-    let ly = ty + f.cvy * 0.4;
-    // Late in the flight, the man himself as he comes to the ball.
-    const man = what === "air" && skip && s.byId ? s.byId[skip] : null;
-    if (man) {
-      const k = 0.8 * (1 - smooth((ahead - 0.2) / 0.5));
-      lx = lerp(lx, man.x + (man.vx || 0) * ahead * 0.5, k);
-      ly = lerp(ly, man.y + (man.vy || 0) * ahead * 0.5, k);
-    }
-    stepAside(sight, s, ax, ay, z, lx, ly, skip, ahead, dt, look, 1);
-  }
 
   // Lens.
   let fov = watchLens(near);
@@ -515,7 +497,11 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     trackPlan(f.lens, lens, 0, Math.min(2.4, zoom) + 0.25 * smooth(Math.abs(goal - view.yaw) / 1.2), 1);
     const climb = z - view.z;
     if (run.on) trackPlan(f.high, z, 0, RUN.rise + RUN.wait, 3);
-    else if (what === "air" && climb > 0.05) trackPlan(f.high, z, 0, riseTime(climb, flight), 3);
+    else if (what === "air" && climb > 0.05) {
+      const up = riseTime(climb, flight);
+      f.high.a = (CLEAR.push * climb) / (up * up);
+      trackPlan(f.high, z, 0, up, 3);
+    }
     else trackPlan(f.high, z, 0, Math.max(0.55 + 0.4 * Math.abs(climb), what === "air" ? clamp(flight * 0.8, 0.55, 1) : 0.8), 3);
   } else if (f.what !== what) {
     const goal = f.yaw.g + wrap(yaw - f.yaw.g);
@@ -548,7 +534,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     trackTo(f.lens, lens, 0, 3.2, dt, 0.5);
     // A rise asked for later in the flight is taken as gently as the first.
     if (thrown && !dead && z - f.high.g > 0.05) trackPlan(f.high, z, 0, riseTime(z - f.high.x, ahead), 3);
-    trackTo(f.high, z, 0, thrown || run.on ? 3 : 5.5, dt, thrown || run.on ? CLEAR.pace : 2.4);
+    trackTo(f.high, z, 0, thrown || run.on ? 3 : 5.5, dt, thrown || run.on ? CLEAR.brisk : 2.4);
   }
   const was = view.yaw;
   view.x = f.ex;

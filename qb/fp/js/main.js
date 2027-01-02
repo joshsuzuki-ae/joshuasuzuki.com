@@ -45,12 +45,12 @@ import { createTurnTags } from "./camera/head-turn-tags.js";
 import { dropHides, dropBridge } from "./camera/under-drop.js";
 import { createSnapWait } from "./hud/snap-wait.js";
 import { createHuddleWalk } from "./motion/huddle-host.js";
-import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
+import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, frontalRush, flightScale } from "./view.js";
 import { yardageState } from "./yardage.js";
 import { createIncompleteTail } from "./incompletion-tail.js";
 import { createSidelineDrift } from "./camera/sideline.js";
 import { createCarryOn, glidesIn } from "./camera/carry-on.js";
-import { easeAside } from "./camera/watch-sight.js";
+import { openedBy } from "./camera/watch-open.js";
 import { replayAngles, connectReplay, roomOf } from "./camera/replay.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, backOut, decidedAt, tickPocket, pocketMoves, canManualMove, canPull, ownExit, pressWasd, wasdVector } from "./pocket.js";
@@ -61,6 +61,9 @@ import { restPicture } from "./weight/rest.js";
 import { createTapeRoom } from "./interface/tape-room.js";
 import { createScoreboard } from "./scoreboard/index.js";
 import { createAftermath } from "./motion/aftermath.js";
+import { endHold, createHoldDrift } from "./camera/down-hold.js";
+import { createDownRoom } from "./camera/down-room.js";
+import { justCrossed } from "./controls/footing/line.js";
 import { withRecording } from "./motion/tape-recording.js";
 import { createFrameClock } from "../../js/gameday/interpolate.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
@@ -706,7 +709,7 @@ function holdReplayEnd(s) {
   if (!lp || !r || !app.frames.length) return;
   if (r.kind !== "complete" && r.kind !== "run" && r.kind !== "scramble" && r.kind !== "sack") return;
   flow.setLoopTime(lp.duration);
-  lp.hold = r.kind === "sack" ? 1.5 : 1.1;
+  lp.hold = endHold(r, !!(picture && picture.isNew));
 }
 
 // The new renderer's ball (gfx/anim/ball.js) is told how a replayed play
@@ -800,8 +803,7 @@ function tickPostPlay(s, dtReal, now) {
     settlePostPlay(pp);
     refreshAll();
   }
-  // With a body between him and the carrier there is nothing more to watch: on to the replay.
-  if (pp.elapsed >= pp.replayAt || (pp.blocked && !pp.holdForBanner && pp.settled && pp.elapsed >= pp.whistleAt + 0.15)) {
+  if (pp.elapsed >= pp.replayAt) {
     finishPostPlay(now);
   }
 }
@@ -1807,7 +1809,7 @@ function throwToEyes(throwType = "bullet") {
   const s = app.state;
   if (!s || !canPass(s)) return;
   if (s.throwQueue) return;
-  const id = app.aimId || input.fallback(s, (s.qbEyes && s.qbEyes.id) || null);
+  const id = app.aimId || input.fallback(s, (s.qbEyes && !openedBy(view) && s.qbEyes.id) || null);
   if (id && eligible(s, s.byId[id])) throwTo(id, throwType);
   else showBark(input.noTarget(s, app.lookSource === "keys" ? "Press Tab to pick a receiver, or 1–6 to throw." : "Look at a receiver or click their tag to throw."));
 }
@@ -1913,7 +1915,10 @@ function steerEyes(s) {
   if (s.phase !== "live" || s.ball.state !== "held" || s.qbRunner || s.throwQueue || s.tackle) return;
   // (A thumb turns his head from the film camera too, where the view's own pitch says nothing about his.)
   const aimed = app.lookSource === "touch" && view.mode === "sky" ? aimedReceiver(s, yaw, s.qb.x, s.qb.y) : aimedReceiver(s, yaw, s.qb.x, s.qb.y, 0.16, view.pitch, view.z);
-  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: aimed ? aimed.id : null });
+  // (The man lit is the one in the middle of the picture; the simulation keeps its own.)
+  const opened = openedBy(view);
+  const seen = opened ? aimedReceiver(s, yaw + opened, s.qb.x, s.qb.y, 0.16, view.pitch, view.z) : aimed;
+  app.aimId = input.choose(s, { held: holdThrow && holdThrow.id, aimed: seen ? seen.id : null });
   if (aimed) command(s, { type: "look", id: aimed.id });
   // (The simulation's own cos and sin: the point his eyes are sent to is the same on every engine.)
   else command(s, { type: "look", x: s.qb.x + cos(yaw) * 16, y: s.qb.y + sin(yaw) * 16 });
@@ -2588,8 +2593,11 @@ function refreshActions() {
       hasPrimary = true;
     }
     if (can.slide) {
-      out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
-      hasPrimary = true;
+      // Offered once Space will do it (lateThrow).
+      if (!justCrossed(s)) {
+        out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
+        hasPrimary = true;
+      }
     } else if (can.plant || (can.run && ownExit(s))) {
       if (can.plant) out.push(btn("Set feet", null, () => pocketMove("plant")));
       out.push(btn("Run", null, () => pocketMove("run")));
@@ -2767,7 +2775,7 @@ function showPlayBanner(text, tone) {
     pp.holdForBanner = true;
     pp.replayAt = hudLive.dimeHold(pp.replayAt, pp.elapsed);
   }
-  const left = pp.blocked && !pp.holdForBanner ? 0.15 : pp.replayAt - pp.elapsed;
+  const left = pp.replayAt - pp.elapsed;
   if (hudLive.bannerPlan(b, left) === "show") showBanner(text, tone, { state: s, ms: left * 1000 });
 }
 
@@ -4249,6 +4257,8 @@ const replayCam = connectReplay({
 });
 window.fpReplayAngles = replayAngles;
 const nearLensMem = new Map();
+const downRoom = createDownRoom();
+const holdDrift = createHoldDrift();
 const aftermath = createAftermath({ app, view, carryOn, picture: () => picture, calm: () => reduceMotion.matches });
 // Draw the offense in the huddle, or jogging from it to the line.
 // The simulation keeps the real alignment; only the picture moves.
@@ -4449,6 +4459,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.sacker = helmet ? app.sacker : null;
   const filmed = !preview && replayCam.aim(cam);
   if (!filmed) cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
+  if (!preview) holdDrift.frame(cam, app.state, app, dt, filmed && !helmet && !app.replay && !replayCam.casting && !replayCam.glides && !reduceMotion.matches);
   if (preview) {
     if (previewAim.y) menus.backdrop(cam, s, previewAim, picture.size.w / picture.size.h);
   } else if (!filmed && !helmet && !panel.hidden) {
@@ -4484,22 +4495,24 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && laneHides(nearLensMem, p, cam)) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
+  const downing = helmet && !filmed && !replay && !preview && !picture.isNew;
+  if (helmet && !filmed && !replay && !preview && downRoom.hides(s, downing ? null : picture)) hidden.add(s.qb.id);
   if (filmed) replayCam.hide(hidden);
   const drawState = seriesDeadState(s, ser, replay, deadOverlay);
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
+  if (gainMark && helmet && !filmed && downRoom.over(s)) gainMark = null;
   const art = tele || ringKey || gainMark ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}), ...(gainMark ? { gainMark } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || (s.phase !== "live" && (replay || !laneKeeps(nearLensMem, s)))) nearLensMem.clear();
   const filmShifts = filmed ? replayCam.shift(drawState) : null;
   const turned = !filmed && !preview && !replay ? headTurn(view) : undefined;
-  const nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
-  const asideShifts = !filmed && !preview && !replay && helmet ? easeAside(view, drawState) : null;
+  let nearShifts = !filmed && !replay && helmet && !picture.isNew && ((underCenter && s.phase === "live" && !s.qbRunner && !s.scramble) || laneOn(nearLensMem, s, turned)) ? clearNearLens(drawState, cam, nearLensMem, ahead, dt, turned) : null;
+  if (downing) nearShifts = downRoom.shift(drawState, dt, nearShifts);
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, huddleBreak: huddle ? huddleWalk.now : null, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, steadyEye: true, handBob: shakeSetting.gain(), headTurn: turned, windup: !replay && holdThrow && !holdThrow.fired ? { id: holdThrow.id, lob: !!holdThrow.lob } : undefined, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: flightScale(s, ahead), art, coach: preview && !!previewAim.y, board: preview ? null : scoreboard.board(), ...(filmed ? replayCam.extra : null) });
   } finally {
-    restoreNearLens(asideShifts);
     restoreNearLens(nearShifts);
     replayCam.restore(filmShifts);
   }
@@ -4727,7 +4740,7 @@ const pacing = createPacing({
   picture: () => picture, dirty: () => previewDirty, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer,
   busy: () => !!(holdThrow && !holdThrow.fired) || all22Dragging, gliding: () => replayCam.glides || glidesIn(view),
   kick: () => sitKickSeen, driving: () => !!input.st.drive, angle: () => (replayCam.casting ? "cast" : view.mode),
-  onward: (s) => aftermath.on || carryOn.onward(s),
+  onward: (s) => aftermath.on || carryOn.onward(s) || holdDrift.on,
 });
 wakeFrames = (soon) => (soon ? pacing.check() : pacing.wake());
 const endRest = restPicture({ weight, app, clock, pacing, overlay, waiting: () => pendingCloseOverlay, lost: () => !!lostLayer });
@@ -4876,7 +4889,7 @@ function frame(now, paint = true) {
     }
     // What his feet can do changes as the play goes (in the pocket, out of
     // it, past the line): keep the buttons and the key line in step.
-    const feet = s.phase === "live" ? Object.values(pocketMoves(s)).join() + canPass(s) : "";
+    const feet = s.phase === "live" ? Object.values(pocketMoves(s)).join() + canPass(s) + justCrossed(s) : "";
     if (feet !== app.feetShown) {
       app.feetShown = feet;
       refreshAll();
@@ -4982,9 +4995,6 @@ function frame(now, paint = true) {
     // (The slab comes up a frame after the cut; the framing is there for the cut.)
     viewCtx.film = postPlayAll22Active(s) ? footprintOf(s) : null;
     viewCtx.under = slab ? clearOf.bottom / Math.max(1, picture.size.h) : tapeRoom.under(app.replay, picture.size);
-    const pp = app.postPlay;
-    if (pp && pp.blocked === undefined && view.mode === "helmet") pp.blocked = !reduceMotion.matches && carrierBlocked(s, view);
-    viewCtx.lift = isReplaying ? 0 : pp && pp.blocked ? 0.6 : 0;
     if (!replayCam.update(s, held ? 0 : drawDt) && !app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : drawDt);
     else stopShake(view);
     carryOn.frame(s, app, view.mode === "sky" && !replayCam.casting && !app.sitSnap && !app.sideline, replayCam.on ? replayCam.glides : glidesIn(view));

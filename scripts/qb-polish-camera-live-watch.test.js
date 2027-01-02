@@ -34,10 +34,10 @@ function thrower(s, how, cams) {
 }
 const KIT = { aim: false, keep: false, wider: 1, may: true, riseFull: 0, hold: 2.5, down: 0.7, yawRate: 0, base: null };
 
-test("a short catch is seen from his eyes and a middling one from a little higher", () => {
+test("a short catch is seen from his eyes and a middling one from higher when blocked", () => {
   assert.equal(overLimit(5), 0);
   assert.equal(overLimit(12), 0);
-  assert.ok(overLimit(20) > 0 && overLimit(20) <= 0.5);
+  assert.ok(overLimit(20) > 0.5 && overLimit(20) < OVER.most);
   assert.ok(OVER.most <= 1.2);
   const s = snap("2027-01-07", "mcvay");
   const c = camera();
@@ -53,7 +53,7 @@ test("a short catch is seen from his eyes and a middling one from a little highe
   });
   assert.ok(early < 0.1, `no quick rise (${early})`);
   assert.ok(top <= OVER.most + 1e-6, `rises ${top}`);
-  assert.ok(off <= LEAN.most + 0.01, `leans ${off}`);
+  assert.ok(off <= LEAN.reach + 0.01, `leans ${off}`);
 });
 
 test("the follow takes up a runner's pace gradually and keeps him in the picture", () => {

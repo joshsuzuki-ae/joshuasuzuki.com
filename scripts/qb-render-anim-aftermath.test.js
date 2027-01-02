@@ -107,14 +107,15 @@ for (const old of [false, true]) test(`a sack never seen live plays out on the o
 
   R.toEnd();
   assert.ok(R.d.loose && !R.d.cut, "plays on off the end without a cut");
-  assert.ok(lp.hold > 1.2 && lp.hold <= 1.5);
+  // Already down when the tape ends, he is held for less.
+  assert.ok(early ? lp.hold > 0.9 && lp.hold <= 1 : lp.hold > 1.2 && lp.hold <= 1.5, `held ${lp.hold}`);
   R.run(0.3);
   lp.paused = true; R.step();
   const t = R.d.ctx.deadFor, head = R.d.info.get(R.s.qb.id).head.slice();
   R.run(0.5);
   assert.equal(R.d.ctx.deadFor, t, "pause holds the clock");
   assert.deepEqual(R.d.info.get(R.s.qb.id).head, head, "pause holds the pose");
-  lp.paused = false; R.run(0.7);
+  lp.paused = false; R.run(early ? 0.5 : 0.7);
   assert.ok(R.head() < 0.9);
   assert.ok(M.fall.recordedFall(R.core, R.s, 1), "the sack is there for other readers");
 
