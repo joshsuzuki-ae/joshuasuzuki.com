@@ -268,6 +268,46 @@ test("on a zone read the man inside the read end leaves him alone", () => {
   assert.ok(seen > 0, "somebody lines up inside the end");
 });
 
+// The shovel flipped on time: how near the ball passes the faking back.
+function flip(i) {
+  const s = until(snap("shovel", "gunTrey", i), 0.7);
+  const rb = s.byRole.rb;
+  assert.ok(command(s, { type: "throw", id: s.rpoRun.flip, throwType: "bullet" }));
+  assert.ok(!s.throwQueue.fakeHold, "no second hold on top of the ride");
+  until(s, 2);
+  assert.ok(s.throwInfo, "flipped");
+  let near = 9;
+  while (s.phase === "air") {
+    near = Math.min(near, apart(s.ball, rb));
+    step(s);
+  }
+  return { near, at: s.throwInfo.t, due: s.drop.shovel, mesh: [s.mesh.x, s.mesh.y] };
+}
+
+test("the shovel flip goes by behind the faking back, a moment later", () => {
+  for (let i = 0; i < 6; i++) {
+    const on = flip(i);
+    ROOM.flip.on = false;
+    let off;
+    try {
+      off = flip(i);
+    } finally {
+      ROOM.flip.on = true;
+    }
+    assert.ok(on.near > 0.45, `the flip passes ${on.near.toFixed(2)} yd from the back`);
+    assert.ok(on.near > off.near + 0.3, `${on.near.toFixed(2)} against ${off.near.toFixed(2)}`);
+    assert.ok(on.at - off.at < 0.12 && Math.abs(on.at - on.due) < 0.02, `left at ${on.at}, was ${off.at}`);
+    assert.deepEqual(on.mesh, off.mesh, "the mesh stays out of the read");
+  }
+  // The give is still made at the mesh, within reach.
+  const g = until(snap("shovel", "gunTrey", 1), 3);
+  assert.equal(g.result.kind, "run");
+  assert.ok(Math.abs(g.handoffT - g.drop.mesh) < 0.02 && apart(g.byRole.rb, g.qb) < 1);
+  assert.deepEqual(plain(g.rpoRun.back), g.rpoRun.back);
+  // A zone read's mesh is left as it was.
+  assert.equal(snap("zoneRead", "gunDoubles", 0).rpoRun.back.drive, undefined);
+});
+
 test("a snap copied mid-play, or studied unseen, ends the same", () => {
   const s = until(snap("paCrossers", "iPro", 3), 1.2);
   const a = copySnap(s);
