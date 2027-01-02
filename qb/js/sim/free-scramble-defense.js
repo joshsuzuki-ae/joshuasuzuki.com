@@ -23,7 +23,7 @@ import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./p
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
 import { COVER } from "./cover-move.js";
-import { overTop } from "./solid-scramble.js";
+import { overTop, solidTune } from "./solid-scramble.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -622,7 +622,7 @@ export function freeDefenseTick(state, dt) {
     const ripe = body ? DEFEND.bRipe : DEFEND.graceRipe;
     const clean = body ? DEFEND.bClean : DEFEND.graceClean;
     const slowK = body ? DEFEND.bSlow : DEFEND.graceSlow;
-    D.graceK = Math.max(D.escape ? DEFEND.graceEsc : D.ripe ? ripe : clean, walked ? slowK : 0, D.dropOut ? DEFEND.graceDrop + (body ? DEFEND.bDrop : 0) : 0) * (D.fit ? fitShare(state, D) : 1) * (D.aid && !D.fit ? DEFEND.graceHelped : 1);
+    D.graceK = Math.max(D.escape ? DEFEND.graceEsc : D.ripe ? ripe : clean, walked ? slowK : 0, D.dropOut ? DEFEND.graceDrop + (body ? DEFEND.bDrop : 0) : 0) * (D.fit ? fitShare(state, D) : 1) * (D.aid && !D.fit ? solidTune(state, "helped", DEFEND.graceHelped) : 1);
     if (D.woke) D.graceK *= 0.5;
     D.woke++;
   } else if (!left) {
@@ -693,10 +693,11 @@ function readDodge(state, D, sp, dt) {
   // A key still being held counts; a tap doesn't.
   if (k.gap > 0 || (k.named ? k.pace < 0.5 : k.clock < 0.1 && k.built < 0.5)) return;
   D.way = Math.abs(k.ux);
-  D.dodged += dt * lerp(DEFEND.bDodgeBurn, 1, flatness(D.way));
+  D.dodged += dt * lerp(solidTune(state, "dodgeBurn", DEFEND.bDodgeBurn), 1, flatness(D.way));
   // Up through the middle the rush has overrun him already. Flat to the
   // side he has to get past the other edge.
-  const share = D.way < 0.7 ? lerp(DEFEND.bDodgeUp, DEFEND.bDodgeSlant, clamp((D.way - 0.3) / 0.4, 0, 1)) : lerp(DEFEND.bDodgeSlant, 1, flatness(D.way));
+  const slant = solidTune(state, "dodgeSlant", DEFEND.bDodgeSlant);
+  const share = D.way < 0.7 ? lerp(solidTune(state, "dodgeUp", DEFEND.bDodgeUp), slant, clamp((D.way - 0.3) / 0.4, 0, 1)) : lerp(slant, 1, flatness(D.way));
   D.dodge = share * (D.fit ? fitShare(state, D) : 1);
 }
 
@@ -2502,7 +2503,7 @@ export function freeMiss(state, r) {
     for (const d of state.defense) if (d.missed) n++;
     if (measured(state) && A.dodge > 0) {
       let more = DEFEND.bPocket * A.dodge * lerp(1, DEFEND.bHead, clamp((meeting(state.qb, r) - 0.6) / 0.35, 0, 1));
-      for (let i = 0; i < n; i++) more *= DEFEND.bPocketAgain;
+      for (let i = 0; i < n; i++) more *= solidTune(state, "dodgeAgain", DEFEND.bPocketAgain);
       return Math.min(DEFEND.graceMax, DEFEND.pocketMiss + more);
     }
     const add = (graceMiss(state, r, A.fit ? fitShare(state, A) : 1, n, DEFEND.graceHead) / Math.max(DEFEND.graceMiss, 1e-6)) * DEFEND.gracePocket * (measured(state) && A.dodged >= DEFEND.bDodgeFor ? DEFEND.bSpent : 1);
@@ -2570,8 +2571,9 @@ export function freeStruggle(state) {
     gx *= DEFEND.bSackGain;
     gy *= DEFEND.bSackGain;
   } else {
-    gx *= DEFEND.bGain;
-    gy *= DEFEND.bGain;
+    const gain = solidTune(state, "gain", DEFEND.bGain);
+    gx *= gain;
+    gy *= gain;
   }
   T.spot.x = clamp(T.at.x + gx, Math.min(T.at.x, 0.2), Math.max(T.at.x, FIELD_WIDTH - 0.2));
   T.spot.y = T.kind === "sack" ? Math.min(T.at.y + gy, Math.max(T.at.y, state.los - 0.2)) : T.at.y + gy;

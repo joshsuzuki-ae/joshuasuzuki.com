@@ -68,6 +68,7 @@ export const SCRAMBLE_RULES = {
   asideMost: 0.5, // yards at most
   pairV: 0.9, // yd/s a blocked pair gives
   pairMost: 0.35,
+  carried: true, // whether pass blocks are left to the pocket's own code
   // Missed tackles.
   missNear: 2.4, // yards within which a defender going down missed him
   byRoom: 0.1, // yards over the gap a beaten man goes by at
@@ -116,6 +117,15 @@ export const SCRAMBLE_RULES = {
   overFrom: 4, // yards from him beyond which they do
   overPace: 0.9, // share of their chase pace meanwhile
   fitRoom: 1.5, // yards over the line a man still flowing with the fake stays
+  // Balance (free-scramble-defense.js). Bodies that no longer give way
+  // shut more of the way out up through the rush, so the first steps of an
+  // escape that way get a little more help.
+  dodgeUp: 0.4, // as DEFEND.bDodgeUp
+  dodgeSlant: 0.7, // as DEFEND.bDodgeSlant
+  dodgeBurn: 2.8, // as DEFEND.bDodgeBurn
+  dodgeAgain: 0.6, // as DEFEND.bPocketAgain
+  helped: 0.4, // as DEFEND.graceHelped
+  gain: 0.35, // as DEFEND.bGain
 };
 
 const K = SCRAMBLE_RULES;
@@ -123,6 +133,8 @@ const len = (x, y) => Math.sqrt(x * x + y * y);
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export const solidQb = (state) => K.on && state.solid === 1;
+// The value of a balance knob of free-scramble-defense.js on this snap.
+export const solidTune = (state, key, was) => (K.on && state.solid === 1 ? K[key] : was);
 export const solidLanes = (state) => K.on && K.lanes && state.solid === 1;
 
 // Whether the quarterback is moving on his own feet with the ball.
@@ -705,6 +717,11 @@ function sees(qb, p) {
   return -(cos(p.facing) * rx + sin(p.facing) * ry) / (len(rx, ry) || 1) >= (p.pos === "OL" ? -0.2 : -0.6);
 }
 
+// Whether this is a pass block, whose blocker already rides his man off
+// the quarterback's path (pocket.js, holdPair in free-scramble-defense.js).
+// A second push, often the other way, would only fight that one.
+const carried = (mate) => K.carried && !!mate && !!mate.rush && mate.rush.phase === "engaged";
+
 function stepAside(state, B, dt) {
   const qb = state.qb;
   const sp = len(qb.vx, qb.vy);
@@ -733,6 +750,7 @@ function stepAside(state, B, dt) {
     if (K.shared && tieOf(p) == null) continue;
     let a = B.aside[p.id];
     const mate = partnerOf(state, p);
+    if (carried(mate)) continue;
     if (!a) {
       if (!sees(qb, p) && !(mate && Math.abs(hx) > 0.6)) continue;
       const side = Math.abs(across) > 0.12 ? Math.sign(across) : roomBeside(state, p, -hy, hx, mate) >= roomBeside(state, p, hy, -hx, mate) ? 1 : -1;
