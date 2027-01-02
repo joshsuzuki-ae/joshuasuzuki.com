@@ -20,6 +20,7 @@ import { createRng } from "./rng.js";
 import { ROUTES, ROUTE_DEPTH, buildRoutePath } from "./routes.js";
 import { ORDER, orderRoutes, matesNear, orderOn, slideRoom } from "./route-order.js";
 import { afterStep } from "./after-catch.js";
+import { jetLane } from "./jet-lane.js";
 
 export const RUN = {
   start: [0.2, 0.38], // seconds from the snap to his first step
@@ -931,6 +932,10 @@ export function planRoute(state, r, o = {}) {
   if (L.l > 6 && L.uy > 0.85 && !r.jetSnap && r.y > state.los - 3) {
     run.rel = { off: side * (pressed ? lerp(0.6, 1.3, mag) : lerp(0, 0.6, mag)), pressed };
   }
+  if (run.jet) {
+    const lane = jetLane(state, r, L);
+    if (lane) run.around = aroundOf(lane);
+  }
   route.run = run;
   const wait = g.range(RUN.start[0], RUN.start[1]) * (route.key === "wheel" ? 0.5 : run.shot ? RUN.shot.start : 1);
   r.startAt = r.jetSnap || speedOf(r) > 1 ? 0 : r3((route.delay || 0) + (route.delay ? (route.delay < 0.5 ? 0 : wait * 0.5) : wait) + (r.releaseDelay || 0));
@@ -1227,6 +1232,9 @@ function stepOn(r, t, dt) {
   let side = 0;
   if (round) {
     side = across(round, L, along);
+    // He carries his speed through the jet lane.
+    const J = round.bumps[0];
+    if (J.pace > want && L.d0 + along < J.till) want = J.pace;
     off -= side;
   }
   if (G) off -= G.y * L.ux - G.x * L.uy;
@@ -1271,7 +1279,7 @@ function stepOn(r, t, dt) {
     if (round && !(homing && left < 1.2)) {
       // Aim at the way round, a stride ahead.
       const A = RUN.around;
-      const look = A.look + v * A.lookV;
+      const look = round.bumps[0].look || A.look + v * A.lookV;
       const ahead = across(round, L, Math.max(0, along) + look);
       const bend = clamp((ahead - (off + side)) / look, -A.steep, A.steep);
       dx = L.ux - L.uy * bend;
@@ -1304,6 +1312,7 @@ function stepOn(r, t, dt) {
     lat = since < 1.4 ? Math.max(L.lat, a.lat * 0.55) : a.lat * 0.6;
     if (run.jet && t < 2.5) lat = a.lat * 0.8;
     if (round || (G && G.slip)) lat = Math.max(lat, a.lat * RUN.around.lat);
+    if (round && round.bumps[0].lat) lat = a.lat * round.bumps[0].lat;
   }
   if (L.pivot && since < 0.6) feet = RUN.feet;
 
