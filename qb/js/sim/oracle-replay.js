@@ -8,6 +8,8 @@
 //   sameSack     snaps taken at different moments of the play clock often
 //                start from the same state, and then the rush gets home at
 //                the same time. That state is played once.
+//   sackSnap     such a snap is known before its bodies are planned, so
+//                they are not planned again.
 //   unseen       what only the picture or the grade reads is not kept up.
 //
 // Anything in a snap's state that can't be copied or compared (a closure
@@ -15,12 +17,12 @@
 // key, and its snaps are played from the start as before.
 
 import { step, command, DT } from "./engine.js";
-import { markStudied, markUnwatched, unwatched } from "./unseen.js";
+import { markStudied, markUnwatched, unwatched, askAtSnap } from "./unseen.js";
 import { copyRng, rngStands } from "./rng.js";
 
 // Switches and counts, for the tests that hold the fast way to the plain one.
 // `windup`: the fewest throws of one study worth sharing the windup for.
-export const REPLAY = { shared: true, sacks: true, unseen: true, every: 60, windup: 4 };
+export const REPLAY = { shared: true, sacks: true, early: true, unseen: true, every: 60, windup: 4 };
 export const replayed = { copies: 0, sacks: 0, windups: 0 };
 
 const OBJ = Object.prototype;
@@ -430,26 +432,53 @@ function stands(s) {
 // starting state is played once.
 function sameSacks() {
   const known = new Map();
-  return (s, horizon, run) => {
-    if (s.phase !== "live") return run();
+  // What was found of a snap built by `build`, before its planning.
+  let early = null;
+  const look = (s, horizon, before) => {
     const print = snapPrint(s);
-    if (print === null) return run();
+    if (print === null) return null;
     const h = stands(s);
     let group = known.get(h);
     if (!group) known.set(h, (group = []));
-    for (const g of group) {
-      if (g.horizon === horizon && samePrint(g.print, print)) {
-        replayed.sacks++;
-        return g.r;
-      }
+    for (const g of group) if (g.horizon === horizon && g.before === before && samePrint(g.print, print)) return { s, had: g };
+    return { s, group, print, horizon, before };
+  };
+  const play = (s, horizon, run) => {
+    if (s.phase !== "live") return run();
+    const at = early && early.s === s && (early.had || early).horizon === horizon ? early : look(s, horizon, false);
+    early = null;
+    if (at === null) return run();
+    if (at.had) {
+      replayed.sacks++;
+      return at.had.r;
     }
     const r = run();
-    group.push({ print, horizon, r });
+    at.group.push({ print: at.print, horizon, before: at.before, r });
     return r;
   };
+  // `build()` makes a snap for `play`. Everything done to it between the
+  // snap and `play` has to be the same each time.
+  const build = (horizon, make) => {
+    early = null;
+    askAtSnap((s) => {
+      early = look(s, horizon, true);
+      return !!(early && early.had);
+    });
+    try {
+      return make();
+    } finally {
+      askAtSnap(null);
+    }
+  };
+  return { play, build };
+}
+
+// The snap `make()` builds for sameSack(s, horizon, ...).
+export function sackSnap(horizon, make) {
+  return key && REPLAY.sacks && REPLAY.early ? key.sacks.build(horizon, make) : make();
 }
 
 export function sameSack(s, horizon, run) {
   unseen(s);
-  return key && REPLAY.sacks ? key.sacks(s, horizon, run) : run();
+  return key && REPLAY.sacks ? key.sacks.play(s, horizon, run) : run();
 }

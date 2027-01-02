@@ -35,6 +35,7 @@ import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT
 import { drillSpot } from "./route-free.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
+import { snapKnown } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
@@ -3445,6 +3446,7 @@ function snap(state) {
   state.qbSet = false;
   state.platform = "dropping";
   state.qb.faceTarget = null;
+  if (snapKnown(state)) return;
   if (state.physics === 2) planBodies(state);
   if (state.physics === 2) avoidPocket(state);
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
