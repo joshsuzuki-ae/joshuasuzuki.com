@@ -494,7 +494,7 @@ export const wayCost = cost;
 // Any other route held up in the backfield: laid again from where he is,
 // with the cut ahead moved over so that he goes through an open gap, or,
 // on a route out to the flat, under the end of the line.
-export function relayCut(state, rb, T, bodies, n, tries) {
+export function relayCut(state, rb, T, bodies, n, tries, stuck = true) {
   const route = rb.route;
   const run = route.run;
   const L = run.legs[run.k];
@@ -510,8 +510,9 @@ export function relayCut(state, rb, T, bodies, n, tries) {
   const arc = !!N && (route.key === "flat" || route.key === "arrow");
   const reach = Math.max(1.5, L.l - (rb.x - L.ax) * L.ux - (rb.y - L.ay) * L.uy);
   const seed = () => run.legs.slice(0, run.k).concat([{ ...L, ax: rb.x, ay: rb.y, used: 0 }]);
-  // (He plants first: what carried him back is gone.)
-  const gh = { x: rb.x, y: rb.y, vx: rb.vx * 0.3, vy: rb.vy * 0.3, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null, startAt: rb.startAt, route: { ...route, run: { ...run, around: null, give: null, now: state.t } } };
+  // (Held up, he plants first: what carried him back is gone.)
+  const keep = stuck ? 0.3 : 1;
+  const gh = { x: rb.x, y: rb.y, vx: rb.vx * keep, vy: rb.vy * keep, attrs: rb.attrs, fatigue: rb.fatigue, held: 1, faceTarget: null, startAt: rb.startAt, route: { ...route, run: { ...run, around: null, give: null, now: state.t } } };
   const gr = gh.route.run;
   const gone = [0];
   for (let i = 1; i <= n; i++) gone.push(gone[i - 1] + Math.max(Math.min(0.5, 0.15 + i * 0.05), hypot(T[i * 3] - T[i * 3 - 3], T[i * 3 + 1] - T[i * 3 - 2])));
@@ -530,7 +531,7 @@ export function relayCut(state, rb, T, bodies, n, tries) {
     }
     list.push({ dx, dy, hold, own, under, guess: own + cost(G, bodies, 0, n, null) });
   };
-  add(0, 0, 0, 0, false);
+  if (stuck) add(0, 0, 0, 0, false);
   for (const g of gapsIn(state, bodies, 0, n, rb.x, rb.y, 3)) {
     const gl = hypot(g.x - rb.x, g.y - rb.y) || 1;
     const ux = (g.x - rb.x) / gl;
@@ -546,7 +547,7 @@ export function relayCut(state, rb, T, bodies, n, tries) {
   }
   list.sort((a, b) => a.guess - b.guess);
   let best = null;
-  let low = cost(T, bodies, 0, n, null) + 12;
+  let low = stuck ? cost(T, bodies, 0, n, null) + 12 : cost(T, bodies, 0, n, null) * 0.6;
   let tried = 0;
   for (const c of list) {
     if (tried >= tries + 1) break;
@@ -557,7 +558,7 @@ export function relayCut(state, rb, T, bodies, n, tries) {
     const M = gr.legs[run.k];
     if (!M || (!c.under && M.uy < 0.2) || (!c.under && N && (c.dx || c.dy) && Math.abs(M.turn - L.turn) > 0.8)) continue;
     tried++;
-    plant(gr, c.hold);
+    plant(gr, c.hold, stuck);
     const h = cost(runTrack(gh, state.t, n), bodies, 0, n, null);
     if (h + c.own < low) {
       low = h + c.own;
@@ -572,16 +573,16 @@ export function relayCut(state, rb, T, bodies, n, tries) {
   run.give = null;
   run.now = state.t;
   relayRoute(rb);
-  plant(run, best.c.hold);
+  plant(run, best.c.hold, stuck);
   return true;
 }
 
 // He plants and goes the new way, holding his line through the gap.
-function plant(run, hold) {
+function plant(run, hold, feet = true) {
   const L = run.legs[run.k];
   const N = run.legs[run.k + 1];
   L.lat = Math.max(L.lat, ROOM.lane.lat);
-  L.pivot = true;
+  if (feet) L.pivot = true;
   run.cutT = run.now;
   if (!N || !L.hold || !hold) return;
   const most = Math.max(0.4, L.l - hold);

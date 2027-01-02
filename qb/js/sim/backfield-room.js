@@ -41,6 +41,7 @@ export const ROOM = {
     tries: 3,
     cost: 1.5, // what a yard off his way costs
     held: 0.2, // seconds held up before he finds another way
+    early: 6, // tenths of a second before a hit no bend clears that he lays another way
     catch: 12, // yd/s per second he sheds what knocked him back
     gain: 0.8, // share of the present cost a new way must come in under
     late: 2.2, // seconds on his way after which a checkdown just gets out

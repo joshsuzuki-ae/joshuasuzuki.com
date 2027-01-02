@@ -197,6 +197,9 @@ export function wayStep(state, ways, dt) {
     const m = run.seen;
     if (m) {
       if (Math.abs(r.vx - m.vx) + Math.abs(r.vy - m.vy) > 0.3) W.due = true;
+      // Stopped in his tracks.
+      const L0 = run.legs[run.k];
+      if (L0 && W.t0 >= 0) W.held += Math.min(K.held * 1.5, Math.max(0, (m.vx - r.vx) * L0.ux + (m.vy - r.vy) * L0.uy - 0.3) * 0.1);
       m.t = -1;
     }
     if (run.give) run.give = null;
@@ -220,7 +223,7 @@ export function wayStep(state, ways, dt) {
     }
     W.held = (r.solid.touch > 0 && sp < 3.5) || back ? W.held + dt : Math.max(0, W.held - dt * 0.5);
     const over = W.n >= K.most;
-    if (back && W.held > K.held && t > W.at - K.rest * 0.6) W.at = W.next = t;
+    if (W.held > K.held && (back || r.solid.shake > 0) && t > W.at - K.rest * 0.6) W.at = W.next = t;
     if (!K.live || t < W.next || t < W.at || (over && (W.held <= K.held || W.n >= K.most + 2))) continue;
     W.next = t + K.every - 1e-6;
     const n = Math.round(K.look / H);
@@ -244,6 +247,7 @@ export function wayStep(state, ways, dt) {
         if (b.off >= 0.5) state.swerves.push({ id: r.id, of: hit.B.id, t0: r3(t), t1: r3(t + hit.i * H + 0.4), side: b.side, off: r3(b.off) });
         done = true;
       } else if (leak) done = relayLeak(state, r, T, bodies, n, K.tries, false);
+      else if (!stuck && K.early && hit.i <= K.early && !hit.B.qb && !hit.B.mate) done = relayCut(state, r, T, bodies, n, K.tries, false);
     }
     if (done) W.held = 0;
     else if (stuck && run.cut == null) {
