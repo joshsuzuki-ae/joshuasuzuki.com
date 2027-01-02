@@ -6,6 +6,7 @@
 // pushed on out toward him and goes into him as he comes by.
 import { clamp, lerp, smooth } from "../../locomotion/math.js";
 import { B, P, toWorld } from "../../skeleton.js";
+import { MEET, takes } from "../../mesh/meet.js";
 
 const QUICK = 0.11, SLOW = 0.24; // seconds the ball takes to reach him
 const LEAST = 0.1; // and the least when he goes by fast
@@ -101,9 +102,9 @@ export function aimGive(G, V, it, left, side, cross, k, reach, plan = null, clos
 // Begins the way into his hands. `from`: where the ball was let go.
 // `vx`, `vy`: how fast the quarterback himself is going.
 export function startGive(G, V, it, man, from, k, vx = 0, vy = 0) {
-  G.going = false; G.ball = false; G.u = 0; G.t = 0; G.rush = 0;
+  G.going = false; G.ball = false; G.met = false; G.u = 0; G.t = 0; G.rush = 0;
   if (!it) return G;
-  G.k = k; G.id = it.p.id;
+  G.k = k; G.id = it.p.id; G.let = from;
   const E = eyeOf(G.E, V), p = pocket(G, it, man, 0, G.aim);
   if (!(Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) < 2.5 * k)) return G;
   cam(E, from, G.from);
@@ -129,6 +130,8 @@ export function startGive(G, V, it, man, from, k, vx = 0, vy = 0) {
   m[0] -= vx * G.over * G.rush; m[1] -= vy * G.over * G.rush;
   G.meet = cam(E, m)[2];
   G.going = true;
+  G.met = takes(man) ? man.meet : false;
+  if (G.met) { G.over = MEET.carry; G.beside = G.rush = 0; }
   return G;
 }
 
@@ -169,6 +172,7 @@ function along(G, to, o) {
 export function stepGive(G, V, it, man, dt) {
   eyeOf(G.E, V);
   if (it) pocket(G, it, man, 0, G.aim);
+  if (G.met && !(man && man.meet && man.meet.held)) { G.at[0] = G.let[0]; G.at[1] = G.let[1]; G.at[2] = G.let[2]; G.u = Math.min(1, G.t / G.over); G.t += dt; return G.at; }
   G.u = Math.min(1, G.t / G.over);
   G.t += dt;
   return along(G, G.aim, G.at);
@@ -184,6 +188,8 @@ export function passBall(G, c, h) {
     h.entry = { over: Math.max(0.16, G.over), place: false, hv: h.hv };
   } else if (!G.ball || c.fresh) { G.ball = false; return; }
   if (G.u >= 1) { G.ball = false; return; }
+  // Taken hand to hand, it is wherever the back has it.
+  if (G.met) { c.o.eyes = 1 - smooth(0, 0.8, G.u); return; }
   // While the hands are still on it, it keeps to the way they follow.
   const to = h.out.at, w = smooth(0.4, 0.8, G.u);
   h.out = { ...h.out, at: along(G, [lerp(G.aim[0], to[0], w), lerp(G.aim[1], to[1], w), lerp(G.aim[2], to[2], w)], [0, 0, 0]) };

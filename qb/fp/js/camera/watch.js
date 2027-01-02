@@ -1,12 +1,18 @@
 // The helmet camera once the ball is gone (see feel.js). It watches the
 // play the way an operator would: one planned turn onto the catch, one lens
 // chosen for how far away it is, a tilt that keeps a high throw in the
-// picture, and a rise over the men standing in the way.
+// picture, a gentle rise on deeper throws and a small lean round the men
+// standing in the way.
 import { arcAt } from "../../../js/gameday/interpolate.js";
 import { clamp, lerp, smooth, ease, wrap, tanOf, fovOf, who, settleFrom, trackSet, trackPlan, trackTo } from "./track.js";
 import { wasSeated } from "./free-scramble.js";
 import { struggleOf } from "./measured.js";
-import { createFollow, slackFor, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
+import { createFollow, followOn, holdOf, restYaw, restOn, holdLens, holdPitch } from "./watch-follow.js";
+import { TURN, leaveFor, farFor, topFor, setOff, swing, openFor } from "./watch-turn.js";
+import { takeOpen } from "./watch-open.js";
+import { LEAN, createSight, leanFor, aimLean, leanTo, leaning, stepLean, leanNow } from "./watch-sight.js";
+import { RUN, OUTSIDE, createRun, handedOff, startRun, stepRun, breakOut, leadOut } from "./watch-run.js";
+import { createClearing, startClearing, stepClearing, clearingTime } from "./watch-clear.js";
 
 // ------------------------------------------------------------ the lens
 
@@ -29,10 +35,11 @@ export function watchLens(far) {
 // ------------------------------------------------------------ seeing over men
 
 // How far the view may rise over his eyes to see the catch past the men in
-// between. `most` yards in all, the deep ball's rise included, for a catch
-// `full` yards off; `short` at `near` yards; nothing inside `none`. Most of
-// what a rise can clear is the line in front of a short or middling catch.
-export const OVER = Object.freeze({ most: 1.2, short: 1.1, none: 5, near: 9.5, full: 13, top: 2.1, see: 1.3, core: 0.45, edge: 1.2, gap: 2.6, from: 1.3 });
+// between, by how far the ball was thrown. Nothing for a throw inside
+// `none` yards, `short` at `near`, `most` in all (the deep ball's rise
+// included) from `full` on. A short throw is watched from his own eyes
+// until it is caught (watch-clear.js).
+export const OVER = Object.freeze({ most: 1.2, short: 0.8, none: 13, near: 17, full: 24, top: 2.1, see: 1.3, core: 0.35, edge: 0.9, gap: 2.6, from: 0.3, room: 1.15 });
 
 // The eye height that sees a point `see` high at (x, y) over everyone
 // between, looking `ahead` seconds on.
@@ -50,9 +57,14 @@ export function clearHeight(s, ex, ey, ez, x, y, skip, ahead = 0) {
       if (p === s.qb || p.id === skip || p.down > 0) continue;
       const px = p.x + (p.vx || 0) * ahead - ex;
       const py = p.y + (p.vy || 0) * ahead - ey;
-      const along = (px * dx + py * dy) / far;
+      let along = (px * dx + py * dy) / far;
       if (along < OVER.from || along > far - OVER.gap) continue;
-      const off = Math.abs(px * dy - py * dx) / far;
+      let off = Math.abs(px * dy - py * dx) / far;
+      if (along < OVER.room) {
+        const out = OVER.room / Math.max(0.3, Math.min(OVER.room, Math.hypot(px, py)));
+        along *= out;
+        off *= out;
+      }
       if (off > OVER.edge) continue;
       const t = along / far;
       const z = (OVER.top - OVER.see * t) / (1 - t);
@@ -63,11 +75,13 @@ export function clearHeight(s, ex, ey, ez, x, y, skip, ahead = 0) {
   }
   return need;
 }
-// The first part of a rise comes at once, so the view is clear of his own
-// follow-through: `least` yards after any throw that carries `from` to
-// `full` yards, and the move sets off with `push` (in units of the distance
-// over the time squared) instead of gathering speed slowly.
-export const CLEAR = Object.freeze({ least: 0.3, from: 4, full: 10, push: 20 });
+// How a rise is taken: over `share` of the flight, between `least` and
+// `most` seconds, and never climbing much faster than `pace` yards a
+// second (`brisk` for a blocked look on a short flight). It sets off with
+// a little `push`. `after` is the furthest the page's own lift after the
+// whistle carries it.
+export const CLEAR = Object.freeze({ share: 0.85, least: 0.8, most: 1.8, pace: 1.4, brisk: 1.8, push: 5, after: 1.5 });
+const riseTime = (climb, flight) => Math.max(clamp(flight * CLEAR.share, CLEAR.least, CLEAR.most), (1.875 * Math.abs(climb)) / lerp(CLEAR.brisk, CLEAR.pace, smooth((flight - 0.8) / 0.8)));
 
 export const overLimit = (far) => lerp(OVER.short, OVER.most, smooth((far - OVER.near) / (OVER.full - OVER.near))) * smooth((far - OVER.none) / (OVER.near - OVER.none));
 
@@ -149,15 +163,15 @@ function framedPitch(ez, far, near, half) {
   return low < rest ? Math.max(low, Math.min(rest, -0.3)) : rest;
 }
 
-// How long the turn onto a throw takes.
+// How long a planned turn onto a man takes, never peaking much past
+// TURN.top unless he is well outside the picture.
 export function turnTime(off, flight, half) {
   const a = Math.abs(off);
-  let T = 0.38 + 0.45 * Math.sqrt(a);
-  // Outside the picture it has to be there well before the ball is.
+  let T = 0.45 + 0.5 * Math.sqrt(a);
   const out = smooth((a - half * 0.55) / (half * 0.8));
-  const due = Math.max(0.26, flight * lerp(0.95, 0.62, out));
-  T = Math.min(T, Math.max(due, lerp(0.58, 0.3, out)));
-  return Math.max(T, (1.875 * a) / lerp(5, 11, out));
+  const due = Math.max(0.4, flight * lerp(1.05, 0.8, out));
+  T = Math.min(T, Math.max(due, lerp(0.7, 0.5, out)));
+  return Math.max(T, (1.875 * a) / lerp(TURN.top, TURN.most, out));
 }
 
 // What the free helmet camera is for. Null leaves it to view.js.
@@ -175,16 +189,35 @@ function subject(s, ctx) {
   return null;
 }
 
-// The eye height to rise to, over his own.
-function wantOver(s, f, x, y, skip, ahead, far) {
+// The height over his own to rise to, when a lean alone leaves the man at
+// (x, y) hidden from `base` up. `man` is the receiver on his way there.
+function wantOver(s, f, x, y, skip, ahead, far, base, man) {
   const ez = f.ez;
   const most = overLimit(far);
-  if (!(most > f.over)) return f.over;
-  let need = clearHeight(s, f.ex, f.ey, ez, x, y, skip, 0);
-  const on = Math.min(ahead, 0.8);
-  if (on > 0.05) need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, x, y, skip, on));
-  if (on > 0.3) need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, x, y, skip, on / 2));
+  if (!(most > Math.max(f.over, base))) return f.over;
+  const on = Math.min(ahead, 1.2);
+  let need = clearHeight(s, f.ex, f.ey, ez, x, y, skip, on);
+  if (on > 0.2) need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, x, y, skip, on * 0.6));
+  if (man) {
+    // Where he will be just before the ball gets there.
+    const t = Math.max(0, on - 0.15);
+    need = Math.max(need, clearHeight(s, f.ex, f.ey, ez, lerp(x, man.x + (man.vx || 0) * t, 0.5), lerp(y, man.y + (man.vy || 0) * t, 0.5), skip, t));
+  }
   return clamp(need - ez, 0, most);
+}
+
+// Sets off at once on a rise after the catch.
+function climbNow(k, z) {
+  const climb = z - k.x;
+  const T = clearingTime(climb);
+  if (k.v >= 0 && climb > 0) k.a = Math.max(k.a, (8 * climb) / (T * T));
+  trackPlan(k, z, 0, T, 3);
+}
+
+// How far the ball was thrown.
+function thrownFar(s, far) {
+  const ti = s.throwInfo;
+  return ti && ti.aim && ti.qb ? Math.hypot(ti.aim.x - ti.qb.x, ti.aim.y - ti.qb.y) : far;
 }
 
 // Drives the helmet camera once the ball is gone. `g` is view.js's goal.
@@ -204,6 +237,7 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   const rawZ = eye ? clamp(eye[2], 1.72, 2.05) : f.free && !cut ? f.ez : f.seen;
   const thrown = !!s.throwInfo && !s.throwInfo.throwaway && !b.throwaway;
   const begin = !f.free || cut;
+  const opened = begin && !cut && f.on ? takeOpen(f.open, view, s) : 0;
 
   // Where the camera stands: over his eyes, which the world steadies once
   // the ball is gone. The world carries a camera aimed near them along with
@@ -244,8 +278,20 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     left = t >= m.T ? 0 : m.e + t * (m.v + t * (m.a / 2 + t * (m.c3 + t * (m.c4 + t * m.c5))));
     if (f.close.t >= f.close.T) f.close = null;
   }
-  f.ex = g.x + f.ox * left;
-  f.ey = g.y + f.oy * left;
+  if (begin || !f.own.sight) {
+    f.own.sight = createSight();
+    f.own.run = createRun();
+    f.own.clear = createClearing();
+    f.own.turn = { on: false, top: TURN.top, far: 0 };
+  }
+  const sight = f.own.sight;
+  const run = f.own.run;
+  const clear = f.own.clear;
+  const turn = f.own.turn;
+  const bx = g.x + f.ox * left;
+  const by0 = g.y + f.oy * left;
+  f.ex = bx + sight.rx * sight.by;
+  f.ey = by0 + sight.ry * sight.by;
 
   // What to watch.
   let tx;
@@ -283,6 +329,23 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     tx = b.target.x;
     ty = b.target.y;
   }
+  if (begin && handedOff(s, c)) {
+    startRun(run, s, f.ex, f.ey, cut);
+    if (!cut) breakOut(run, s, view.yaw, Math.atan(tanOf(view.fov) * wider * aspect));
+  }
+  if (run.on) {
+    if (!cut) stepRun(run, s, c, f.ez, dt, dead, ctx.calm);
+    f.ex = run.x;
+    f.ey = run.y;
+  } else if (clear.on) {
+    f.ex = clear.x;
+    f.ey = clear.y;
+  } else if (thrown && !cut) {
+    stepLean(sight, dt);
+    const by = leanNow(sight, bx, by0);
+    f.ex = bx + sight.rx * by;
+    f.ey = by0 + sight.ry * by;
+  }
   if (begin || !f.own.watch) f.own.watch = createFollow();
   const o = f.own.watch;
   const loose = thrown && what === "carry";
@@ -301,35 +364,57 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   const back = c && c.side === "D" ? -1 : 1;
   const push = Math.max(0, 5 - near);
   const ahead5 = (push * push) / 5;
-  tx += f.cvx * 0.12 * (push / 5);
-  ty += back * ahead5 + f.cvy * 0.12 * (push / 5);
+  const out = run.on && !dead ? leadOut(run) : 0;
+  tx += f.cvx * (0.12 * (push / 5) + out);
+  ty += back * ahead5 * (1 - out / OUTSIDE.lead * 0.6) + f.cvy * (0.12 * (push / 5) + out);
   const dx = tx - f.ex;
   const dy = ty - f.ey;
   const far = Math.max(1.5, Math.hypot(dx, dy));
 
-  // Height.
+  // Height and lean. (As with the deep ball's rise, only after a throw.)
   const rise = kit.riseFull;
-  // (As with the deep ball's rise, only after a throw.)
-  if (kit.may && thrown && what !== "tail" && what !== "spot" && (!dead || begin)) {
+  if (begin) turn.far = thrown ? thrownFar(s, near) : 0;
+  let climbs = false;
+  let swung = 0;
+  if (kit.may && loose && !cut && !run.on) {
+    if (!clear.on) {
+      const v = leaning(sight) ? sight.k.v : 0;
+      const owed = sight.want - sight.lean;
+      startClearing(clear, bx, by0, f.ex, f.ey, c, Math.max(rise, (ctx.calm ? 0.6 : 1) * f.over), sight.rx * v, sight.ry * v, sight.rx * owed, sight.ry * owed);
+    }
+    const was = clear.up;
+    const spot = hit ? hit.spot : c;
+    stepClearing(clear, s, c, hit ? hit.spot : null, dead, bx, by0, f.ez, dt, ctx.calm);
+    climbs = clear.up > was;
+    // (A head at rest turns with the lean, so he stays where he was.)
+    if (dead && f.stopped && near > 1.5) swung = wrap(Math.atan2(spot.y - clear.y, spot.x - clear.x) - Math.atan2(spot.y - f.ey, spot.x - f.ex));
+  } else if (kit.may && thrown && what !== "tail" && what !== "spot" && (!dead || begin)) {
     f.overT -= dt;
     if (begin || f.overT <= 0) {
-      f.overT = 0.1;
+      f.overT = 0.2;
       const reach = what === "carry" ? 0.5 : 0;
-      f.over = Math.max(f.over, wantOver(s, f, tx + f.cvx * reach, ty + f.cvy * reach, skip, ahead, far));
-      // (And where he is now, and a stride further on.)
-      if (reach && !dead) {
-        f.over = Math.max(f.over, wantOver(s, f, tx, ty, skip, 0, far));
-        f.over = Math.max(f.over, wantOver(s, f, tx + f.cvx, ty + f.cvy, skip, 0.8, far));
-      }
+      const lx = tx + f.cvx * reach;
+      const ly = ty + f.cvy * reach;
+      if (begin) aimLean(sight, bx, by0, lx, ly);
+      const most = LEAN.most * (ctx.calm ? 0.5 : 1);
+      const base = Math.max(rise, f.over);
+      // One lean for the flight; after the catch another once it has settled.
+      if (!cut && (begin || (!leaning(sight) && what === "carry"))) leanTo(sight, leanFor(s, bx, by0, f.ez + base, lx, ly, skip, ahead, sight.want, most), what === "air" ? ahead * 0.75 : LEAN.slow);
+      const ex = f.ex;
+      const ey = f.ey;
+      f.ex = bx + sight.rx * sight.want;
+      f.ey = by0 + sight.ry * sight.want;
+      f.over = Math.max(f.over, wantOver(s, f, lx, ly, skip, ahead, turn.far, base, what === "air" && skip && s.byId ? s.byId[skip] : null));
+      if (reach && !dead) f.over = Math.max(f.over, wantOver(s, f, tx, ty, skip, 0, turn.far, base, null));
+      f.ex = ex;
+      f.ey = ey;
     }
   }
   if (!kit.may) f.over = 0;
   const down = 1 - smooth(((ctx.deadFor || 0) - kit.hold) / kit.down);
   // (After the whistle the page asks for more when he is still hidden.)
-  if (begin) f.least = kit.may && thrown && what === "air" ? CLEAR.least * smooth((near - CLEAR.from) / (CLEAR.full - CLEAR.from)) : 0;
-  if (!kit.may) f.least = 0;
-  const over = Math.max(rise, (ctx.calm ? 0.6 : 1) * Math.max(f.over, f.least)) * down;
-  const z = f.ez + Math.max(over, Math.min(Math.max(over, OVER.most) + 0.3, over + (ctx.lift || 0)));
+  const over = (run.on ? (kit.may ? RUN.lift * (ctx.calm ? 0.6 : 1) : 0) : clear.on ? clear.up : Math.max(rise, (ctx.calm ? 0.6 : 1) * f.over)) * down;
+  const z = f.ez + Math.max(over, Math.min(Math.max(over + 0.3, CLEAR.after), over + (ctx.lift || 0)));
 
   // Lens.
   let fov = watchLens(near);
@@ -341,6 +426,12 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
       const part = lerp(0.55, 1, smooth((flight - 0.3) / 0.7));
       f.arc = planArc(b, f.ex, f.ey, z, wider, lerp(Math.min(view.fov, 66), fov, thrown ? part : part * 0.5));
       if (!Number.isFinite(b.releaseT)) f.arc.at = now;
+      // A wide, quick turn is watched through the lens he had.
+      if (thrown && !cut && flight < 1.4) {
+        const room0 = Math.atan(tanOf(f.arc.fov) * wider * aspect);
+        const off0 = wrap(Math.atan2(dy, dx) - view.yaw);
+        if (Math.abs(off0) > room0 * 0.5) f.arc.fov = f.arc.land = openFor(f.arc.fov, view.fov, off0, room0);
+      }
     }
     fov = lerp(f.arc.fov, f.arc.land, smooth(((now - f.arc.at) / f.arc.T - 0.5) / 0.3));
     f.held = fov;
@@ -375,14 +466,29 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   let yaw = toward;
   let rate = clamp((dx * f.cvy - dy * f.cvx) / (far * far), -2.5, 2.5) * smooth((near - 1.5) / 4);
   const room = Math.atan(tanOf(fov) * wider * aspect);
-  if (begin && !cut && thrown && what === "air") o.slack = slackFor(wrap(view.yaw - yaw), ahead, room, ctx.calm);
+  if (begin && !cut && thrown && what === "air") {
+    const off = wrap(view.yaw - yaw);
+    o.slack = leaveFor(off, ahead, b.T || ahead, room, ctx.calm);
+    turn.top = topFor(Math.abs(off) - farFor(room), ahead * TURN.due, ctx.calm, room);
+    turn.on = true;
+  }
   if (loose) {
     if (begin) o.aim = yaw;
-    else if (caught) o.aim = f.yaw.raw;
+    else if (caught) {
+      o.aim = f.yaw.raw;
+      // A turn still under way carries on through the catch.
+      if (turn.on) {
+        o.aim = f.yaw.x;
+        o.rate = f.yaw.v;
+        o.owed = Math.abs(wrap(yaw - o.aim));
+      }
+    }
     else if (f.what !== what) o.aim = yaw;
+    o.aim += swung;
     yaw = dead ? o.aim : followOn(o, yaw, rate, room, begin ? 0 : dt, ctx.calm);
     rate = dead ? 0 : o.rate;
   } else yaw += o.slack;
+  if (what !== "air") turn.on = false;
   const hold = loose && dead ? holdOf(s) : null;
   let tip = thrown && what !== "tail" ? framedPitch(z, far, near, half) : restPitch(z, far, half);
   if (hold) {
@@ -395,7 +501,8 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     tip = o.tip === null ? f.tip.g : o.tip;
   }
   if (what === "air") tip += tiltAt(f.arc, now + 0.12) * (ctx.calm ? 0.6 : 1);
-  if (what === "tail") tip -= half * 0.06;
+  // (After a longer incompletion the head stays up, off the backs in front.)
+  if (what === "tail") tip += half * lerp(-0.06, 0.12, smooth((turn.far - 12) / 8));
   const tipRate = hold ? 0 : clamp(((z - WATCH.chest) / (far * far + (z - WATCH.chest) ** 2)) * ((dx * f.cvx + dy * f.cvy) / far), -0.5, 0.5);
 
   if (cut) {
@@ -405,14 +512,24 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     trackSet(f.high, z);
     f.yaw.gv = rate;
   } else if (begin) {
-    trackSet(f.yaw, view.yaw, clamp(kit.yawRate, -6, 6));
+    trackSet(f.yaw, view.yaw, clamp(kit.yawRate + opened, -6, 6));
     trackSet(f.tip, view.pitch);
     trackSet(f.lens, Math.log(tanOf(view.fov)));
     trackSet(f.high, view.z);
     const goal = view.yaw + wrap(yaw - view.yaw);
     const flight = what === "air" ? Math.max(0.2, ahead) : 0.8;
-    const T = Math.max(turnTime(goal - view.yaw, flight, across), lerp(0.9, 0, smooth((near - 3) / 5)));
-    trackPlan(f.yaw, goal, rate, T, 6);
+    let T = Math.max(turnTime(goal - view.yaw, flight, across), lerp(0.9, 0, smooth((near - 3) / 5)));
+    if (turn.on) {
+      f.yaw.g = f.yaw.raw = goal;
+      f.yaw.v = setOff(f.yaw.v, goal - view.yaw);
+    }
+    else if (run.wide > 0) {
+      const by = goal - view.yaw;
+      const quick = lerp(T, Math.max(OUTSIDE.turn, (2.2 * Math.abs(by)) / TURN.top), run.wide);
+      f.yaw.a = (OUTSIDE.push * run.wide * by) / (quick * quick);
+      trackPlan(f.yaw, goal, rate, quick, 6);
+      T = quick;
+    } else trackPlan(f.yaw, goal, rate, T, 6);
     // A man caught right beside him needs the head down sooner.
     const nod = Math.max(T, 0.5);
     const close = thrown && what === "air" ? 1 - smooth((near - 4) / 5) : 0;
@@ -424,25 +541,30 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     const zoom = Math.max(span, what === "air" ? clamp(flight * 1.1, 0.8, 1.8) : 1);
     trackPlan(f.lens, lens, 0, Math.min(2.4, zoom) + 0.25 * smooth(Math.abs(goal - view.yaw) / 1.2), 1);
     const climb = z - view.z;
-    if (what === "air" && climb > 0.05) {
-      // (A quick throw gets the quickest rise.)
-      const up = clamp(lerp(0.6, 0.6 + 0.2 * climb, smooth((flight - 0.6) / 0.8)), 0.6, 0.85);
+    if (run.on) trackPlan(f.high, z, 0, RUN.rise + RUN.wait, 3);
+    else if (what === "air" && climb > 0.05) {
+      const up = riseTime(climb, flight);
       f.high.a = (CLEAR.push * climb) / (up * up);
-      trackPlan(f.high, z, 0, up, 12);
-    } else trackPlan(f.high, z, 0, Math.max(0.55 + 0.4 * Math.abs(climb), what === "air" ? clamp(flight * 0.8, 0.55, 1) : 0.8), 3);
+      trackPlan(f.high, z, 0, up, 3);
+    }
+    else trackPlan(f.high, z, 0, Math.max(0.55 + 0.4 * Math.abs(climb), what === "air" ? clamp(flight * 0.8, 0.55, 1) : 0.8), 3);
   } else if (f.what !== what) {
     const goal = f.yaw.g + wrap(yaw - f.yaw.g);
     const left = f.yaw.move ? f.yaw.move.T - f.yaw.move.t : 0;
     const T = Math.max(left, Math.abs(goal - f.yaw.x) > 0.25 ? turnTime(goal - f.yaw.x, 0.8, across) : 0.8, lerp(0.8, 0, smooth((near - 3) / 5)));
     // (The planned move carries on from the speed and push the camera has.
     // At a catch the turn under way carries on, and the follow takes over.)
-    if (!(caught && !dead) && !(loose && stop)) trackPlan(f.yaw, goal, rate, T, 12);
+    if (caught && !dead && !f.yaw.move) {
+      f.yaw.g = f.yaw.raw = goal;
+      f.yaw.gv = rate;
+    } else if (!(caught && !dead) && !(loose && stop)) trackPlan(f.yaw, goal, rate, T, 12);
     if (hold) {
       if (o.tip === null) trackPlan(f.tip, tip, 0, 0.6, 3);
     } else if (!(caught && f.tip.move && Math.abs(tip - f.tip.g) < 0.08)) trackPlan(f.tip, tip, tipRate, 0.6, 3);
     if (!braked) trackPlan(f.lens, lens, 0, stop ? 0.8 : 1.2, 1);
     // A move still under way to the same place carries on.
-    if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, 0.9, 3);
+    if (climbs) climbNow(f.high, z);
+    else if (!(f.high.move && Math.abs(z - f.high.g) < 0.02)) trackPlan(f.high, z, 0, Math.max(0.9, riseTime(z - f.high.x, 0)), 3);
   } else if (stop && !braked) trackPlan(f.lens, lens, 0, 0.8, 1);
   // (He has stopped, so the head comes to rest on the man himself.)
   if (loose && stop && !cut) yaw = o.aim = restYaw(f.yaw, near > 1.5 ? Math.atan2((hit ? hit.spot : c).y - f.ey, (hit ? hit.spot : c).x - f.ex) : toward, room, hold);
@@ -450,10 +572,16 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   f.what = what;
   if (!cut) {
     const goal = f.yaw.raw + wrap(yaw - f.yaw.raw);
-    trackTo(f.yaw, goal, rate, loose ? 6 : what === "carry" ? 7.5 : 10, dt, 4);
+    if (turn.on) {
+      swing(f.yaw, goal, 0, dt, turn.top);
+      f.yaw.g = f.yaw.raw = goal;
+    } else trackTo(f.yaw, goal, rate, loose ? 6 : what === "carry" ? 7.5 : 10, dt, run.on ? TURN.top : 4);
     trackTo(f.tip, tip, tipRate, 8, dt, 1.5);
     trackTo(f.lens, lens, 0, 3.2, dt, 0.5);
-    trackTo(f.high, z, 0, 5.5, dt, 2.4);
+    // A rise asked for later in the flight is taken as gently as the first.
+    if (climbs) climbNow(f.high, z);
+    else if (thrown && !dead && !clear.on && z - f.high.g > 0.05) trackPlan(f.high, z, 0, riseTime(z - f.high.x, ahead), 3);
+    trackTo(f.high, z, 0, thrown || run.on ? 3 : 5.5, dt, thrown || run.on ? CLEAR.brisk : 2.4);
   }
   const was = view.yaw;
   view.x = f.ex;

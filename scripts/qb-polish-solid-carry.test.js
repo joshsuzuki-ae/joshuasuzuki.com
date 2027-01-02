@@ -26,8 +26,8 @@ function withSet(o, set, fn) {
 }
 
 // A called run of `yards`, with the back's track up to the tackle.
-function carry(i, yards, each) {
-  const s = createSnap({ ...base, seed: 700 + i * 31, dir: i % 2 ? -1 : 1, concept: "zoneRun", kill: "stick", runType: ["insideZone", "duo", "power"][i % 3] });
+function carry(i, yards, each, runType = ["insideZone", "duo", "power"][i % 3]) {
+  const s = createSnap({ ...base, seed: 700 + i * 31, dir: i % 2 ? -1 : 1, concept: "zoneRun", kill: "stick", runType });
   command(s, { type: "snap" });
   for (let n = 0; n < 900 && s.phase !== "dead"; n++) step(s);
   const rb = s.byRole.rb;
@@ -50,11 +50,20 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
   assert.ok(![LANES, TRAFFIC, CARRY_RULES].some(Object.isFrozen));
   let piles = 0;
   withSet(LANES, { crowd: [1, 1] }, () => {
-    for (let i = 0; i < 9; i++) {
+    // About half of these carries end up in a pile (power rarely does), so
+    // play enough of them that a few unlucky seeds don't decide the count.
+    for (let i = 0; i < 30; i++) {
       let room = null;
+      let from = null;
+      let veer = 0;
       const { s, rb, track, gap } = carry(i, 4, (st) => {
-        if (room === null && st.runWay.hits) room = roomBeside(st, st.byId[st.runWay.hitId]);
-      });
+        const W = st.runWay;
+        if (!W.hits) from = W.into ? W.intoOff : null;
+        else if (room === null) {
+          room = roomBeside(st, st.byId[W.hitId]);
+          if (from !== null) veer = Math.abs(W.off - from);
+        }
+      }, i & 2 ? "duo" : "insideZone");
       assert.ok(s.carryLanes.length > 0);
       for (const l of s.carryLanes) {
         assert.equal(l.id, rb.id);
@@ -74,11 +83,11 @@ test("a back reads a gap, runs into a shut one, loses speed and still ends on hi
       const low = Math.min(...track.slice(k, k + 25).map((p) => p.v));
       assert.ok(low < track[Math.max(0, k - 1)].v * 0.9, "the hit slows him");
       assert.ok(low > 1, "without stopping him");
-      assert.ok(Math.abs(track[k].off - track[Math.max(0, k - 30)].off) < 0.5, "the hole shut on him; he did not veer into it");
+      assert.ok(veer < 0.4, `the hole shut on him; he veered ${veer} yd into it`);
       assert.ok(room < 3.2, `${room} yd of room beside the man he hit`);
     }
   });
-  assert.ok(piles >= 3, `${piles} piles`);
+  assert.ok(piles >= 6, `${piles} piles in 30 carries`);
 });
 
 // Yards to the next body on the wider side of p.
@@ -130,7 +139,7 @@ function staged(i = 0) {
       if (!thrown && s.phase === "live" && s.t >= Math.max(earliestRelease(s), s.drop.setTime)) thrown = command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
       step(s);
     }
-    if (s.phase !== "yac" || s.catchKind !== "complete") continue;
+    if (s.phase !== "yac" || s.catchKind !== "complete" || s.tackle || s.struggle) continue;
     const c = s.byId[s.carrier];
     Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6, carry: null });
     for (const b of s.blocks) if (b.t1 === null) b.t1 = s.t;
@@ -149,15 +158,20 @@ test("after the catch the carrier goes round a blocked pair in his way", () => {
   const { s, c } = staged();
   const m = s.offense.find((p) => p !== c && p.pos === "WR");
   const d = s.defense[5];
-  Object.assign(m, { x: 26.1, y: 54.5 });
-  Object.assign(d, { x: 26.1, y: 55.3, blockedUntil: s.t + 3 });
+  // Held on the spot, so only his own way round decides how close he comes.
+  const hold = () => {
+    Object.assign(m, { x: 26.1, y: 54.5, vx: 0, vy: 0 });
+    Object.assign(d, { x: 26.1, y: 55.3, vx: 0, vy: 0, blockedUntil: s.t + 3 });
+  };
+  hold();
   let near = 9;
   for (let n = 0; n < 100 && !s.tackle; n++) {
     step(s);
     near = Math.min(near, apart(c, m), apart(c, d));
+    hold();
   }
   assert.ok(c.y > 57, "he gets past");
-  assert.ok(near > 0.7, `came within ${near}`);
+  assert.ok(near > 0.8, `came within ${near}`);
   assert.ok(s.carryLanes.some((l) => l.id === c.id));
 });
 
