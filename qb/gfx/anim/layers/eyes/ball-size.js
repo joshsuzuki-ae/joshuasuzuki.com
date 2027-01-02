@@ -3,10 +3,10 @@
 import { lerp, smooth } from "../../locomotion/math.js";
 
 // The ball's length over the arm's length that the holds are fitted to.
-export const FITTED = 0.513;
+export const FITTED = 0.493;
 // How much further off than an arm's length a fitted ball is carried, so
 // the whole hold stays compact in the picture.
-const OFF = 1.52;
+const OFF = 1.49;
 // The share of any other size that distance makes up for.
 const FOLLOW = 0.5;
 // The distance the holds were authored at.
@@ -44,14 +44,14 @@ export function followFree(at, c, far, floor) {
 // How much further off, in authored depths, the ball is cocked, so it
 // does not grow on the way back. `up` is the authored height of the place
 // it will be let go from: a high release has less reach, so less is added.
-export const cockOff = (up) => lerp(0.07, 0.05, smooth(0.2, 0.5, up));
+export const cockOff = (up) => lerp(0.04, 0.03, smooth(0.2, 0.5, up));
 // And midway back, in arm lengths.
-export const BACK_OFF = 0.04;
+export const BACK_OFF = 0.03;
 // The same where it is let go.
-export const LET_OFF = 0.06;
+export const LET_OFF = 0.04;
 // Where it is let go moves a little toward the middle and down, more for
 // a high release, in half picture heights [across, up].
-export const letShift = (up) => { const k = smooth(0.15, 0.5, up); return [-0.03 - 0.06 * k, -0.02 - 0.05 * k]; };
+export const letShift = (up) => { const k = smooth(0.15, 0.5, up); return [-0.03 - 0.06 * k, -0.02 - 0.08 * k]; };
 // Radians the chest rolls at full cock to lift the throwing shoulder
 // toward the ball, more on an upright screen (`tall` 0..1).
 export const cockRoll = (tall) => -0.1 - 0.25 * tall;

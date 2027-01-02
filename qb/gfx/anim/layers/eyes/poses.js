@@ -19,20 +19,20 @@ export const GROW = 1;
 // f: per finger from the forefinger [spread, bend at the knuckle, bend
 // beyond, how firmly that bend is kept, how hard it seeks the ball].
 // t: the thumb [swing, lift, bend, root, how firmly, how hard].
-const FIRM = { air: 0.6, f: [[19, 16, 26], [6, 18, 26], [-8, 18, 26], [-21, 20, 26]], t: [78, 68, 12, 0, 3, 1.5] };
-const LIGHT = { air: 0.4, f: [[28, 14, 22, 2, 1], [10, 12, 18, 2, 0.7], [-10, 13, 16, 2, 0.5], [-28, 16, 16, 2, 0.5]], t: [68, 58, 12, 0.15, 3, 1] };
+const FIRM = { air: 0.6, f: [[19, 18, 30], [6, 20, 30], [-6, 20, 30], [-18, 22, 28]], t: [70, 60, 10, 0.4, 3, 1] };
+const LIGHT = { air: 0.4, f: [[28, 14, 22, 2, 1], [10, 12, 18, 2, 0.7], [-8, 18, 26, 1.5, 1], [-20, 22, 28, 1.5, 1]], t: [68, 58, 12, 0.15, 3, 1] };
 const SOFT = { air: 0.3, f: [[22, 16, 20], [8, 16, 22], [-6, 18, 22], [-20, 20, 22]], t: [65, 45, 10, 0.2, 3, 0.8] };
 // Taking a snap, the thumbs reach toward each other behind the ball.
 const CUPPED = { ...SOFT, t: [60, 50, 15, 0.5, 3, 0.8] };
-const CLAMP = { air: 0, sink: 4, f: [[12, 52, 60, 1.5, 2], [3, 52, 60, 1.5, 2], [-8, 50, 55, 1.5, 2], [-18, 47, 50, 1.5, 2]], t: [45, 30, 15, 0.2, 1.5, 1.5] };
+const CLAMP = { air: 0, sink: 4, f: [[14, 25, 68, 1.5, 2.5], [6, 25, 68, 1.5, 2.5], [-4, 50, 35, 1.5, 2], [-14, 50, 30, 1.5, 2]], t: [68, 55, 15, 0.2, 1.5, 1.5] };
 
 // The throwing grip, the same from the carry to the throw: the hand on
 // the tail half, fingers wrapping across toward the laces, the ring and
 // little fingers over them and the thumb round the other side.
-export const HOLD = { at: -0.2, round: 60, turn: -106, reach: 0.9, side: 0.12, roll: 7, cup: -4, cock: 2, fit: FIRM };
+export const HOLD = { at: -0.22, round: 64, turn: -98, reach: 0.9, side: 0.2, roll: 12, cup: -10, cock: 8, fit: FIRM };
 export const GRIP = onBall(HOLD);
 // The off hand steadies it from the other side, lower and lighter.
-export const STEADIES = { at: 0.01, round: 246, turn: 106, reach: 1.05, side: 0.15, roll: -8, cup: -4, cock: 4, fit: LIGHT };
+export const STEADIES = { at: -0.01, round: 242, turn: 112, reach: 1.0, side: 0.2, roll: -8, cup: -8, cock: 6, fit: LIGHT };
 const STEADY = onBall(STEADIES);
 // Through the fastest part of the swing the hand pivots
 // with the fingers toward the nose, so the wrist stays in line and the
@@ -40,13 +40,13 @@ const STEADY = onBall(STEADIES);
 const LET = onBall({ ...HOLD, at: -0.22, round: 58, turn: -58, reach: 1.05, side: 0, roll: 0, cup: 2, cock: 8 });
 
 // In the pocket: upright before the throwing shoulder, the tail leaning
-// a little back and the laces away under the fingers. Both hands sit at
-// its sides with their thumbs on the near side.
+// a little back and the laces turned away under the fingers. Both thumbs
+// lie on the near side.
 export const CARRY = {
-  at: [0.33, -0.87, 1.0],
-  ...facing([-0.2, -0.98, 0.04], GRIP, [-0.95, 0, -0.3]),
+  at: [0.32, -0.895, 1.0],
+  ...facing([-0.2, -0.975, 0.1], GRIP, [-0.88, 0, -0.47]),
   r: GRIP, l: STEADY,
-  pole: [n([0.25, -1, -0.15]), n([-0.3, -1, -0.25])], curl: [0.25, 0.25],
+  pole: [n([0.4, -0.9, -0.1]), n([-0.5, -0.85, -0.25])], curl: [0.25, 0.25],
   body: [0, 0, 0], twist: -0.15, lean: 0.12, roll: 0,
 };
 
@@ -70,7 +70,7 @@ export const CATCH = {
 // in view the stand-in hands (anim/under/) have brought it to the carry.
 export const UNDER = {
   ...CARRY, at: [0.2, -0.92, 0.96],
-  ...facing([-0.36, -0.91, 0.18], GRIP, [-0.93, 0.1, -0.33]),
+  ...facing([-0.38, -0.9, 0.2], GRIP, [-0.88, 0.1, -0.45]),
 };
 
 // Held out to the back at the mesh in both hands, in the same grip.
@@ -91,17 +91,18 @@ export const MESH_LEFT = {
 };
 
 // High and tight on the run: the tail up and in, fingers hooked over it,
-// the forearm up the outside and the nose down toward the elbow.
-const tucked = attitude([-0.3, -0.92, -0.23], [-0.6, 0.3, 0.75]);
+// the palm on the outside, the thumb across, the forearm up the outside
+// and the nose down toward the elbow.
+const tucked = attitude([-0.4, -0.9, -0.15], [-0.6, 0.3, 0.75]);
 export const TUCK = {
-  at: [0.65, -0.9, 0.92], ...tucked,
-  r: laidOn(tucked, [-0.9, 0.27, -0.12], [0.7, 0.7, 0.3], { at: -0.35, reach: 0.7, side: 0.11, cup: 5, roll: 6, fit: CLAMP }),
+  at: [0.67, -0.9, 0.88], ...tucked,
+  r: laidOn(tucked, [-0.85, 0.49, -0.27], [1, 0.63, 0.4], { at: -0.34, reach: 0.81, side: -0.05, cup: -3, cock: -5, fit: CLAMP }),
   l: STEADY,
   free: free([-0.85, -1.22, 0.85], [-0.15, 0.55, 0.8], [-0.95, -0.2, 0.1]),
-  pole: [n([-0.7, -0.6, -0.4]), n([-0.65, -0.8, 0.0])], curl: [0.5, 0.3],
+  pole: [n([-0.7, -0.6, -0.4]), n([-0.24, -0.36, 0.5])], curl: [0.5, 0.3],
   // The shoulder comes out beside the ball, so the forearm runs in line
   // with the hand.
-  body: [-0.5, -0.3, 0.2], twist: 0, lean: 0.2, roll: 0,
+  body: [-0.25, -0.05, 0.35], twist: 0, lean: 0.2, roll: 0,
 };
 
 // Arms down once the ball is gone, fingers hanging. Unlike the other
