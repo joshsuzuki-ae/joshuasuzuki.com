@@ -20,7 +20,7 @@ let M, env, V;
 test.before(async () => {
   const files = { core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     E: "js/sim/engine.js", knobs: "js/sim/knobs.js", motion: "js/gameday/motion.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js",
-    plays: "../scripts/gfx-preview/plays.js", cast: "gfx/anim/layers/react/cast.js", near: "gfx/anim/layers/react/foreground.js" };
+    pack: "gfx/players/pack.js", grip: "gfx/players/grip.js", hands: "gfx/players/hands.js", plays: "../scripts/gfx-preview/plays.js", cast: "gfx/anim/layers/react/cast.js", near: "gfx/anim/layers/react/foreground.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   V = M.vec;
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -48,7 +48,7 @@ function thrown({ type = "bullet", run = 0, concept, formation, at = 1.8, aspect
   const core = M.core.createCore({ ...env, layers: ["eyes"] });
   const hide = new Set([...s.offense, ...s.defense].filter((p) => p !== s.qb).map((p) => p.id));
   let eye = [s.qb.x, s.qb.y, 1.8], now = 1, first = true, sent = false, was = null;
-  const out = { shown: 0, late: 0, left: 9, wrist: 0, elbow: 0, n: 0, jump: 0, frames: 0, s };
+  const out = { middle: -9, shown: 0, late: 0, left: 9, wrist: 0, elbow: 0, n: 0, jump: 0, frames: 0, s };
   while (s.phase !== "dead" && s.t < 8) {
     if (!sent && s.phase === "live" && s.t >= at) { sent = true; assert.ok(M.E.command(s, { type: "throw", id, throwType: type })); }
     tick(s);
@@ -80,6 +80,7 @@ function thrown({ type = "bullet", run = 0, concept, formation, at = 1.8, aspect
     if (seen && t > 0.7) out.late++;
     if (t > 0.08 && inside(R.w)) {
       out.left = Math.min(out.left, see(R.w)[0]);
+      if (Math.abs(see(R.w)[0]) < 0.35) out.middle = Math.max(out.middle, see(R.w)[1]);
       out.wrist = Math.max(out.wrist, angle(V.sub(R.w, R.e), V.sub(R.k, R.w)));
       out.elbow += angle(V.sub(R.sh, R.e), V.sub(R.w, R.e)); out.n++;
     }
@@ -96,12 +97,32 @@ test("bullets, lobs and throws on the run follow through across the body with a 
   for (const [name, r] of Object.entries({ bullet, lob, run })) {
     assert.ok(r.shown > 0.2 && r.shown < 0.6, `${name} shown ${r.shown}`);
     assert.ok(r.left < 0, `${name} came across only to ${r.left}`);
+    assert.ok(r.middle < -0.55, `${name} crossed the middle at ${r.middle}`);
     assert.ok(r.wrist < 45, `${name} wrist bent ${r.wrist}`);
     assert.ok(r.elbow > 85 && r.elbow < 140, `${name} elbow ${r.elbow}`);
     assert.ok(r.jump < 0.15, `${name} jumped ${r.jump}`);
     assert.equal(r.late, 0, `${name} lingers`);
   }
   assert.ok(lob.shown > bullet.shown);
+});
+
+test("the fingers let go of their grip and loosen right after release", async () => {
+  const head = (await M.pack.readPack(bytes("gfx/players/assets/players.bin"))).head, kind = Object.keys(head.grips)[0];
+  const g = M.grip.gripsOf(head, [`${kind}/hand_l`, `${kind}/hand_r`]), out = new Float32Array(M.hands.FINGER_TEXELS * 4), seat = new Float32Array(6);
+  let held = 0, after = 1;
+  thrown({ until: 0.15, each: ({ t, m }) => {
+    if (!held) {
+      // The same hand closed on the ball just before.
+      const own = m.grip.eyes, man = { ...m, grip: { ...m.grip, on: 1, eyes: { ...own, on: [0, 1], loose: false } } };
+      M.grip.noteGrip(g, man, DT, true, true); M.grip.stepGrip(g, null, out, 0, seat);
+      held = g.pair.hands[1].on;
+    }
+    M.grip.noteGrip(g, m, DT, false, true); M.grip.stepGrip(g, null, out, 0, seat);
+    if (t > 0.1) after = g.pair.hands[1].on;
+  } });
+  assert.ok(held > 0.9, `held ${held}`);
+  assert.ok(after < 0.05, `still gripping ${after}`);
+  assert.ok(g.pair.hands[1].p[6] < 10, "fingers together");
 });
 
 test("after a shovel the elbows give and the hands drop", () => {
