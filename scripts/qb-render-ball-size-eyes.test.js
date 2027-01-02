@@ -22,7 +22,7 @@ let M, V, sk, f, size, rig, R, src, srcFk;
 test.before(async () => {
   const dir = "gfx/anim/layers/eyes/";
   const files = { pack: "gfx/players/pack.js", H: "gfx/players/hands.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", size: "gfx/football/ball-size.js",
-    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", fit: dir + "ball-size.js",
+    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", st: dir + "stroke.js", fit: dir + "ball-size.js", room: dir + "ball-size-room.js",
     keys: "gfx/anim/under/keys.js", under: "gfx/anim/under/rig.js",
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js", lib: "gfx/anim/locomotion/library.js",
     E: "js/sim/engine.js", knobs: "js/sim/knobs.js", drawn: "gfx/anim/ball.js", handling: "gfx/football/handling.js" };
@@ -217,6 +217,22 @@ test("every hold stays in view and in reach, on a wide screen and an upright pho
     assert.ok(solve(K, l) < 0.04, `${what}: ${R.short.toFixed(3)} out of reach`);
     if (!/cock|cancel/.test(name)) assert.ok(o.top < -0.1, `${what}: reaches up to ${o.top.toFixed(2)}`);
   }
+});
+
+test("a back crowding the mesh draws the hold in, no nearer than it was", () => {
+  const K = frame(), far = K.far, least = M.fit.AUTHORED / far, hold = { ...GIVE, mesh: 2 };
+  const out = lay(hold, K), c = out.c.slice();
+  const share = (k, off = 0) => M.room.clearShare(c, [[c[0] * k + off, c[1] * k, c[2] * k, 0.2]], size, least);
+  assert.equal(share(2.5), 1, "a back well behind the ball leaves it");
+  assert.equal(share(1, 1.5), 1, "a back off to one side leaves it");
+  assert.ok(share(1.15) < 1 && share(1.15) > least, "a back just behind it draws it in a little");
+  assert.equal(share(0.6), least, "never nearer than authored");
+  const near = lay({ ...hold, room: least }, K), a = see(K, c), b = see(K, near.c);
+  assert.ok(Math.abs(V.len(near.c) / V.len(c) - least) < 0.01, "drawn in");
+  assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.02, "along the line of sight");
+  assert.ok(solve(K, near) < 0.04, "in reach");
+  assert.equal(K.far, far);
+  assert.ok(V.dist(lay({ cock: 1, room: least }, K).c, lay({ cock: 1 }, K).c) < 1e-6, "the cock keeps its distance");
 });
 
 test("one size through a whole snap, at QB1's scales too", async () => {
