@@ -3,9 +3,9 @@
 //   spots  two men on one receiver take opposite sides or different levels,
 //          no two men are sent to one spot, and a spot is kept off the
 //          receiver it is for;
-//   room   a defender stays on the hip of the man he covers, and two
-//          defenders going the same way spread out. Crossings between any
-//          other two are left to solid.js;
+//   room   a defender stays on the hip of the man he covers, keeps off the
+//          man the ball is thrown to, and two defenders going the same way
+//          spread out. Crossings between any other two are left to solid.js;
 //   jam    press and cut-crosser contact inside five yards (cover-move.js);
 //   hips   a defender going faster than a shuffle or a pedal carries turns
 //          his chest toward the way he is going. Only the way his body
@@ -46,11 +46,12 @@ export const SPACE = {
     own: 0.95, // yards he keeps between his center and that of the man he covers
     look: 0.6, // seconds ahead he sees that man coming into him
     keep: 0.5, // seconds he holds to the side he chose
-    ball: 0.9, // yards he keeps off the man the ball is thrown to until the last moments
+    ball: 0.9, // yards any defender keeps off the man the ball is thrown to until the last moments
     mate: 1.8, // yards two defenders going the same way keep apart
     mateBall: 1.4, // and two going for the same ball
     mateFrom: 0.8, // seconds after the snap before they spread
     together: 4, // yd/s against each other under which they are going together
+    close: 1.1, // yards inside which they spread even while solid.js takes one round the other
     every: 0.05, // seconds between looks
     acc: 10, // yd/s per second he steps aside with
     hard: 13, // and once they are close
@@ -478,16 +479,20 @@ export function unstep(d) {
 
 // Whether d keeps off the receiver he is covering by himself, where a
 // crossing between any other two is left to solid.js.
-export const keepsHip = (R) => SPACE.room.on && R.job !== JOB.ball && R.job !== JOB.cut && R.job !== JOB.idle;
+const keepsHip = (R) => SPACE.room.on && R.job !== JOB.ball && R.job !== JOB.cut && R.job !== JOB.idle && R.press !== 1 && R.press !== 2;
+// solid-catch.js leaves every defender's way round the target to this.
+const offTarget = (b) => SPACE.room.ball > 0 && b.state === "air" && b.targetId != null && !b.throwaway;
 
 // Whether coverage itself keeps d off receiver r now, so that nobody else
 // need steer the two apart. Crossings with anyone else are left to solid.js.
 export function keepsOff(state, d, r) {
   const R = d.legs ? d.legs.room : null;
-  if (!R || R.t !== state.t || !SPACE.room.on || !spaced(state) || d.rush || d.down > 0) return false;
+  if (!R || R.t !== state.t || !SPACE.room.on || R.job === JOB.cut || state.t < SPACE.room.from || !spaced(state) || d.rush || d.down > 0) return false;
   const b = state.ball;
-  if (b.state === "air" && (!b.target || atCatch(state, d))) return false;
-  if (R.job === JOB.ball) return b.state === "air" && SPACE.room.ball > 0 && b.targetId === r.id;
+  if (b.state === "air") {
+    if (!b.target || atCatch(state, d)) return false;
+    if (b.targetId === r.id && offTarget(b)) return true;
+  }
   return keepsHip(R) && R.on === r.id;
 }
 
@@ -575,14 +580,21 @@ function want(state, d, R, air) {
   const bvy = d.vy;
   const b = state.ball;
   const ball = R.job === JOB.ball;
-  const id = ball ? (air && K.ball > 0 ? b.targetId : null) : keepsHip(R) && R.press !== 1 && R.press !== 2 ? R.on : null;
-  const r = id != null ? state.byId[id] : null;
+  const to = air && offTarget(b) ? b.targetId : null;
+  const id = keepsHip(R) ? R.on : null;
+  const r = id != null && id !== to ? state.byId[id] : null;
   if (r) {
     const rx = d.x - r.x;
     const ry = d.y - r.y;
-    if (rx < 6 && rx > -6 && ry < 6 && ry > -6 && (r.status === "route" || r.status === "settled" || ball) && !(r.contact && r.contact.by === d.id)) {
-      off(state, d, r, R, rx, ry, bvx - r.vx, bvy - r.vy, Math.max(ball ? K.ball : K.own, gapOf(d, r) + 0.2), K.look, 1);
+    if (rx < 6 && rx > -6 && ry < 6 && ry > -6 && (r.status === "route" || r.status === "settled") && !(r.contact && r.contact.by === d.id)) {
+      off(state, d, r, R, rx, ry, bvx - r.vx, bvy - r.vy, Math.max(K.own, gapOf(d, r) + 0.2), K.look, 1);
     }
+  }
+  const q = to != null ? state.byId[to] : null;
+  if (q) {
+    const rx = d.x - q.x;
+    const ry = d.y - q.y;
+    if (rx < 6 && rx > -6 && ry < 6 && ry > -6) off(state, d, q, R, rx, ry, bvx - q.vx, bvy - q.vy, Math.max(K.ball, gapOf(d, q) + 0.2), K.look, 1);
   }
   if (state.t >= K.mateFrom && R.job !== JOB.square) {
     const D = state.defense;
@@ -600,6 +612,8 @@ function want(state, d, R, air) {
         const vy = bvy - (Q.held ? o.vy - Q.sy : o.vy);
         // Crossing at speed is for solid.js; this is for men going together.
         if (vx * vx + vy * vy > K.together * K.together) continue;
+        // Nor is he steered twice while solid.js takes him round this one.
+        if (rx * rx + ry * ry > K.close * K.close && ((d.solid && d.solid.of === o.id) || (o.solid && o.solid.of === d.id))) continue;
         const share = mateShare(state, d, o);
         if (share > 0) off(state, d, o, R, rx, ry, vx, vy, gap, 0, share);
       }
