@@ -31,7 +31,6 @@ import { bulkOf, gapOf } from "./solid-read.js";
 export const SCRAMBLE_RULES = {
   on: true,
   // Contact.
-  pad: 0, // yards kept over gapOf
   backstop: 0.05, // yards inside the gap the general solver still holds
   chase: 0.62, // most yards a free defender is kept off him, inside every tackle's reach
   mesh: 0.5, // yards kept off the back just out of the exchange
@@ -52,6 +51,7 @@ export const SCRAMBLE_RULES = {
   slide: 3.0, // yd/s he works off a shoulder at, held against it
   slideAcc: 18, // yd/s per second he builds that at
   glide: true, // whether coming back round off a body is free of a cut's cost
+  ownCut: true, // whether a cut the player has called stays his own through contact
   round: 6, // rad/s his feet come back round at
   hold: 0.06, // seconds his feet keep the way contact gave them
   roundFor: 0.45, // seconds they have for that
@@ -73,7 +73,6 @@ export const SCRAMBLE_RULES = {
   backLean: 2, // most yd/s he leans off his way back for it
   // Teammates who see him coming.
   aside: true,
-  shared: false, // whether a free teammate's step aside is left to the general solver
   look: 0.7, // seconds ahead they see him
   asideV: 1.3, // yd/s a free teammate steps aside at
   asideMost: 0.5, // yards at most
@@ -128,15 +127,10 @@ export const SCRAMBLE_RULES = {
   overFrom: 4, // yards from him beyond which they do
   overPace: 0.9, // share of their chase pace meanwhile
   fitRoom: 1.5, // yards over the line a man still flowing with the fake stays
-  // Balance (free-scramble-defense.js). Bodies that no longer give way
-  // shut more of the way out up through the rush, so the first steps of an
-  // escape that way get a little more help.
-  dodgeUp: 0.4, // as DEFEND.bDodgeUp
-  dodgeSlant: 0.7, // as DEFEND.bDodgeSlant
-  dodgeBurn: 2.8, // as DEFEND.bDodgeBurn
-  dodgeAgain: 0.6, // as DEFEND.bPocketAgain
-  helped: 0.4, // as DEFEND.graceHelped
-  gain: 0.35, // as DEFEND.bGain
+  // Balance (free-scramble-defense.js). Contact now costs him speed and
+  // ground, so a few more tackles on his runs are missed.
+  bust: 1.6, // as DEFEND.bBust (1.2)
+  runMiss: 0.7, // as DEFEND.bRunMiss (0.55)
 };
 
 const K = SCRAMBLE_RULES;
@@ -165,7 +159,6 @@ function bodyOf(state) {
   return state.qbBody || (state.qbBody = { since: state.t, spans: [], on: false, touch: {}, beat: [], aside: {}, feel: null, glide: null, jam: 0, lane: null, over: {}, ux: 0, uy: 0, blind: false });
 }
 
-const gapTo = (qb, p) => gapOf(qb, p) + K.pad;
 const tieOf = (p) => (p.solid ? p.solid.tie : null);
 
 // The other man in the block `p` is in, or null.
@@ -208,7 +201,7 @@ const jamOf = (B) => clamp((B.jam - K.jamAfter) / K.jamOver, 0, 1);
 
 // The yards he keeps off `p` now.
 function roomFor(state, B, p) {
-  const gap = gapTo(state.qb, p);
+  const gap = gapOf(state.qb, p);
   if (p.side === "D") {
     if (p.down > 0) return gap * K.byGap;
     if (!held(state, p)) return Math.min(gap, K.chase);
@@ -278,8 +271,22 @@ function rest(state, B) {
 // ------------------------------------------------------------ his feet
 
 // Contact has turned him onto (x, y).
+// Whether the player is in the middle of a cut he called himself. Contact
+// then neither takes that cut over nor spares him its cost.
+function cutting(state, B) {
+  const k = state.free && state.free.body;
+  if (!K.ownCut || !k || k.assist) return false;
+  const G = B.glide;
+  if (G && B.ux * G.ux + B.uy * G.uy < 0.85) {
+    B.glide = null;
+    return true;
+  }
+  return !G && !!k.cut && k.cutKeep < 0.93;
+}
+
 function turned(state, B, x, y, on) {
   if (!K.glide || (!B.ux && !B.uy) || !state.free) return;
+  if (!on && cutting(state, B)) return;
   const G = B.glide || (B.glide = { x, y, ux: B.ux, uy: B.uy, until: 0, hold: 0, on });
   if (!on) G.hold = state.t + K.hold;
   if (G.on && !on) return;
@@ -412,7 +419,7 @@ export function scrambleStep(state, dt, how) {
   else if (!against) B.jam = Math.max(0, B.jam - dt * 1.5);
   if (against) {
     const k = state.free && state.free.body;
-    if (k) {
+    if (k && !cutting(state, B)) {
       // Turned off a body is no cut of his own.
       k.cut = 0;
       k.shed = null;
@@ -449,16 +456,11 @@ export function scrambleRule(state, a, b, how, out) {
   const o = a === qb ? b : a;
   if (o.side !== "D" && meshing(state, o) === 1) return false;
   out.kind = "";
-  if (!(K.backstop > 0)) {
-    out.gap = 0;
-    out.avoid = false;
-    return true;
-  }
   // Whatever the solver does to the other man afterwards, he stays out of
   // the quarterback.
   out.gap = roomFor(state, B, o) - K.backstop;
   out.give = a === qb ? 0 : 1;
-  out.avoid = !!(K.shared && K.aside && o.side !== "D" && tieOf(o) == null && !meshing(state, o) && !(state.screen && state.screen.targetId === o.id) && (o.solid.of === qb.id || sees(qb, o)));
+  out.avoid = false;
   return true;
 }
 
@@ -582,7 +584,7 @@ function meet(state, B, p, dt, again) {
   // on a teammate or a pair, the hit is taken up over the last stride.
   let allow = room >= 0 ? room / dt : Math.max(room / dt, -K.part - 2 * jam);
   const r2 = rvx * rvx + rvy * rvy;
-  if (wall && room > 0 && close > 0 && K.soft > 0) {
+  if (wall && room > 0 && close > 0) {
     const miss2 = d * d * (1 - (close * close) / r2);
     if (miss2 < gap * gap) allow = Math.min(allow, Math.max(room - K.soft, 0) / dt + Math.sqrt(2 * K.softDec * Math.min(room, K.soft)));
   }
@@ -757,11 +759,10 @@ function stepAside(state, B, dt) {
     const ahead = rx * hx + ry * hy;
     if (ahead < 0.2) continue;
     const across = ry * hx - rx * hy; // + to his left
-    if (Math.abs(across) > gapTo(qb, p) + 0.1) continue;
+    if (Math.abs(across) > gapOf(qb, p) + 0.1) continue;
     const closing = sp - (p.vx * hx + p.vy * hy);
     if (closing < 1.5 || ahead / closing > K.look) continue;
     if (meshing(state, p) > 0 || (state.screen && state.screen.targetId === p.id)) continue;
-    if (K.shared && tieOf(p) == null) continue;
     let a = B.aside[p.id];
     const mate = partnerOf(state, p);
     if (carried(mate)) continue;
@@ -866,7 +867,7 @@ function goBy(state, B, m, d, dt) {
   const g = len(rx, ry) || 1e-4;
   const along = rx * hx + ry * hy;
   const across = rx * lx + ry * ly;
-  const full = gapTo(qb, d);
+  const full = gapOf(qb, d);
   const gap = full * K.byGap;
   const want = full + K.byRoom;
   const v0x = d.vx;
@@ -967,7 +968,7 @@ function feelIt(state, B, dt) {
     }
     qb.vx += F.vx * k;
     qb.vy += F.vy * k;
-    if (state.free && state.free.body) state.free.body.cut = 0;
+    if (state.free && state.free.body && !cutting(state, B)) state.free.body.cut = 0;
     turned(state, B, B.ux, B.uy, false);
     return;
   }
@@ -1008,7 +1009,7 @@ function obstacle(state, qb, p) {
   o.body = body;
   if (body) nBody++;
   // A teammate gives a little as he brushes by.
-  o.gap = gapTo(qb, p) - (foe ? 0 : tied ? K.laneGive : K.laneFree);
+  o.gap = gapOf(qb, p) - (foe ? 0 : tied ? K.laneGive : K.laneFree);
 }
 
 const LOOK = { room: 0, clear: 0, x: 0, y: 0 };
@@ -1100,7 +1101,7 @@ function laneOf(state, kind) {
 // Whether `p` has just missed him and is being taken by.
 function passing(state, p) {
   const B = state.qbBody;
-  if (!B || !K.keepHold) return false;
+  if (!B) return false;
   for (let i = 0; i < B.beat.length; i++) if (B.beat[i].id === p.id) return true;
   return false;
 }
@@ -1116,7 +1117,7 @@ function easeTo(state, L, ux, uy) {
     L.ang = Math.abs(angleDiff(to, was)) < 0.9 ? was : to;
   }
   const d = angleDiff(L.ang, to);
-  const most = K.laneTurn > 0 ? K.laneTurn * L.dt : 9;
+  const most = K.laneTurn * L.dt;
   if (Math.abs(d) <= most) {
     L.ang = to;
     L.ux = ux;
@@ -1460,7 +1461,7 @@ function regaining(state, how) {
 
 // The yards he keeps off `p` then, or 0 for a body left to the solver.
 function backGap(state, p) {
-  const gap = gapTo(state.qb, p);
+  const gap = gapOf(state.qb, p);
   if (p.side === "D") return p.down > 0 || !held(state, p) ? 0 : Math.min(gap, K.chase);
   if (meshing(state, p) > 0 || (state.mesh && p.id === state.mesh.rb && state.mesh.given === null)) return 0;
   // Close behind the line coming off the snap under center.
