@@ -39,6 +39,8 @@
 // `windup` is { id, lob } while the player holds a throw down, or null.
 // Read other players from F.items, F.man() or F.last(), never from F.play.defense:
 // defenders the quarterback cannot see are left out of those.
+import bump from "./bump.js";
+import deflect from "./deflect.js";
 import stance from "./stance.js";
 import loco from "./loco.js";
 import line from "./line.js";
@@ -59,7 +61,7 @@ import runblock from "./runblock.js";
 import takedown from "./takedown.js";
 import drop from "./drop.js";
 
-export const LAYERS = { stance, loco, routes, cover, trench, rush, runblock, line, react, celebrate, catch: reach, carry, pursuit, takedown, freeAnimation, handoff, drop, passer, eyes };
+export const LAYERS = { stance, loco, routes, cover, trench, rush, runblock, line, react, celebrate, catch: reach, carry, pursuit, takedown, freeAnimation, bump, deflect, handoff, drop, passer, eyes };
 const HOOKS = ["frame", "intent", "loco", "run", "src", "base", "hold", "post", "all"];
 
 // which: true for all, false for none, or a list of names.

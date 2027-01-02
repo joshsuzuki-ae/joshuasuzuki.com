@@ -12,6 +12,7 @@
 //
 // State a picture may read: s.blocks, s.runFit.jobs, d.rush.shedAt.
 
+import { solidStep } from "./solid.js";
 import { clamp, lerp } from "./geom.js";
 import { hypot, sin, log } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, END_LINE_OWN } from "./field.js";
@@ -148,6 +149,7 @@ export function fitStep(state, dt) {
   const rb = state.byId[m.rb];
   meshStep(state, rb, dt);
   moveFit(state, dt, null);
+  if (state.solid) solidStep(state, dt, "fit");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
   return state.t >= m.at - dt * 0.5;

@@ -2,6 +2,7 @@
 // the mesh, his cut at the line, the man who brings him down and everyone
 // else (run-block.js). The yards are already rolled; the carry ends on them.
 
+import { solidStep } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP } from "./field.js";
@@ -975,6 +976,7 @@ export function createCarry(state, run) {
         if (dist(p, q) > 1.8 || (q.rush && q.rush.phase !== "engaged")) release(state, m, foeOf(fit, m.on));
         else runTo(p, q.x + m.ox * m.gap, q.y + m.oy * m.gap, 3, dt, 0, q.vx, q.vy, 10);
       }
+      if (state.solid) solidStep(state, dt, "struggle");
       for (const p of state.offense) integrate(p, dt);
       for (const p of state.defense) integrate(p, dt);
       return over ? finish() : false;
@@ -1021,6 +1023,7 @@ export function createCarry(state, run) {
     }
     moveFit(state, dt, view);
     quarterback(dt);
+    if (state.solid) solidStep(state, dt, "carry");
     for (const p of state.offense) integrate(p, dt);
     for (const p of state.defense) integrate(p, dt);
 

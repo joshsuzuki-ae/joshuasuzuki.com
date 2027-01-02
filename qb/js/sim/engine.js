@@ -1,3 +1,4 @@
+import { startSolid, solidStep } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
@@ -3258,6 +3259,7 @@ function takeBodies(state) {
   for (const p of state.defense) takeBody(p);
   varyDrop(state);
   startContact(state);
+  startSolid(state);
 }
 
 function planBodies(state) {
@@ -4437,6 +4439,7 @@ export function step(state, dt = DT) {
   }
   if (state.phase === "air") airStep(state, dt);
   if (state.phase === "yac") yacStep(state, dt);
+  if (state.solid) solidStep(state, dt, state.struggle ? "struggle" : "play");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
   // (Kept up each step, so the cue and a press read the same plan.)
@@ -4451,6 +4454,7 @@ export function step(state, dt = DT) {
 // play ends where he goes down.
 function struggle(state, dt) {
   const end = struggleStep(state, dt);
+  if (state.solid) solidStep(state, dt, "struggle");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
   if (!end) return;
