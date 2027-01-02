@@ -384,7 +384,16 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
     // (From where the lean is taking the head.)
     const ax = run.on ? f.ex : bx + sight.rx * sight.want;
     const ay = run.on ? f.ey : by + sight.ry * sight.want;
-    stepAside(sight, s, ax, ay, z, tx + f.cvx * 0.4, ty + f.cvy * 0.4, skip, ahead, dt, look, 1);
+    let lx = tx + f.cvx * 0.4;
+    let ly = ty + f.cvy * 0.4;
+    // Late in the flight, the man himself as he comes to the ball.
+    const man = what === "air" && skip && s.byId ? s.byId[skip] : null;
+    if (man) {
+      const k = 0.8 * (1 - smooth((ahead - 0.2) / 0.5));
+      lx = lerp(lx, man.x + (man.vx || 0) * ahead * 0.5, k);
+      ly = lerp(ly, man.y + (man.vy || 0) * ahead * 0.5, k);
+    }
+    stepAside(sight, s, ax, ay, z, lx, ly, skip, ahead, dt, look, 1);
   }
 
   // Lens.

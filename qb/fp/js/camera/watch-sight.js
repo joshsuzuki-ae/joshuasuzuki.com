@@ -12,7 +12,7 @@ export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.1
 export const LEAN = Object.freeze({ most: 0.55, steps: 5, cost: 0.15, least: 0.05, quick: 0.45, slow: 1.1 });
 // Easing aside: `most` yards, out at `pace` yards a second when the catch
 // is near (`easy` with time to spare) and home at `back`.
-export const ASIDE = Object.freeze({ most: 1.0, deep: 0.3, pace: 2.4, easy: 1.4, back: 0.7, room: 0.75, ahead: 1.0, keep: 2.8, many: 8 });
+export const ASIDE = Object.freeze({ most: 1.0, deep: 0.3, pace: 2.4, easy: 1.4, back: 0.7, room: 0.75, ahead: 1.0, keep: 2.8, many: 8, lately: 1.5, pair: 1.4, low: 0.9 });
 
 const isBig = (p) => p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE";
 const HEIGHTS = [1.2, 1.55, 1.9];
@@ -149,21 +149,36 @@ function take(o, id, way) {
   return m;
 }
 
-// The man `id` is locked up with in a block, or null.
-function mateOf(s, id) {
+// The man `p` is locked up with in a block, or was a moment ago, or the
+// opponent at his shoulder near the line. Null when he stands alone.
+function mateOf(s, p) {
   const B = s.blocks;
+  const id = p.id;
   if (B) {
     for (let i = B.length - 1; i >= 0; i--) {
       const r = B[i];
-      if (r.t1 !== null && r.t1 !== undefined) continue;
+      if (r.t1 != null && s.t - r.t1 > ASIDE.lately) continue;
       if (r.by === id) return r.on;
       if (r.on === id) return r.by;
     }
-    return null;
+  } else {
+    const m = (p.block && p.block.engaged && p.block.rusherId) || (p.rush && p.rush.phase === "engaged" && p.rush.blockerId);
+    if (m) return m;
   }
-  const p = s.byId && s.byId[id];
-  if (!p) return null;
-  return (p.block && p.block.engaged && p.block.rusherId) || (p.rush && p.rush.phase === "engaged" && p.rush.blockerId) || null;
+  if (!isBig(p) && !p.block && !p.rush) return null;
+  const list = p.side === "D" ? s.offense : s.defense;
+  let best = null;
+  let near = ASIDE.pair;
+  for (let i = 0; list && i < list.length; i++) {
+    const q = list[i];
+    if (q === s.qb || !(isBig(q) || q.block || q.rush)) continue;
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < near) {
+      near = d;
+      best = q.id;
+    }
+  }
+  return best;
 }
 
 // Where a man will be across and along the look.
@@ -208,14 +223,16 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         const room = ASIDE.room + (big ? SIGHT.wide : 0) + 0.15 * t;
         if (off > room || off < -room) continue;
         const top = SIGHT.top + (big ? SIGHT.big : 0);
-        const under = smooth((top + 0.2 - (ez + (1.15 - ez) * t)) / 0.35);
+        // (Drawn bodies stand a little off where the simulation has them
+        // and a little taller, so the margin is generous.)
+        const under = smooth((top + 0.35 - (ez + (ASIDE.low - ez) * t)) / 0.35);
         const across = (p.vx || 0) * uy - (p.vy || 0) * ux;
         // (A man crossing the look briskly is through it in a moment.)
         const k = under * smooth((d - keep - along) / lerp(1.2, 0.6, deep)) * gain * (big ? 1 : 1 - smooth((Math.abs(across) - 3.5) / 2));
         if (k <= 0.01) continue;
-        const mate = mateOf(s, p.id);
+        const mate = mateOf(s, p);
         let q = mate && mate !== skip && mate !== s.carrier && s.byId ? s.byId[mate] : null;
-        if (q === s.qb) q = null;
+        if (q && (q === s.qb || Math.hypot(q.x - p.x, q.y - p.y) > 2.2)) q = null;
         const off2 = q ? offOf(q) : off;
         const mid = (off + off2) / 2;
         let m = slot(o, p.id);
