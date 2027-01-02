@@ -19,6 +19,7 @@ import { createRng } from "./rng.js";
 import { integrate } from "./players.js";
 import { meshStep, meshDone } from "./mesh.js";
 import { keepBox } from "./run-game.js";
+import { PICK, pickFoe, stepClear, meetClimber } from "./line-engine.js";
 
 export const RUNBLOCK = {
   getOff: [0.05, 0.15], // seconds before a lineman moves
@@ -153,7 +154,8 @@ export function fitStep(state, dt) {
   return state.t >= m.at - dt * 0.5;
 }
 
-export function fitRun(state, runType, side) {
+// `kept`: pairs already locked up when the ball is handed off (line-engine.js).
+export function fitRun(state, runType, side, kept = null) {
   const S = SCHEMES[runType] || SCHEMES.insideZone;
   const B = RUNBLOCK;
   const g = dice(state, "runfit");
@@ -232,6 +234,32 @@ export function fitRun(state, runType, side) {
   const backEnd = front.length && front[0].l < -2.5 * w ? front[0] : null;
   const inner = (d) => d !== end && d !== backEnd;
   const climbers = [];
+  const held = [];
+  if (kept) {
+    for (const h of kept) {
+      const m = line.find((e) => e.id === h.by);
+      const d = fit.foes.find((e) => e.id === h.on);
+      if (!m || !d || d.role === "read" || d.lvl > 1) continue;
+      if (!h.two) {
+        give(m, d, S.kind === "zone" && d.lvl === 0 ? "reach" : d.lvl ? "climb" : "base", S.kind === "zone" ? 0.4 : 0.2);
+        held.push({ h, m, d });
+        continue;
+      }
+      const q = held.find((e) => e.d === d && !e.h.two);
+      if (!q) continue;
+      m.job = "combo";
+      m.on = d.id;
+      m.mate = q.m.id;
+      q.m.mate = m.id;
+      m.leave = g.range(B.combo[0], B.combo[1]) * S.combo;
+      const lb = nearest(second, d.l + 0.8, freeFoe, 5);
+      if (lb) {
+        m.next = lb.id;
+        taken.add(lb.id);
+      }
+      held.push({ h, m, d });
+    }
+  }
 
   if (S.kind === "gap") {
     // Pullers: the backside guard, and on counter the man outside him.
@@ -306,7 +334,7 @@ export function fitRun(state, runType, side) {
       for (const q of line) {
         if (q === m || !q.on || q.job === "combo" || q.job === "pull" || Math.abs(q.l - m.l) > 1.9 * w) continue;
         const d = front.find((e) => e.id === q.on);
-        if (!inner(d) || Math.abs(d.l - m.l) > 2.4 * w) continue;
+        if (!d || !inner(d) || Math.abs(d.l - m.l) > 2.4 * w) continue;
         pairs.push({ m, q, d, w: Math.abs(d.l - 1.2) + Math.abs(d.l - m.l) * 0.5 });
       }
     }
@@ -364,6 +392,7 @@ export function fitRun(state, runType, side) {
   // Outcomes of the line's blocks, before the result is known.
   for (const m of fit.men) {
     if (m.unit !== "line" || !m.on || m.mate || m.job === "pull") continue;
+    if (kept && held.some((e) => e.m === m)) continue;
     const d = front.find((e) => e.id === m.on);
     if (!d) continue;
     if (m.luck < B.beaten * 0.6) {
@@ -397,6 +426,23 @@ export function fitRun(state, runType, side) {
       q.rush.winSide = side;
       q.rush.move = "power";
     }
+  }
+  for (const { h, m, d } of held) {
+    const p = state.byId[m.id];
+    const q = state.byId[d.id];
+    const l = dist(p, q) || 1;
+    m.since = h.since;
+    m.ox = (p.x - q.x) / l;
+    m.oy = (p.y - q.y) / l;
+    m.rec = h.rec;
+    m.until = (d.lvl === 0 ? B.hold : B.holdUp) * Math.max(0.8, m.hold) * PICK.sustain;
+    m.off = 0;
+    d.off = 0;
+    state.blocks[h.rec].t1 = null;
+    d.by.push(m.id);
+    if (p.block) p.block.engaged = true;
+    q.blockedUntil = state.t + 30;
+    mirror(state, fit, d);
   }
   return fit;
 }
@@ -456,7 +502,7 @@ function engage(state, fit, m, d) {
   } else record(state, m, d, kindOf(m, d));
   d.by.push(m.id);
   if (fit.tackler === d.id) m.until = Math.max(0.05, Math.min(0.4, fit.meetT - state.t - 0.7));
-  if (!m.until) m.until = (d.lvl === 0 ? RUNBLOCK.hold : m.job === "stalk" ? RUNBLOCK.holdOut : RUNBLOCK.holdUp) * m.hold;
+  if (!m.until) m.until = (d.lvl === 0 ? RUNBLOCK.hold : m.job === "stalk" ? RUNBLOCK.holdOut : RUNBLOCK.holdUp) * m.hold * (m.unit === "line" ? PICK.sustain : 1);
   if (p.block) {
     p.block.rusherId = d.id;
     p.block.engaged = true;
@@ -483,6 +529,7 @@ export function release(state, m, d, rest = 0.6) {
   m.leave = 0;
   m.rest = state.t + rest;
   m.was = d.id;
+  m.left = state.t;
   mirror(state, fit, d);
 }
 
@@ -565,7 +612,10 @@ export function moveFit(state, dt, run) {
       continue;
     }
     if (d.by.length) pair(state, fit, S, d, q, flow, dt, run);
-    else foe(state, fit, S, d, q, flow, dt, run, rb);
+    else {
+      foe(state, fit, S, d, q, flow, dt, run, rb);
+      if (d.lvl > 0 && !(run && (d.id === run.tackler || d.id === run.misser))) meetClimber(state, fit, d, q, dt);
+    }
     if (q.cover && q.cover.gaits && d.gait !== 2 && t > d.off) {
       // What his coverage record says of how he moves. He only comes
       // forward, so his hips never open.
@@ -750,7 +800,7 @@ function hold(state, fit, S, m, p, dt, run) {
   if (d.by.length > 1) return;
   let over = age > m.until;
   // Once the carrier is well past, the block is let go.
-  if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6) over = true;
+  if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6 + (m.unit === "line" ? PICK.past : 0)) over = true;
   if (over && (run || m.lost)) {
     release(state, m, d, 0.5);
     m.job = "done";
@@ -758,6 +808,7 @@ function hold(state, fit, S, m, p, dt, run) {
   }
 }
 
+const OFF = { x: 0, y: 0 };
 function seek(state, fit, S, m, p, flow, dt, run, rb) {
   const B = RUNBLOCK;
   const t = state.t;
@@ -791,6 +842,20 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
       runTo(p, ax, ty, v * m.k, dt, v, 0, 0, 8);
       return;
     }
+  }
+
+  const other = pickFoe(state, fit, m, p, q, run);
+  if (other) {
+    m.on = other.id;
+    m.job = other.lvl ? "climb" : "base";
+    m.mate = null;
+    m.leave = 0;
+    m.next = null;
+    m.cake = 0;
+    m.lost = false;
+    m.lev = 0.2;
+    m.until = PICK.hold * (0.7 + 0.6 * m.luck);
+    return engage(state, fit, m, other);
   }
 
   if (q) {
@@ -881,6 +946,13 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
     }
     m.rest = t + 0.3;
   }
+  if (m.unit === "line" && t > PICK.from) {
+    const c = stepClear(state, fit, p, OFF);
+    if (c.x || c.y) {
+      p.faceTarget = null;
+      return ease(p, c.x, c.y + 0.5, dt, 10);
+    }
+  }
   const past = run ? rb.y - p.y : -5;
   if (m.unit === "wide") {
     p.faceTarget = null;
@@ -896,7 +968,7 @@ function seek(state, fit, S, m, p, flow, dt, run, rb) {
   }
   if (m.job === "done") {
     const o = m.was ? state.byId[m.was] : rb;
-    if (dist(o, p) < 3 && o.y > p.y - 0.5) {
+    if (m.unit !== "line" && dist(o, p) < 3 && o.y > p.y - 0.5) {
       face(p, o);
       // Each keeps to his own side of the man he had.
       runTo(p, o.x + (m.ox || 0) * 0.7, o.y - 1, 1.6, dt);
@@ -1179,7 +1251,8 @@ function apart(state, fit, dt, run) {
         const o = fit.men[j];
         // Two men going for the same defender come in shoulder to shoulder.
         if (m.on && m.on === o.on) room = 0.6;
-      }
+        else if (m.unit === "line" && o.unit === "line" && m.job !== "pull" && o.job !== "pull") room = PICK.spread;
+      } else if (i >= nb && I.held && J.held) room = PICK.spread;
       // The man going for the tackle is seen sooner.
       const one = I.w === 0 || J.w === 0;
       if (!parting(a, b, one ? room + 0.15 : room, one ? A.lookRb : I.held && J.held ? A.look * 0.5 : A.look, one ? A.mostRb : A.most, (i + j) % 2 ? 1 : -1)) continue;
