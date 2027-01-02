@@ -30,6 +30,8 @@ import { createWatch } from "./fight/watch.js";
 import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
 import { createCover, letGo } from "./cover/hold.js";
+import { driveCover } from "./drive/space.js";
+import { createRoom } from "./drive/room.js";
 import { FILL, stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
@@ -354,7 +356,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
   let look = null, showing = null;
-  const covers = cover && runBlocks && extras ? createCover() : null;
+  const room = extras ? createRoom({ scale, pairs, live, edits, recording, watch, raw, own, taken, man }) : null;
+  const covers = cover && runBlocks && extras ? driveCover(createCover) : null;
   const host = covers && { taken, age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; } };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
@@ -617,6 +620,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     spans.clear();
     if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     if (takedown) down = s.tackle ? takedown.of(s, tick * DT) : null;
+    if (room) room.begin();
     if (down) { recording.asWas = true; seize(); }
     const locked = down ? findBlocks(s).filter((q) => !taken(q.a.id) && !taken(q.b.id)) : findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {
@@ -661,7 +665,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (into) exit = [into, exit[1]];
       if (watch) o.eased = !!into;
       // A man lost sight of on the way out goes on from where he was last going, so the other keeps his.
-      if (exit && !blind && o.went && !exit.every(Boolean)) exit = exit.map((P, i) => P || o.went[i].twin().shift([((i ? o.b : o.a).vx || 0) * DT / scale, ((i ? o.b : o.a).vy || 0) * DT / scale, 0]));
+      if (exit && !blind && o.went && !exit.every(Boolean)) exit = exit.map((P, i) => P || o.went[i].twin().shift([(((i ? o.b : o.a).vx || 0) + swayOf((i ? o.b : o.a).id).vx) * DT / scale, (((i ? o.b : o.a).vy || 0) + swayOf((i ? o.b : o.a).id).vy) * DT / scale, 0]));
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
       if (exit && o.c.leaving) o.went = exit.map((P) => P.twin());
       const c = o.c;
@@ -686,6 +690,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     if (watch) watch.step();
     if (down && fall && fall.take) { fall.c.t = tick * DT - down.P.fallT; if (tick * DT >= down.P.fallT - 0.2) fall.on = true; }
     think();
+    if (room) room.step(s, tick, look);
   }
 
   // His first pose belongs one step after he was last drawn. Playback starts
@@ -735,7 +740,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
         // everything from here on starts where the whistle found them.
         for (const q of pairs.values()) q.c.dispose();
         for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
-        if (watch) watch.reset();
+        if (watch) watch.reset(); if (room) room.reset();
         tick = due - 1; acc = s.t; ahead = 0;
       } else if (due >= 0 && tick >= 0 && due - tick > 2) {
         bridge = { from: tick, left: 1 };
@@ -777,7 +782,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     skipTo(state) {
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
-      if (watch) watch.reset();
+      if (watch) watch.reset(); if (room) room.reset();
       if (covers) covers.reset();
       down = null; seized.clear(); bridge = null;
       tick = Math.max(tick, Math.ceil(state.t / DT - 1e-3) - 1);
@@ -788,7 +793,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
-      if (watch) watch.reset();
+      if (watch) watch.reset(); if (room) room.reset();
       if (covers) covers.reset();
       down = null; seized.clear();
       tackled = false; due = -1; bridge = null; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
