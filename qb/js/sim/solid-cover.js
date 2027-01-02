@@ -6,7 +6,7 @@
 // body distance and go on record as a "jam".
 
 import { clamp } from "./geom.js";
-import { spaceAll, atCatch, mateShare, handsOn, keepsHip, JOB } from "./cover-space.js";
+import { spaceAll, atCatch, mateShare, handsOn, keepsOff } from "./cover-space.js";
 
 export const COVER_RULES = {
   on: true,
@@ -14,7 +14,6 @@ export const COVER_RULES = {
   giveHip: 0.85, // and against the man he covers
   giveJam: 0.7, // and in a jam
   look: 0.7, // seconds ahead a coverage defender sees a crossing
-  ball: true, // whether a man breaking on the ball steers round anyone
   legal: 5, // yards past the line where contact is legal
   pressFor: 0.4, // seconds a press jam lasts at most
   pressBy: 1.6, // and seconds after the snap by which it has to start
@@ -120,7 +119,6 @@ export function coverRule(state, a, b, how, out) {
   if (air && (atCatch(state, a) || atCatch(state, b))) return false;
   if (A && B) {
     out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
-    if (!K.ball && (A.job === JOB.ball || B.job === JOB.ball)) out.avoid = false;
     return true;
   }
   const d = A ? a : b;
@@ -136,12 +134,12 @@ export function coverRule(state, a, b, how, out) {
     give = K.giveJam;
     out.kind = "";
     out.avoid = false;
-  } else if (R.on === r.id && R.job !== JOB.ball) {
+  } else if (R.on === r.id) {
     // On his hip: he rides it, and neither swerves off the other.
     give = K.giveHip;
-    if (keepsHip(R)) out.avoid = false;
+    if (keepsOff(state, d, r)) out.avoid = false;
     if (R.jamEnd >= 0 && state.t - R.jamEnd < K.after) out.kind = "";
-  } else if (!K.ball && R.job === JOB.ball) out.avoid = false;
+  }
   out.give = A ? give : 1 - give;
   return true;
 }

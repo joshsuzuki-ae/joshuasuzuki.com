@@ -480,6 +480,17 @@ export function unstep(d) {
 // crossing between any other two is left to solid.js.
 export const keepsHip = (R) => SPACE.room.on && R.job !== JOB.ball && R.job !== JOB.cut && R.job !== JOB.idle;
 
+// Whether coverage itself keeps d off receiver r now, so that nobody else
+// need steer the two apart. Crossings with anyone else are left to solid.js.
+export function keepsOff(state, d, r) {
+  const R = d.legs ? d.legs.room : null;
+  if (!R || R.t !== state.t || !SPACE.room.on || !spaced(state) || d.rush || d.down > 0) return false;
+  const b = state.ball;
+  if (b.state === "air" && (!b.target || atCatch(state, d))) return false;
+  if (R.job === JOB.ball) return b.state === "air" && SPACE.room.ball > 0 && b.targetId === r.id;
+  return keepsHip(R) && R.on === r.id;
+}
+
 const PUSH = { x: 0, y: 0, hard: false };
 
 // Adds to PUSH the change of velocity that keeps d `gap` off o. (vx, vy) is
