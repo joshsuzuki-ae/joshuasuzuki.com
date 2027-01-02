@@ -29,8 +29,8 @@ export const LANES = {
   home: 1.6, // yd/s back to his track
   early: 0.5, // seconds out of the mesh before he can be hit
   // Into the pile.
-  crowd: [0.95, 0.1], // chance the hole shuts on him on a short gain, and on a long one
-  crowdTo: [5, 11], // the gains between which that falls
+  crowd: [0.8, 0.05], // chance the hole shuts on him on a short gain, and on a long one
+  crowdTo: [3.5, 9], // the gains between which that falls
   stuck: 0.3, // share of other carries on which, shut in, he runs into it
   drive: 2.2, // yd/s a block is driven back into him
   shut: 1.8, // yd/s across that block is driven into his hole
@@ -792,8 +792,8 @@ export function wayPart(state, W, rb, d, q, c, left) {
       // Driven back into the hole, a little to one side of his track.
       const to = W.driveX + (W.into ? W.hitWay * 0.15 : 0);
       // Back only once he is near, and not deep into the backfield.
-      const from = left < 1.4 ? 6.5 : 5;
-      const back = L.drive * clamp((from - (m.y - rb.y)) / 2, 0, 1) * clamp((m.y - state.los + 1.6) / 0.8, 0, 1);
+      const soon = left < 1.4;
+      const back = L.drive * clamp(((soon ? 6.5 : 4.5) - (m.y - rb.y)) / 2, 0, 1) * clamp((m.y - state.los + (soon ? 1.5 : 1)) / 0.8, 0, 1);
       PART.own = PART.ownY = u;
       PART.x = (clamp((to - m.x) * 4, -L.shut, L.shut) * u) / 3;
       PART.y = (-back * u) / 3;
