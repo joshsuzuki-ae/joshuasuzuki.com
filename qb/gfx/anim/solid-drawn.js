@@ -207,7 +207,7 @@ export function createTrunks() {
       const M = men[i];
       if (M.mate != null && !apart.loose(M.id, M.mate)) bind(M.id, M.mate);
       if (M.hand != null) {
-        if (apart.touch(M.id, M.hand, s, t) > 0) hands.add(keyOf(M, manAt(M.hand)));
+        if (apart.touch(M.id, M.hand, s, t) > 0) { const H = manAt(M.hand); if (H) hands.add(keyOf(M, H)); }
         else bind(M.id, M.hand);
       }
     }
