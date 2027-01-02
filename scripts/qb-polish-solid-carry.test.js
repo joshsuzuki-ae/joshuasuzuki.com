@@ -191,6 +191,7 @@ test("a move begins before the miss and the beaten man goes by beside the carrie
       misses++;
       const v = s.moves.find((q) => q.id === c.id && q.kind === m.kind && q.t0 <= m.t0);
       assert.ok(v && m.t0 - v.t0 > 0.2, "the move leads");
+      assert.ok(v.on === d.id && v.at > v.t0);
       assert.ok(near > 0.7, `passed ${near} away`);
     }
     assert.ok(misses >= 2);

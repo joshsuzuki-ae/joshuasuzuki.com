@@ -947,7 +947,7 @@ export function wayMove(state, W, rb, q, way, lead) {
   const g = dice(state, `miss:${state.misses.length}`);
   const side = -way; // the carrier goes away from him
   const kind = side < 0 && g.chance(0.36) ? "stiff" : g.pick(["juke", "juke", "spin", "cut"]);
-  state.moves.push({ id: rb.id, kind, side, t0: state.t, t1: state.t + lead + 0.35 });
+  state.moves.push({ id: rb.id, kind, side, t0: state.t, t1: state.t + lead + 0.35, on: q.id, at: state.t + lead });
   const by = kind === "stiff" ? 0.25 : kind === "spin" ? 0.45 : LANES.moveBy;
   W.move = { kind, side, to: W.off + side * by, t1: state.t + lead + 0.25, id: q.id };
   W.to = W.move.to;
@@ -1503,6 +1503,11 @@ export function moveBlocked(state, c, head, side) {
 export function beginPass(state, c, d, head, side, kind) {
   const m = state.moves[c.carry.move];
   m.t1 += 0.15;
+  // Whom the move is meant to beat, and about when.
+  m.on = d.id;
+  const g = len(d.x - c.x, d.y - c.y) || 1e-3;
+  const closing = Math.max(3, ((c.vx - d.vx) * (d.x - c.x) + (c.vy - d.vy) * (d.y - c.y)) / g);
+  m.at = state.t + clamp((g - 0.8) / closing, T.lead, 0.75);
   d.chase.passBy = { t: state.t, hx: cos(head), hy: sin(head), side: -side, gap: kind === "stiff" || kind === "spin" ? T.passArm : T.pass, done: false };
 }
 
