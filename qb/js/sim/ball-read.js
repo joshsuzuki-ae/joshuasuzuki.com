@@ -299,6 +299,12 @@ function meetAt(state, r, P, T) {
   return { x: g.x, y: g.y };
 }
 
+// Yards off `P` he is left when the ball comes down there.
+export function shortOf(state, r, P, T) {
+  const at = meetAt(state, r, P, T);
+  return hypot(at.x - P.x, at.y - P.y);
+}
+
 // Moves a lead that the receiver would run through or fall short of toward
 // where his legs take him. `edge` is how near the sideline it may go.
 // `mid` is where his route has him halfway there. A man running straight on

@@ -46,7 +46,7 @@ import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, 
 import { windUpBody, spillPick } from "./ball-body.js";
 import { setArm, feelArm, feelZ } from "./ball.js";
 import { READ, LEAD, pickThrow, raceTo, inLane, meetLead, bodyLead } from "./ball-read.js";
-import { readsLanes, laneThrow, laneLead, laneContestFor, laneRecord, throughLane } from "./lane-read.js";
+import { readsLanes, laneThrow, laneLead, laneContestFor, laneGlance, lanePressed, laneRecord, throughLane } from "./lane-read.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 import { freeDrop, freePulls, freeRiding, freeRide, freeSettle, freeBreak, freeResume, freeClears, freeAssist, freeLeave, freePlant, freeFace } from "./free-scramble.js";
 import { hypot, atan2, cos, sin } from "./math.js";
@@ -3866,6 +3866,7 @@ function throwTo(state, cmd) {
         stopClock: wantsClockStop(state),
       }
     : null;
+  const chose = state.solid && cmd.id && !cmd.offset && readsLanes(state) ? cmd.laneChose || (cmd.t0 === undefined ? lanePressed(state, targetRec, pickThrow(state, targetRec, 1.2 + SHIFT), typeKey, LANE_HOW) : null) : null;
   state.throwInfo = {
     t: state.t,
     // When the player pressed throw (the release waits for his eyes).
@@ -3880,13 +3881,13 @@ function throwTo(state, cmd) {
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
-    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state, null, cmd.id ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
+    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state, null, chose && chose.type === typeKey ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
     targetClock,
   };
   if (state.solid && cmd.id && !cmd.offset && readsLanes(state)) {
-    const lane = laneRecord(state, targetRec, pickThrow(state, targetRec, 1.2 + SHIFT), typeKey, LANE_HOW);
+    const lane = laneRecord(state, targetRec, typeKey, chose, LANE_HOW);
     if (lane) state.throwInfo.lane = lane;
   }
   // The screen invites the rush: a lob over it to the screen man isn't rattled
@@ -4017,7 +4018,7 @@ export function leadPoint(state, r, typeKey) {
   return plainLead(state, r, typeKey);
 }
 // (lane-read.js moves that lead round a body in the lane.)
-const LANE_HOW = { lead: plainLead, arm: leadArm };
+const LANE_HOW = { lead: plainLead, arm: leadArm, moving: (state, r, type) => !!runFor(state, r, r, type) };
 function plainLead(state, r, typeKey) {
   if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
   const qb = state.qb;
@@ -4324,9 +4325,10 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
+const GLANCE = "glance"; // the answer key's cheaper look
 export function catchContest(state, r, thrown = null) {
   if (r.status === "blocking") return null;
-  if (state.solid && readsLanes(state)) return laneContestFor(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
+  if (state.solid && readsLanes(state)) return (thrown === GLANCE ? laneGlance : laneContestFor)(state, r, pickThrow(state, r, 1.2 + SHIFT), LANE_HOW, thrown);
   if (state.physics === 2) {
     // (A hurried throw is a bullet, whatever was asked for.)
     const kind = state.pressure.level === "hurried" ? "bullet" : autoThrowType(state, r);
@@ -4372,7 +4374,9 @@ function laneMan(state, qb, C, type, r) {
 }
 
 // `only(r)`: just these men, and without their separation (the answer key's scan).
-// `thrown`: { id, type }, the throw being made, whose man is judged on that ball.
+// `thrown`: { id, type }, a ball chosen as it was pressed to clear a body,
+// whose man is judged on it; or { glance: true } for the answer key's
+// cheaper look.
 export function readSnapshot(state, only = null, thrown = null) {
   const out = [];
   const qb = state.qb;
@@ -4391,7 +4395,7 @@ export function readSnapshot(state, only = null, thrown = null) {
     }
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
-    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.id === r.id ? thrown.type : null);
+    const c = outOfBounds(r) ? null : catchContest(state, r, thrown && thrown.glance ? GLANCE : thrown && thrown.id === r.id ? thrown.type : null);
     // A man in the lane gets a hand on it as it passes him often enough to cost
     // the picture about a fifth of a second.
     if (c && c.risk !== undefined) {
@@ -4921,8 +4925,10 @@ function progressionTarget(state) {
 // go once he's on him (or gives up waiting).
 function queueThrow(state, cmd) {
   if (state.throwQueue) return false;
+  const chose = state.solid && state.byId[cmd.id] && readsLanes(state) ? lanePressed(state, state.byId[cmd.id], pickThrow(state, state.byId[cmd.id], 1.2 + SHIFT), cmd.throwType, LANE_HOW) : null;
   if (!(state.rpoRun && rpoHoldsEyes(state, cmd))) setEyes(state, { id: cmd.id });
   state.throwQueue = { ...cmd, t0: state.t };
+  if (chose) state.throwQueue.laneChose = chose;
   if (state.physics === 2 && state.byId[cmd.id]) {
     // On the frame it will leave, so the planned and the real release agree.
     const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
@@ -4960,7 +4966,9 @@ function releaseQueuedThrow(state) {
   // His back foot is down before his body has settled at the top.
   const planted = state.platform === "dropping" && !state.free && !!state.clock && state.t >= state.clock.setAt;
   if (planted) state.platform = "set";
+  if (q.laneChose && q.laneChose.shut) state.laneShut = q.id;
   if (!throwTo(state, { ...q, commandT: q.t0 }) && planted) state.platform = "dropping";
+  if (state.laneShut) delete state.laneShut;
 }
 
 function updateEyes(state, dt) {
