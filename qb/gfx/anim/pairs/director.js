@@ -26,7 +26,10 @@ import { threat, createAnticipation, anticipate, applyEdit } from "./overlay.js"
 import { spanOf, spotSpan, shove } from "./space.js";
 import { createRecording, bodyOf } from "./replay.js";
 import { createWatch } from "./fight/watch.js";
+import { fitted } from "./fight/rep/mate.js";
 import { withTakedown, UNDER } from "./takedown/index.js";
+import { createCover } from "./cover/hold.js";
+import { stepsOf, fillable, createFill } from "./cover/skip.js";
 import { hypot2, hypot4 } from "../../../js/gameday/hypot.js";
 
 // Poses are moved between two uniformly scaled copies of the same world, so
@@ -62,6 +65,7 @@ const FRAME = 0.1;
 // Seconds a director may be behind the whistle and still carry on from
 // what it last saw. Further back, the play was skipped.
 const BEHIND = 0.25;
+const BLOCK_FADE = 0.12; // seconds a replayed block eases in over
 
 // Lays one recorded entry over the pose a man would have.
 export function compose(e, base, out, way = e.way) {
@@ -96,20 +100,20 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
     return way;
   };
   for (const [id, e] of recording.at(t, true, fade * 60)) {
-    const share = e.w, into = fade && e.pose && e.age < fade ? smoother(e.age / fade) : 1;
+    const share = e.w, quick = e.fade && fade ? Math.min(fade, e.fade) : fade, into = quick && e.pose && e.age < quick ? smoother(e.age / quick) : 1;
     e.w *= into;
     let B0 = poseOf && (e.edit || e.w < 0.999) ? poseOf(id, NONE) : null;
     if (e.edit && !B0) continue;
     // Start from what was on him before: a reach, or a block half let go.
     if (B0 && e.over) {
       // It has to be gone by the end of the fade even where the new pose is itself fading out.
-      const u = e.over, left = 1 - smoother((e.age / fade - 0.3) / 0.65);
+      const u = e.over, left = 1 - smoother((e.age / quick - 0.3) / 0.65);
       if (u.edit) { for (const k of ["w", "reach", "dx", "dy"]) u.edit[k] *= left; B0 = applyEdit(blankPose(B0.build), B0, u.edit); }
       else {
         // It keeps turning the way it was turning while it was on top.
         const key = `${id}|under`, held = kept && kept.get(id);
         if (held && u.way && held.track === u.from) kept.set(key, held);
-        B0 = compose({ role: e.role, pose: u.pose, w: left * u.w * smoother(u.age / fade) }, B0, undefined, wayOf(key, u.way));
+        B0 = compose({ role: e.role, pose: u.pose, w: left * u.w * smoother(u.age / quick) }, B0, undefined, wayOf(key, u.way));
       }
     }
     const way = B0 ? wayOf(id, e.way) : e.way;
@@ -132,7 +136,7 @@ export function replayAt(recording, t, poseOf, fade = 0, kept = null) {
   return slots;
 }
 
-export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false, fresh = false, takedown = null } = {}) {
+export function createDirector(approach, { clips, seed = "", scale = 1, clock = false, anticipation = true, extras = true, lines = true, memory = {}, build = buildOf, lone = false, brace = true, between = false, runBlocks = true, sets = false, fresh = false, takedown = null, cover = false } = {}) {
   // `fresh`: every pose `poseOf` gives is the director's to keep.
   const mine = (P) => (fresh ? P : P.clone());
   const rested = new Map();
@@ -221,7 +225,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function around(a, b) {
     const list = [];
     for (const p of everyone()) {
-      if (p === a || p === b || gapOf(p, a) > 3.2 * scale) continue;
+      if (p === a || p === b || gapOf(p, a) > 3.2 * scale || fitted(b, p.id)) continue;
       const P = shown.get(p.id);
       if (P) { list.push({ x: (P.p[1][0] + P.p[4][0]) / 2, y: (P.p[1][1] + P.p[4][1]) / 2, r: 0.4, feet: [P.p[14], P.p[24]], span: spanOf(P), gain: watch && watch.has(p.id) ? watch.gain(p.id) : 1 }); continue; }
       const d = back(p.id), x = p.x / scale + (d ? d[0] : 0), y = p.y / scale + (d ? d[1] : 0), U = s.phase !== "dead" && (gapOf(p, a) < 2.4 * scale || gapOf(p, b) < 2.4 * scale) && under(p.id);
@@ -249,7 +253,7 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     return { now, was, late: prior };
   }
 
-  function start(key, kind, a, b, prox = false) {
+  function start(key, kind, a, b, prox = false, cov = null) {
     const block = kind === "block", two = [a, b], inp = (p) => (block ? man(p) : last.get(p.id) || man(p));
     // After the whistle the renderer may already show its own fall, so
     // tackles start from the pose before it. A man coming out of another
@@ -299,9 +303,12 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const L = lines ? boundsOf(s) : null;
       Object.assign(spec, { bounds: L && { lo: L.lo / scale, hi: L.hi / scale }, avoid: memory.avoid, spot: L ? (s.los + (asPlayed(s.result).yards || 0)) / scale : undefined });
     }
+    if (cov) { o.cover = cov; if (cov.tech) spec.tech = cov.tech; spec.cover = cov.why; }
     o.c = createContact(approach, spec);
     o.pre = pre;
     if (o.c.core.steps) for (const m of o.meta) m.steps = o.c.core.steps;
+    // Recorded from the pose he was seen in, a block needs little easing in.
+    if (covers && block && (has || one)) for (const m of o.meta) m.fade = o.c.core.steps ? BLOCK_FADE * 1.5 : BLOCK_FADE;
     if (o.c.core.clip) { memory.avoid = o.c.core.clip; for (const m of o.meta) m.clip = o.c.core.clip; }
     pairs.set(key, o);
     return o;
@@ -345,6 +352,8 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
     pre(id, P) { const e = live.get(id); if (between && e && !e.was) e.was = P; },
   }) : null;
   let look = null, showing = null;
+  const covers = cover && runBlocks && extras ? createCover() : null;
+  const host = covers && { age: (k) => { const o = pairs.get(k); return o ? o.n * DT : 0; }, skip: (id) => !released(id) || loose.has(id) || (!!look && !look(id)) };
   function stepLoose(id, L) {
     const dur = 0.35, B0 = own(id) || (blind && L.t <= dur ? L.P : null);
     if (!B0 || L.t > dur) { loose.delete(id); live.delete(id); shown.delete(id); return; }
@@ -614,12 +623,14 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       const skip = (id) => !released(id) || loose.has(id) || tick - (rested.get(id) ?? -99) < 12;
       locked.push(...findRunBlocks(s, locked, held, skip));
     }
-    for (const { a, b, run, turn } of locked) {
+    if (covers && !bridge) covers.step(s, locked, host);
+    for (const { a, b, run, turn, cover: cov } of locked) {
       const key = `${a.id}|${b.id}`, o = pairs.get(key);
       now.add(key);
       // `turn`: pass protection that has become a run block.
-      if (!o || o.c.outcome || (turn && !o.c.core.tech)) start(key, "block", a, b, !!run);
-      else o.prox = !!run;
+      if (!o || o.c.outcome || (turn && !o.c.core.tech)) start(key, "block", a, b, !!run, cov || null);
+      else if (cov) o.cover = cov;
+      else { o.prox = !!run; if (o.cover) o.cover = null; }
     }
     if (s.phase === "dead" && !tackled && tick >= due) {
       tackled = true; recording.deadAt = tick * DT;
@@ -649,7 +660,9 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       if (exit && !exit.every(Boolean)) exit = blind ? exit.map((P, i) => P || o.c.poses[i].twin()) : null;
       if (exit && o.c.leaving) o.went = exit.map((P) => P.twin());
       const c = o.c;
-      c.step(man(o.a), man(o.b), exit);
+      const held1 = o.cover && !c.outcome ? covers.spots(o.cover, man(o.a), man(o.b)) : null;
+      if (held1) c.step(held1.A, held1.B, exit);
+      else c.step(man(o.a), man(o.b), exit);
       o.n++;
       if (c.done) { drop(k, o); continue; }
       [o.a, o.b].forEach((p, i) => {
@@ -748,11 +761,29 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
       return out;
     },
     slotsAt(t, poseOf, fade, kept) { return replayAt(recording, t, poseOf, fade, kept); },
+    // Moves every pair over to other objects standing for the same men.
+    swap(to) {
+      for (const o of pairs.values()) { o.a = to(o.a.id) || o.a; o.b = to(o.b.id) || o.b; }
+      if (covers) covers.reset();
+    },
+    // Leaves out the stretch up to the whistle of `state`. What was
+    // recorded stays, and eases away where it stopped.
+    skipTo(state) {
+      for (const o of pairs.values()) o.c.dispose();
+      for (const m of [pairs, last, shown, before, loose, edits, live, rested, spans]) m.clear();
+      if (watch) watch.reset();
+      if (covers) covers.reset();
+      down = null; seized.clear(); bridge = null;
+      tick = Math.max(tick, Math.ceil(state.t / DT - 1e-3) - 1);
+      acc = time = tick * DT;
+      recording.tick(tick);
+    },
     reset() {
       for (const o of pairs.values()) o.c.dispose();
       for (const m of [pairs, last, shown, before, loose, edits, live, frame, rested, spans]) m.clear();
       out = new Map(); slots = new Map(); bodies = new Map();
       if (watch) watch.reset();
+      if (covers) covers.reset();
       down = null; seized.clear();
       tackled = false; due = -1; bridge = null; fall = null; dealt = 0; ahead = 0; tick = -1; acc = 0; time = 0;
       recording.clear();
@@ -860,6 +891,18 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
         // A tape may be played over a copy; fall back on the latest play.
         if (!c && cur && cur.seed === snapSeed(s)) c = cur;
         const P = paced && paced.key === key ? paced : null, mine = !!P && !!f.frame && !!f.frame.pacedFall && s.phase === "dead";
+        if (opts.cover && c && c.state.offense === key && c.scale === scale && !c.kept && !c.pace && !c.skipped && c.state.phase === "dead" && c.state.run && c.state.t - c.dir.time > BEHIND) {
+          c.skipped = true; c.kept = new Map();
+          const fr = stepsOf(c.state, f.tape || (f.frame && f.frame.tape));
+          if (fillable(c.state, fr) && c.dir.time >= c.state.yacStart) { c.fill = createFill(c.state, fr, c.dir.time); c.dir.swap(c.fill.stand); }
+          else c.dir.skipTo(c.state);
+        }
+        if (c && c.fill) {
+          // Ahead of what is shown, and all of it once the end is wanted.
+          const all = s.phase === "dead" || !f.frame;
+          for (let n = 0; !c.fill.done && (all || n < 6 || c.dir.time < t + 0.5); n++) c.dir.update(DT, c.fill.state, null, { t: c.fill.next(), blind: true });
+          if (c.fill.done) { c.fill = null; c.dir.skipTo(c.state); }
+        }
         // Never followed live, or left far behind: begin at the whistle.
         if (mine && (!c || c.state.offense !== key || c.scale !== scale || (!c.kept && !c.pace && P.state.t - c.dir.time > 0.25))) {
           if (c && c.state.offense === key) c.dir.reset();
@@ -887,6 +930,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
       }
       // Back from a replay to a finished play: show it as recorded. If the
       // replay had frozen it early, the bodies stay where they came down.
+      if (c && c.fill) { while (!c.fill.done) c.dir.update(DT, c.fill.state, null, { t: c.fill.next(), blind: true }); c.fill = null; c.dir.skipTo(c.state); }
       if (c && c.scale === scale && (c.done || t < c.dir.time - 0.05)) { if (c.pace) carry(c, t + 4 * DT, 1e9); finish(c); if (c.unseen) return none(); hist = []; lastT = null; return give(c.dir.slotsAt(t, read)); }
       if (!c || c.scale !== scale) {
         if (c) c.dir.reset();
@@ -918,7 +962,7 @@ function session(approach, { fade = 0, onTime = false, ...opts } = {}) {
         if (who) for (const p of who.side === "D" ? [who, ...s.offense] : [who, ...s.defense]) if (!h.has(p.id) && gapOf(p, who) <= 4 * scale) note(p.id);
         // And blockers about to meet a man.
         if (s.phase !== "dead") for (const o of s.offense) {
-          if (h.has(o.id) || !(o.block || o.screenBlock || (opts.runBlocks !== false && runPlay(s) && /^(OL|TE|FB)$/.test(o.pos))) || (slots.has(o.id) && !slots.get(o.id).edit)) continue;
+          if (h.has(o.id) || !(o.block || o.screenBlock || (opts.runBlocks !== false && (runPlay(s) || (opts.cover && s.phase === "yac" && o.pos === "OL")) && /^(OL|TE|FB)$/.test(o.pos))) || (slots.has(o.id) && !slots.get(o.id).edit)) continue;
           for (const d of s.defense) if (gapOf(o, d) < 2.6 * scale && !slots.has(d.id)) { if (!h.has(o.id)) note(o.id); if (!h.has(d.id)) note(d.id); }
         }
         hist = [h, hist[0]]; gap = lastT === null ? DT : t - lastT;

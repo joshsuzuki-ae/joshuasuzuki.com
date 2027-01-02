@@ -1,11 +1,12 @@
 // Who blocks whom on a run. Nothing here writes to simulation state.
 import { hypot2 } from "../../../../js/gameday/hypot.js";
-import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, tracked, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime, fitOf, lateOf, carried } from "./read.js";
+import { LINERS, FRONT, blocksOf, under, recorded, runRecord, detailed, tracked, recordOf, calledRun, tackling, firstOn, carrierOf, tackleAt, meshTime, fitOf, lateOf, carried, thrownOn } from "./read.js";
 
 // Whether blockers may be paired here: on a handed-off run, before the
 // handoff of a called one, and wherever the simulation records run blocks.
 export function runPlay(s) {
   if (!s || !s.byId) return false;
+  if (thrownOn(s)) return true;
   if (s.phase === "yac") return (!!s.run && !!s.byId[s.carrier]) || recorded(s);
   if (s.phase !== "live" && s.phase !== "air") return false;
   return (s.phase === "live" && calledRun(s)) || recorded(s);

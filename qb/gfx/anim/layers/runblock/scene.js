@@ -3,6 +3,8 @@
 // simulation state, and nobody outside F.items is looked at.
 import { LINERS, FRONT, blocksOf, under, runRecord, recorded, detailed, runBlocking, exchanging, calledRun, callOf, meshTime, firstOn, partnerOf, tackling, tackleAt, fitOf, jobOf, mateOf, tracked, selling, fromBack, lastOf, sinceOf, cameOff, optionOf, keepsIt, lateOf, readMan } from "../../pairs/runblock/read.js";
 import { meshOf } from "../../sim-read.js";
+import { coverOf, coverScene, covers, chip, convoyFoe } from "./cover.js";
+import { firesOut } from "../../pairs/cover/read.js";
 
 export const NONE = "", FIRE = "fire", ZONE = "zone", DOWN = "down", PULL = "pull", CLIMB = "climb", DOUBLE = "double", STALK = "stalk", CONVOY = "convoy", EASE = "ease";
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
@@ -15,10 +17,11 @@ export const createScene = () => ({
   t: 0, late: 0, opt: "", keeps: false, read: null, mesh: 0.7, los: 0, bx: 26.65, call: { type: "", scheme: "inside", side: 1 },
   foes: [], mates: [], byId: new Map(), held: new Map(), mine: new Map(), doubles: new Map(),
   car: null, cx: 0, cy: 0, cvx: 0, cvy: 0, seen: false, back: null,
+  loose: "", cover: false, out: false, k: 1, taken: new Map(),
 });
 
 // What one blocker is about.
-export const createRead = () => ({ mode: NONE, kind: "", foe: null, mate: null, eye: null, d: 9, soon: 9, since: 0, way: 1, spare: false, gone: 0, sure: false, idle: false, left: null, firm: 1 });
+export const createRead = () => ({ mode: NONE, kind: "", foe: null, mate: null, eye: null, d: 9, soon: 9, since: 0, way: 1, spare: false, gone: 0, sure: false, idle: false, left: null, firm: 1, chip: 0, brush: 0, loose: false });
 
 const homeX = (p) => (p.home && Number.isFinite(p.home.x) ? p.home.x : p.x);
 const homeY = (p) => (p.home && Number.isFinite(p.home.y) ? p.home.y : p.y);
@@ -29,8 +32,11 @@ const blocks = (p) => !!p.block || !!(p.route && (p.route.block || p.route.stalk
 // Whether `p` is a man who may be run blocking on this snap.
 export function blocker(W, p) {
   if (p.side !== "O" || p.pos === "QB" || p.id === W.back || p.id === W.s.carrier) return false;
+  if (W.loose && covers(W, p)) return true;
   const r = W.mine.get(p.id);
   if (r && r.kind !== "run") return true;
+  // On a line that fires out for an RPO only the line blocks before the throw is caught.
+  if (W.out && !r && p.pos !== "OL" && !W.fit && !(p.block && p.status === "blocking")) return false;
   if (!W.runs || p.screenBlock) return false;
   if (p.routeKey === "mesh") return false;
   // The man a shovel is meant for blocks too once the ball is given.
@@ -51,7 +57,8 @@ export function readScene(W, F) {
   W.runs = runBlocking(s) || (ph === "yac" && !!s.run && W.called);
   W.kept = recorded(s);
   W.fit = W.runs ? fitOf(s) : null;
-  if (!W.runs && !W.kept) return false;
+  W.out = firesOut(s); W.loose = W.out ? "" : coverOf(s); W.k = F.scale || 1;
+  if (!W.runs && !W.kept && !W.loose) return false;
   W.t = s.t || 0; W.tape = !!F.tape || !!s.tape; W.given = ph === "yac";
   callOf(s, W.call);
   W.mesh = meshTime(s);
@@ -88,7 +95,9 @@ export function readScene(W, F) {
     W.mine.set(r.by, r); any = true;
     if (!W.held.has(r.on)) { const f = firstOn(s, r.on, W.t); if (f) W.held.set(r.on, f.by); }
   }
-  if (!W.runs && !any) return false;
+  if (!W.runs && !any && !W.loose) return false;
+  if (W.out && !s.run) { W.opt = "rpo"; W.read = W.given ? null : s.conflictId ?? null; }
+  coverScene(W, F);
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = it.p;
     if (p.side !== "O" || !LINERS[p.pos] || down(it) || p.id === W.back) continue;
@@ -199,7 +208,21 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
   const p = it.p, s = W.s, r = W.mine.get(p.id) || null, kind = (R.kind = r ? r.kind : "");
   const C = W.call, v = hyp(vx, vy), wide = p.pos === "WR" || (!LINERS[p.pos] && p.pos !== "RB");
   R.foe = R.mate = R.eye = null; R.mode = NONE; R.d = R.soon = 9; R.since = r ? W.t - r.t0 : W.t; R.way = C.side; R.gone = 0;
-  R.spare = !wide && spare(W, it); R.sure = R.idle = false; R.left = null; R.firm = 1;
+  R.spare = !wide && spare(W, it); R.sure = R.idle = false; R.left = null; R.firm = 1; R.chip = R.brush = 0; R.loose = false;
+  if (W.loose && covers(W, p)) {
+    R.loose = true; R.mode = CONVOY;
+    const f = (r && r.on != null && W.byId.get(r.on)) || convoyFoe(W, it, vx, vy, was);
+    if (f) { R.d = gap(it, f); R.soon = Math.min(R.d, hyp(f.x - it.x + (vxOf(f) - vx) * 0.35, f.y - it.y + (vyOf(f) - vy) * 0.35)); }
+    R.foe = f;
+    if (!r) chip(W, R, it, vx, vy, was);
+    if (W.given && W.seen && !R.chip) {
+      const far = hyp(W.cx - it.x, W.cy - it.y), since = W.t - (Number.isFinite(s.yacStart) ? s.yacStart : W.t);
+      R.gone = Math.max(sat((far - 14) / 8), sat((W.cy - it.y - 6) / 6)) * sat((since - 0.8) / 1);
+      if (W.over) R.gone = Math.max(R.gone, 0.7);
+      if (R.gone > 0.85) R.mode = EASE;
+    }
+    return R;
+  }
   let f = r && r.on != null ? W.byId.get(r.on) || null : null;
   if (f && down(f)) f = null;
   const g0 = f ? gap(it, f) : 99;
@@ -290,6 +313,7 @@ export function readBlocker(W, R, it, vx, vy, was, mode0) {
     R.gone = gone;
     if (gone > 0.85 && (!f || R.d > 2.5)) R.mode = EASE;
   }
+  if (W.cover && !r) { chip(W, R, it, vx, vy, was); if (R.chip) R.gone *= 1 - R.chip; }
   return R;
 }
 
@@ -318,7 +342,7 @@ function unplanned(W, R, it, vx, vy, was, mode0, wide) {
     return pick(W, it, vx, vy, 11, was, true);
   }
   const L = W.kept ? lastOf(s, p.id, W.t) : null;
-  if (W.opt !== "option") {
+  if (W.opt !== "option" && !W.out) {
     // On a shovel the line sets as in protection until the exchange.
     if (L) return after(W, R, null, L, it, vx, vy, was, mode0);
     R.mode = schemeMode(C); R.sure = false;
@@ -326,6 +350,8 @@ function unplanned(W, R, it, vx, vy, was, mode0, wide) {
   }
   const f = L ? null : assigned(W, it, was);
   if (f) { R.mode = schemeMode(C); return f; }
+  // After the throw on an RPO he stays square and looks for work.
+  if (W.out && W.s.phase !== "live") { R.mode = FIRE; return pick(W, it, vx, vy, 6, was, false); }
   // A spare lineman on a zone read steps with the run and climbs.
   if (L) { R.since = W.t - L.t1; R.left = L.on; }
   R.mode = W.t < 0.45 ? schemeMode(C) : CLIMB;

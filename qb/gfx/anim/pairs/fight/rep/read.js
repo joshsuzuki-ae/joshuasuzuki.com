@@ -3,6 +3,7 @@
 // itself.
 import { blockAt, replayed, meshOf, tackleAt, measured } from "../../../sim-read.js";
 import { hash } from "../../math.js";
+import { screenRep, firesOut } from "../../cover/read.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { freedState, showShed } from "../../../../../js/gameday/motion.js";
 import { runStep } from "../../../../../js/sim/route-run.js";
@@ -31,8 +32,9 @@ function recordOf(s, a, b) {
 
 // A called screen, or a man who has turned to block for one. Where the
 // screen is only an option the line stays in and protects.
-function screening(s, a) {
+function screening(s, a, b) {
   const sb = a.screenBlock;
+  if (screenRep(s, a, b)) return false;
   if (sb && (sb.engaged || !Number.isFinite(sb.from) || s.t >= sb.from)) return true;
   if (s.screen) return !s.screen.option;
   return s.dropKey === "screenDrift" || (!!s.playDef && s.playDef.family === "screen");
@@ -46,7 +48,7 @@ export function isPassRep(spec) {
   if (!spec.sim) return true;
   const s = stateOf(spec), { a, b } = spec.sim;
   if (!s || !a || !b) return true;
-  if (!b.rush || screening(s, a)) return false;
+  if (!b.rush || screening(s, a, b) || firesOut(s)) return false;
   const d = s.drop, mesh = meshOf(s);
   if (s.run || (d && (d.run || d.option || d.shovel)) || (mesh && (mesh.kind === "handoff" || mesh.kind === "option"))) return false;
   const rec = recordOf(s, a, b), kind = rec && rec.kind;
