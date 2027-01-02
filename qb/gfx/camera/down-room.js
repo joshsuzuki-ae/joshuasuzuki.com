@@ -3,6 +3,7 @@
 // short of the lowered view and drift aside from its middle, so that they
 // are seen standing over him and don't run through the lens. Whoever made
 // the hit is kept off the lens too, nearer.
+import { easePush } from "./down-fit.js";
 
 // Yards over the ground from the lens to a bystander's chest, and to the
 // tackler's; `soft` the band it eases in over; `most` the furthest anyone
@@ -31,8 +32,8 @@ export function createDownRoom() {
     drop() { held.clear(); },
     holds: (id) => held.has(id),
     // [x, y] to move this man by, or null. `from` is how far he was
-    // already moved when the fall began.
-    push(id, J, plan, dt, k, fresh, from) {
+    // already moved when the fall began. `ease`: gathered and shed smoothly.
+    push(id, J, plan, dt, k, fresh, from, ease = false) {
       let H = held.get(id);
       const cx = (J.chest[0] + J.head[0]) / 2 - plan.x, cy = (J.chest[1] + J.head[1]) / 2 - plan.y;
       const d = Math.hypot(cx, cy) / k;
@@ -58,6 +59,10 @@ export function createDownRoom() {
         gx = ax * s; gy = ay * s;
       }
       if (fresh) { H.x = gx; H.y = gy; }
+      else if (ease) {
+        const grows = Math.hypot(gx, gy) >= Math.hypot(H.x, H.y);
+        easePush(H, gx, gy, grows ? DOWN_ROOM.out * (hit ? 1.5 : 1) : DOWN_ROOM.back, dt, hit, grows);
+      }
       else {
         const ex = gx - H.x, ey = gy - H.y, e = Math.hypot(ex, ey);
         const top = (Math.hypot(gx, gy) >= Math.hypot(H.x, H.y) ? DOWN_ROOM.out * (hit ? 1.5 : 1) : DOWN_ROOM.back) * dt;
