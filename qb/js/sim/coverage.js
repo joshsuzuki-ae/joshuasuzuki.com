@@ -8,6 +8,7 @@ import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepSt
 import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 import { isDrag, dropback } from "./cover-move.js";
+import { spotIs, hipSide, spareZone, JOB } from "./cover-space.js";
 
 const EDGE_PAD = 0.6;
 const EDGE_FLOOR = 0.35;
@@ -95,7 +96,7 @@ const TRAIL_FLOOR = 1.2; // yards past the line a trail man holds until his man 
 
 function manCover(state, d, dt, a = d.ai.assign) {
   const r = state.byId[a.targetId];
-  if (!r) return zoneCover(state, d, dt, state.zones.hookMid);
+  if (!r) return zoneCover(state, d, dt, spareZone(state, d));
   const los = state.los;
   const qb = state.qb;
   // Scramble drill: man defenders stay with their man but peel toward the QB
@@ -136,7 +137,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
         const rob = blockDropHelp(state, d, dt);
         if (rob) return;
       }
-      return zoneCover(state, d, dt, state.zones.hookMid, true);
+      return zoneCover(state, d, dt, spareZone(state, d), true);
     }
     if (d.ai.paBite && state.t < d.ai.addOnAt) {
       d.faceTarget = { x: qb.x, y: qb.y };
@@ -152,6 +153,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
     if (!squareStep(state, d, r, dt)) manStep(state, d, r, dt, !!a.trail);
     return;
   }
+  if (state.solid) spotIs(state, d, a === d.ai.assign ? JOB.man : JOB.help, r);
   const seen = delayedState(r, state.t, d.ai.react);
   const insideSign = r.x < state.ballX ? 1 : -1;
   const settled = r.status === "settled" || !!(r.route && r.route.sideline && r.route.sideline.phase === "back");
@@ -263,6 +265,7 @@ function cutCrosser(state, d, dt) {
       r.held = CONTACT_SPEED;
     } else if ((d.x - r.x) * Math.sign(r.vx) > 0) {
       // Leverage: into the crosser's path, square to him.
+      if (state.solid) spotIs(state, d, JOB.cut, r);
       d.faceTarget = { x: r.x, y: r.y };
       steer(d, r.x + r.vx * 0.25, r.y + r.vy * 0.25, dt, { arrive: false });
       return true;
@@ -877,6 +880,7 @@ function deepOver(state, d, dt, z, r) {
 function underTrail(state, d, dt, r, trail = true) {
   const los = state.los;
   d.faceTarget = { x: state.qb.x, y: state.qb.y };
+  if (state.solid) spotIs(state, d, JOB.help, r);
   if (r.route && r.route.check && r.y < los + 3) {
     steer(d, clamp(r.x, 4, FIELD_W - 4), Math.max(los + 5.5, r.y + 3.5), dt, { speedFrac: 0.85 });
     return;
@@ -964,6 +968,7 @@ function nobodyInFront(state, d) {
   return near;
 }
 function sinkUnder(state, d, dt, r) {
+  if (state.solid) spotIs(state, d, JOB.zone, r);
   // His leverage is taken once, inside the man, and kept.
   if (!d.ai.sink || d.ai.sink.id !== r.id) d.ai.sink = { id: r.id, inside: r.x < state.ballX ? 0.8 : -0.8 };
   const pr = project(r, 0.35);
@@ -1059,6 +1064,7 @@ function squeezeCross(state, d, dt, z) {
     if (!target || r.y > target.y) target = r;
   }
   if (!target) return false;
+  if (state.solid) spotIs(state, d, JOB.zone, target);
   const pr = project(target, 0.65);
   const lo = matchLike ? (side < 0 ? 1.5 : state.ballX + 4) : Math.max(1.5, z.x0);
   const hi = matchLike ? (side < 0 ? state.ballX - 4 : FIELD_W - 1.5) : Math.min(FIELD_W - 1.5, z.x1);
@@ -1074,6 +1080,7 @@ const UNDER_LANE_DEEP = 1.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
 const UNDER_LEAD_MAX = 1.0;
 function sitUnder(state, d, dt, r, lead = UNDER_LEAD, xBounds = null) {
+  if (state.solid) spotIs(state, d, JOB.zone, r);
   const qb = state.qb;
   const effLead = Math.min(lead, UNDER_LEAD_MAX);
   const pr = project(r, effLead);
@@ -1314,6 +1321,7 @@ function checkPlan(state, plan, men) {
 }
 
 function overCheck(state, d, dt, r) {
+  if (state.solid) spotIs(state, d, JOB.zone, r);
   const K = COVER.check;
   const pr = project(r, K.lead);
   const tx = clamp(pr.x, 3, FIELD_W - 3);
@@ -1429,6 +1437,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
     if (legs && m && !z.flat && !z.robber && dragging(state, m) && dropback(state)) {
       const X = COVER.cross;
       const pr = project(m, X.lead);
+      if (state.solid) spotIs(state, d, JOB.zone, m);
       d.faceTarget = { x: qb.x, y: qb.y };
       // Ahead of him he waits in his path.
       let x = pr.x;
@@ -1448,6 +1457,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
       best = quarterInsideRead(state, d, z) || best;
       if (d.ai.jump) {
         const pr = project(d.ai.jump, 0.4);
+        if (state.solid) spotIs(state, d, JOB.bite, d.ai.jump);
         d.faceTarget = { x: qb.x, y: qb.y };
         steer(d, pr.x, pr.y + 1, dt, { arrive: false });
         return;
@@ -1462,6 +1472,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
         if (two && two.y - los < 6 && Math.abs(two.vx) > 3 && Math.sign(two.vx) === side && state.t < 1.8 + (state.physics === 2 ? SHIFT : 0)) {
           d.faceTarget = { x: qb.x, y: qb.y };
           const pr = project(two, 0.3);
+          if (state.solid) spotIs(state, d, JOB.zone, two);
           steer(d, pr.x, pr.y, dt, { arrive: false });
           return;
         }
@@ -1494,6 +1505,7 @@ function zoneCover(state, d, dt, z, noHelp = false) {
     tx = clamp(tx, Math.max(0.8, z.x0 - 1), Math.min(FIELD_W - 0.8, z.x1 + 1));
   } else {
     d.faceTarget = { x: qb.x, y: qb.y };
+    if (best && state.solid) spotIs(state, d, JOB.zone, best);
     if (best && legs && !z.robber && climbs(best) && !(d.down > 0) && !(z.flat && best.y - los < 9) && !(kept && (z.flat || z.flatCurl))) {
       const U = COVER.under;
       const p = ahead(state, best, U.lead, U.see);
@@ -1505,7 +1517,8 @@ function zoneCover(state, d, dt, z, noHelp = false) {
         return;
       }
       if (p.vy > 2.5 && Math.abs(p.vx) < p.vy * 1.1) {
-        const x = clamp(p.x + (best.x < state.ballX ? U.hip : -U.hip), Math.max(0.8, z.x0 - 2.5), Math.min(FIELD_W - 0.8, z.x1 + 2.5));
+        const hip = state.solid ? hipSide(state, d, best, best.x < state.ballX ? 1 : -1) : best.x < state.ballX ? 1 : -1;
+        const x = clamp(p.x + hip * U.hip, Math.max(0.8, z.x0 - 2.5), Math.min(FIELD_W - 0.8, z.x1 + 2.5));
         // One man carries him; a second sinks under him.
         if (!z.flat && !state.zoneMatch.has(d.id) && [...state.zoneMatch].some(([id, r]) => r === best && !state.zones[state.byId[id].ai.assign.zone].flat)) {
           steer(d, x, clamp(best.y - 2, land.y - U.hold, los + z.d1), dt, { speedFrac: 0.85 });
