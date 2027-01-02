@@ -42,25 +42,25 @@ const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squat
 // coverage, the verb fit where he was when the ball got there (within ON_HIM
 // of the man it put him on, and not of the other) at least 85% of the time.
 // <holds>
-// Held up: Stick "sits" 245 of 265, Stick "widens" 536 of 549, Slant-Flat
-// "sinks" 452 of 464, Smash "squats" 98 of 98, Curl-Flat "widens" 138 of
-// 138, Dagger-Stick "sits" 97 of 97. Kept, on the bar: Slant-Flat "widens"
-// 358 of 422. Did not: Smash "bails" 99 of 142.
+// Held up: Stick "sits" 245 of 265, Stick "widens" 535 of 547, Slant-Flat
+// "sinks" 928 of 953, Smash "squats" 106 of 106, Curl-Flat "widens" 138 of
+// 138, Dagger-Stick "sits" 95 of 95. Did not: Slant-Flat "widens" 673 of
+// 812, Smash "bails" 100 of 144.
 // </holds>
 // A verb with too few throws to count is not in it.
-export const HOLDS = { stick: ["sits", "widens"], slantFlat: ["sinks", "widens"], smash: ["squats"], curlFlat: ["widens"], daggerStick: ["sits"] };
+export const HOLDS = { stick: ["sits", "widens"], slantFlat: ["sinks"], smash: ["squats"], curlFlat: ["widens"], daggerStick: ["sits"] };
 // An earlier move he came off ("at 1.57 s, then came off it") can't be
 // checked at the catch at all: kept for the concepts whose every verb
 // holds up.
-export const CAME_OFF = { stick: ["sits", "widens"], slantFlat: ["sinks", "widens"], daggerStick: ["sits"] };
+export const CAME_OFF = { stick: ["sits", "widens"], daggerStick: ["sits"] };
 const holds = (table, concept, move) => !!table[concept] && table[concept].includes(move);
 
 // A post safety this late to a ball thrown to the post, as the ball leaves,
 // has left it.
 // <gone>
-// Measured on 296 such throws: nine in ten where he was at the post at the
-// catch were 0.38 s late or less, and half of those where he was off it
-// 1.75 s or more. The line fits 241 of them.
+// Measured on 302 such throws: nine in ten where he was at the post at the
+// catch were 0.48 s late or less, and half of those where he was off it
+// 1.75 s or more. The line fits 245 of them.
 // </gone>
 const GONE = 0.6;
 // Within this of the man thrown to when the ball got there, he was on him.
