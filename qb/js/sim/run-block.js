@@ -1190,7 +1190,25 @@ function chase(state, fit, d, q, dt, run) {
 // carrier, the quarterback and the man making the tackle give none.
 const BODIES = [];
 const FIX = [];
-const MEET = { x: 0, y: 0, hard: false };
+const MEET = { x: 0.5, y: 0.5, hard: false };
+// Where each body stands and how it moves, for one pass of apart().
+let PX = new Float64Array(32), PY = new Float64Array(32), PVX = new Float64Array(32), PVY = new Float64Array(32);
+
+// Whether parting() is sure to find nothing for any room whose square is under `room2` and
+// any look up to `look`.
+function unmet(rx, ry, vx, vy, room2, look) {
+  if (!(rx * rx + ry * ry > room2)) return false;
+  const vv = vx * vx + vy * vy;
+  if (vv > 1) {
+    const tc = -(rx * vx + ry * vy) / vv;
+    if (tc > 0 && tc < look) {
+      const mx = rx + vx * tc;
+      const my = ry + vy * tc;
+      return mx * mx + my * my > room2;
+    }
+  }
+  return true;
+}
 
 // The change in b's velocity relative to a that keeps them `room` apart.
 function parting(a, b, room, look, most, tie) {
@@ -1203,7 +1221,6 @@ function parting(a, b, room, look, most, tie) {
   const vx = b.vx - a.vx;
   const vy = b.vy - a.vy;
   const vv = vx * vx + vy * vy;
-  const g = hypot(rx, ry);
   const tc = vv > 1 ? -(rx * vx + ry * vy) / vv : -1;
   if (tc > 0 && tc < look) {
     const mx = rx + vx * tc;
@@ -1220,6 +1237,7 @@ function parting(a, b, room, look, most, tie) {
       if (tc < 0.25) MEET.hard = true;
     }
   }
+  const g = rx * rx + ry * ry > room * room * 1.0001 + 1e-9 ? room : hypot(rx, ry);
   if (g < room) {
     const nx = g > 0.03 ? rx / g : tie;
     const ny = g > 0.03 ? ry / g : 0;
@@ -1238,9 +1256,10 @@ function parting(a, b, room, look, most, tie) {
 // steering, which goes on underneath as if it weren't there.
 function before(state, fit) {
   const nb = fit.men.length;
-  BODIES.length = nb + fit.foes.length;
-  for (let i = 0; i < BODIES.length; i++) {
-    const B = BODIES[i] || (BODIES[i] = { p: null, r: null, w: 1, lead: -1, held: false, lim: 0, vx: 0, vy: 0 });
+  const n = nb + fit.foes.length;
+  if (BODIES.length !== n) BODIES.length = n;
+  for (let i = 0; i < n; i++) {
+    const B = BODIES[i] || (BODIES[i] = { p: null, r: null, w: 0.5, lead: -1, held: false, lim: 0.5, vx: 0.5, vy: 0.5 });
     const r = (B.r = i < nb ? fit.men[i] : fit.foes[i - nb]);
     const p = (B.p = state.byId[r.id]);
     if (r.sx === undefined) r.sx = r.sy = 0;
@@ -1259,6 +1278,12 @@ function apart(state, fit, dt, run) {
   const A = RUNBLOCK.apart;
   const nb = fit.men.length;
   const n = BODIES.length;
+  if (PX.length < n) {
+    PX = new Float64Array(n * 2);
+    PY = new Float64Array(n * 2);
+    PVX = new Float64Array(n * 2);
+    PVY = new Float64Array(n * 2);
+  }
   for (let i = 0; i < n; i++) {
     const B = BODIES[i];
     const p = B.p;
@@ -1287,18 +1312,32 @@ function apart(state, fit, dt, run) {
       B.p.vy += B.r.sy;
       B.r.sx = B.r.sy = 0;
     }
+    PX[i] = B.p.x;
+    PY[i] = B.p.y;
+    PVX[i] = B.p.vx;
+    PVY[i] = B.p.vy;
   }
   const reach = A.gap + 10 * A.lookRb;
+  // The most room and the longest look any pair below can have.
+  const widest = Math.max(A.gap, 0.6, PICK.spread, run && run.gap ? run.gap : 0) + 0.15;
+  const wide2 = widest * widest * 1.0001 + 1e-9;
+  const longest = Math.max(A.look, A.lookRb);
   for (let i = 0; i < n; i++) {
     const I = BODIES[i];
     const a = I.p;
+    const ax = PX[i];
+    const ay = PY[i];
+    const avx = PVX[i];
+    const avy = PVY[i];
     for (let j = i + 1; j < n; j++) {
+      const dx = PX[j] - ax;
+      if (dx > reach || dx < -reach) continue;
+      const dy = PY[j] - ay;
+      if (dy > reach || dy < -reach) continue;
+      if (unmet(dx, dy, PVX[j] - avx, PVY[j] - avy, wide2, longest)) continue;
       const J = BODIES[j];
-      const b = J.p;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
       if (I.lead === J.lead || I.w + J.w === 0) continue;
+      const b = J.p;
       let room = A.gap;
       if (i < nb && j >= nb) {
         const m = fit.men[i];
@@ -1338,6 +1377,7 @@ function apart(state, fit, dt, run) {
       if (!c && run && run.room && !(room = run.room(a, I.held, isFoe, room))) continue;
       const far = room + 10 * A.lookRb;
       if (Math.abs(a.x - o.x) > far || Math.abs(a.y - o.y) > far) continue;
+      if (unmet(a.x - o.x, a.y - o.y, a.vx - o.vx, a.vy - o.vy, room * room * 1.0001 + 1e-9, A.lookRb)) continue;
       const tie = (a.x - o.x) * o.vy - (a.y - o.y) * o.vx >= 0 ? -1 : 1;
       if (!parting(o, a, room, A.lookRb, A.mostRb, tie)) continue;
       shift(i, MEET.x, MEET.y, (MEET.hard ? A.hardRb : A.acc) * dt);
