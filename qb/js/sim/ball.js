@@ -776,7 +776,7 @@ export function resolveCatch(state, rng, odds = null) {
 // resolveCatch on the measured model. The miss is read partly off the aim
 // (meetSpot), and a defender on the ball beside the receiver can still take it.
 // `odds` ({ edge, room, roomFull, roomOut }, catch-body.js) scales what a
-// defender takes and has the result name the man who contests it. `room` is
+// defender takes and is given `near`, the man who contests it. `room` is
 // yards taken off his distance for picks alone: bodies now keep him that far
 // off a ball the receiver is on, where he used to stand in it. All of it
 // comes off inside `roomFull` yards and none past `roomOut`.
@@ -834,7 +834,7 @@ function measuredCatch(state, rng, info, odds = null) {
   const span = mix(C.contest, C.deepContest);
   const pickAt = mix(C.pickAt, C.deepPickAt);
   const contested = !!near && de < span;
-  if (odds && near) info.near = near;
+  if (odds && near) odds.near = near;
   if (contested) {
     const floor = C.floor + (C.deepFloor - C.floor) * deep;
     p *= floor + (1 - floor) * clamp(de / span, 0, 1);

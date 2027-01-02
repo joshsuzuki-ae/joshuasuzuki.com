@@ -12,7 +12,7 @@ import { copySnap } from "../qb/js/sim/oracle-replay.js";
 import { markStudied } from "../qb/js/sim/unseen.js";
 import { bulkOf, gapOf } from "../qb/js/sim/solid-read.js";
 import { CATCH_BODY, contestRoom, closeContest, arriveCatch, savedPick } from "../qb/js/sim/catch-body.js";
-import { CATCH_RULES, catchRule, catchStep } from "../qb/js/sim/solid-catch.js";
+import { CATCH_RULES, catchRule } from "../qb/js/sim/solid-catch.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
 import { resolveCatch } from "../qb/js/sim/ball.js";
 
@@ -146,11 +146,13 @@ function contest() {
 test("a snap copied mid-contest, or studied unseen, ends the same", () => {
   const s = contest();
   assert.deepEqual(plain(s.ball.meet), s.ball.meet);
+  assert.ok(s.ball.meet.runs.length <= CATCH_BODY.most, "only a few defenders' runs are kept");
   const a = copySnap(s);
   const b = copySnap(s);
   markStudied(b, 30);
   const end = (q) => {
     fly(q);
+    assert.equal(q.ball.meet.runs, null);
     return [q.catchInfo.kind, q.catchInfo.why, q.catchInfo.def && q.catchInfo.def.id, q.byId[q.ball.targetId].x];
   };
   const was = end(s);
@@ -195,7 +197,6 @@ test("the pair at the catch may hand fight; a third man goes round", () => {
   const M = s.ball.meet;
   const r = s.byId[M.rec];
   const d = s.byId[M.def];
-  catchStep(s, 1 / 60, "play");
   const out = createPair();
   assert.ok(catchRule(s, r, d, "play", out));
   assert.ok(out.gap < gapOf(r, d) && out.gap > 0.45);
