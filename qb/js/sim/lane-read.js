@@ -9,7 +9,7 @@ import { clamp } from "./geom.js";
 import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
 import { solveArc, throwFeel, feelZ } from "./ball.js";
-import { laneRisk } from "./ball-body.js";
+import { laneRisk, flightOn } from "./ball-body.js";
 import { contestRoom } from "./catch-body.js";
 import { raceTo, roomAt, reactOf, lateFor, readLanesWith, inLane } from "./ball-read.js";
 
@@ -63,7 +63,7 @@ const KINDS = ["bullet", "touch", "lob"];
 const FIXED = new Set(["bubble", "screen", "tunnel", "shovel"]);
 const CLEAR = { risk: 0, pick: 0, by: null, t: 0, x: 0, y: 0, z: 0 };
 
-export const readsLanes = (state) => LANE_READ.on && state.solid === 1 && state.phase === "live" && !!state.qb && !!state.defense;
+export const readsLanes = (state) => LANE_READ.on && flightOn(state) && state.phase === "live" && !!state.qb && !!state.defense;
 
 // ------------------------------------------------------------ the scale
 

@@ -236,7 +236,7 @@ export function raceTo(state, C, T, id = null, type = "bullet") {
 }
 
 // On solid bodies the lane is read off the real flight (lane-read.js sets
-// this once, as it loads): rushers and teammates count too.
+// this once, as it loads): rushers count too.
 let solidLane = null;
 export const readLanesWith = (fn) => (solidLane = fn);
 
