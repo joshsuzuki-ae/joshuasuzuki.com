@@ -104,16 +104,16 @@ export function driveRhythm(make, R, job) {
     const hold = M.hold || 0.04;
     const b = pulse(u, M.at ? 0.09 : 0.06, hold, 0.26);
     const load = M.at ? Math.sin(Math.PI * sat(t / (M.at + 0.04))) : 0;
-    // The rep answers every shove; he gives to it only once the rusher has the exchange.
-    const back = clamp(Math.max(pulse(since - backAt, 0.08, 0.16, 0.24) * backK, clamp(push, 0, 1) * (D.ex.lead < 0 ? 1 : 0.15)), 0, 1);
+    // The rep answers every shove; he gives to it most while the rusher has the exchange.
+    const back = clamp(Math.max(pulse(since - backAt, 0.08, 0.16, 0.24) * backK, clamp(push, 0, 1) * (D.ex.lead < 0 ? 1 : 0.5)), 0, 1);
     const k = amp * calm * 0.85, net = b * k, ld = load * k, bk = back * calm;
     const p = D.push * calm, l = D.lev * calm, st = D.strain * calm;
     const s = D.side * sideOf(job()) * calm;
     o.next = u < 0 ? -u : Math.max(0, len - t) + 0.1;
     o.beat = brace ? 0 : sat(b * calm); o.load = load * k; o.back = bk;
-    o.into = M.into * net - 0.05 * ld - 0.05 * bk + 0.03 * p - 0.03 * calm;
+    o.into = M.into * net - 0.05 * ld - 0.05 * bk + 0.04 * p + 0.01 * calm;
     o.round = (M.round * sg * (net - 0.5 * ld) - 0.04 * sg * bk) * DRIVE.straight + 0.04 * s;
-    o.pitch = M.pitch * net - 0.1 * ld - 0.2 * bk + 0.08 * p - 0.08 * calm;
+    o.pitch = M.pitch * net - 0.1 * ld - 0.2 * bk + 0.12 * p - 0.04 * calm;
     o.rise = M.rise * net - 0.05 * ld + 0.04 * bk - 0.025 * l;
     o.roll = M.roll * sg * (net - 0.6 * ld) - 0.1 * sg * bk + 0.08 * s;
     o.twist = 0.8 * M.twist * sg * (net - 0.6 * ld) - 0.15 * sg * bk + 0.1 * s;

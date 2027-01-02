@@ -137,6 +137,8 @@ export function driveExchange(spec, lev, make, name, R, o = {}) {
       if (ex.by > 0) { X.hands[0].kind = ex.n % 2 ? "punch" : "wrench"; X.hands[1].kind = "ride"; }
       else { X.hands[0].kind = "hold"; X.hands[1].kind = ex.kind === "swim" ? "swim" : ex.n % 2 ? "punch" : "slide"; }
     }
+    // Out in space the blocker stays over his feet whoever drives.
+    if (name === "stalk") goal[A] = Math.max(goal[A], 0) + 0.06 * k;
     if (two) {
       // Doubled, he stays in over his feet with a hand free for the second man.
       goal[B] = clamp(goal[B] + 0.06 * k, 0, 0.2 * k); goal[B + 1] = Math.max(goal[B + 1], 2 * k);

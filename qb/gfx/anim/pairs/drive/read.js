@@ -37,7 +37,7 @@ export const DRIVE = {
   wait: 0.12, after: 0.1,
   // Share of invented displacement kept (space.js).
   way: 0.6, wayMost: 0.45, wayTurn: 0.75,
-  helper: { given: 1.15, found: 0.9, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
+  helper: { given: 1.15, found: 1.05, meet: 0.8, reach: 2.2, loose: 2.2, way: 0.6 },
   // Room between neighbouring blocks and as a block lets go after the
   // whistle (room.js). Yards between trunks' axes, and the share of the
   // difference in bulk added to them.
