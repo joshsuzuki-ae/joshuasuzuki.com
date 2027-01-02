@@ -15,6 +15,7 @@ import { createMotion, createRoundQb, createCatchEase, createMeshEase, createApa
 import { spacingDt } from "./tape-scrub.js";
 import { rememberApart } from "./tape-kept.js";
 import { rememberRoundQb } from "./tape-kept-round.js";
+import { createSwayed } from "./fight-sway.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createHelmetHold } from "./helmet-hold.js";
 import { unturned } from "./helmet-turn.js";
@@ -880,6 +881,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     },
     gliding: (id) => apart.gliding(id),
   };
+  const sway = createSwayed();
+  const apartAtWhistle = sway.with(apartOrRound);
   const under = [0, 0];
   const presnapOff = new Map();
   const eyeGuard = createEyeGuard();
@@ -1313,7 +1316,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart: apartOrRound, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
+    sway.frame(play, play.t + pLead);
+    if (!tailActive) after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart: apartAtWhistle, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
     before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
@@ -1336,7 +1340,7 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;
-      }
+      } else sway.add(it);
       if (led) {
         it.x += led.dx;
         it.y += led.dy;
@@ -1597,11 +1601,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     }
     if (view.keyDefender && s.byId[view.keyDefender]) {
       const d = s.byId[view.keyDefender];
-      art.ring(aheadX(d, lead), aheadY(d, lead), 1.4, 0.12, "#ffd600", 0.9);
+      art.ring(sway.x(d, aheadX(d, lead)), sway.y(d, aheadY(d, lead)), 1.4, 0.12, "#ffd600", 0.9);
     }
     if (view.hoverId && s.byId[view.hoverId]) {
       const h = s.byId[view.hoverId];
-      art.ring(aheadX(h, lead), aheadY(h, lead), 0.95 * figScale, 0.1, "#ffffff", 0.9);
+      art.ring(sway.x(h, aheadX(h, lead)), sway.y(h, aheadY(h, lead)), 0.95 * figScale, 0.1, "#ffffff", 0.9);
     }
     if (s.phase === "air" && !s.ball.throwaway && s.ball.target) art.ring(s.ball.target.x, s.ball.target.y, 0.85, 0.14, "#ffffff", 0.75);
     if (view.reveal && s.phase === "dead") {
