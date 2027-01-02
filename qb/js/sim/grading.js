@@ -6,7 +6,8 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer, ANSWER_WORTH } from "./key-answer.js";
-import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, heldForRide, dangerLateBy, LEAD, LATE, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, soundAt, laterMoment, windowStart, heldForRide, dangerLateBy, LEAD, LATE, LATE_DANGER, BEAT_SHARE, SOUND_INT, LADDER, rungOf } from "./read-ladder.js";
+import { CHECK_TRACK, checkShut } from "./check-track.js";
 import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 import { downAt, beatenPress, contactYards, atContact } from "./key-clock.js";
 import { screenCap, screenFeedback, screenWordsFor } from "./screen-rules.js";
@@ -525,10 +526,23 @@ const beatMinus = (o) => (o.int >= WORSE_INT ? -1.5 : o.int >= DANGER_INT ? -1 :
 // The unsound earlier beat of a read, if it has one.
 const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soundBeat(rd, need) ? rd.other : null);
 
-// A throw this far past LATE (read-ladder.js) is a danger play. For a
-// low-risk checkdown the time runs from the end of the progression at the
-// earliest (read-ladder.js dangerLateBy).
-const LATE_DANGER = 0.8;
+// Whether a late throw is a danger play: pressed more than LATE_DANGER past
+// its window (read-ladder.js). For a low-risk checkdown the time runs from
+// the end of the progression at the earliest (dangerLateBy), until a
+// defender has got to him (check-track.js).
+function farLate(state, checks, rd, view) {
+  if (!(checks.lateBy > LATE_DANGER)) return false;
+  const ti = state.throwInfo;
+  const t = ti.commandT ?? ti.t;
+  if (dangerLateBy(state, rd, t, view) > LATE_DANGER) return true;
+  if (!CHECK_TRACK.on) return false;
+  if (checkShut(state, rd, t, view) !== null) return true;
+  // (Spared on how he stood at the press: the film room doesn't call him
+  // tight or covered for what the picture says as the ball leaves.)
+  const x = ti.readSnapshot && ti.readSnapshot.find((s) => s.id === ti.targetId);
+  if (x && FILM_WORDS.indexOf(filmRead(x.open, x.depth).word) > 1) checks.spared = true;
+  return false;
+}
 
 // A ball a defender got to without catching it.
 const defended = (r) => r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped");
@@ -1096,8 +1110,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   if (ctx.none && g > 0) [g, why] = [0, isAnswer ? `${noAnswerWords(state)}. ${state.byId[rd.id].label} was the best of what was left: the expected play.` : `${noAnswerWords(state)}: the expected play.`];
   const wrong = [];
   // Past the window and no longer keeping its worth (checks.keeps): late.
-  const ti = state.throwInfo;
-  const far = checks.lateBy > LATE_DANGER && dangerLateBy(state, rd, ti.commandT ?? ti.t, ctx.view) > LATE_DANGER;
+  const far = farLate(state, checks, rd, ctx.view);
   if (v === "late" && !checks.keeps) wrong.push(["late", far ? 1 : 0.5]);
   // A call the key needs is part of the answer, missed even if the pocket held.
   if (checks.presnap < 0 && (ctx.an.calls || state.pressure.level !== "clean" || state.throwInfo.hit)) wrong.push(["missed the call at the line", 0.5]);
@@ -1492,7 +1505,8 @@ function thrownCatch(state, rd, v) {
 // The card's film room: each numbered read with his word and his bar. The
 // man thrown to is held to the card's verdict: never "covered" beside a
 // plus, never "open" beside a throw the card says a defender had (an
-// unsound beat, or a danger play).
+// unsound beat, or a danger play), never "tight" or "covered" beside a late
+// checkdown spared as safe (farLate).
 function filmRoom(state, play, checks) {
   const ti = state.throwInfo;
   if (!ti || !ti.readSnapshot) return null;
@@ -1508,6 +1522,7 @@ function filmRoom(state, play, checks) {
           r = banded(checks.thrownCatch, FILM_RATES, 1);
           if (r.word === "open" && checks.thrownCatch < 1 && picture !== "open") r = { word: "even", fill: 0.75 };
         }
+        if (checks.spared && play.value > -1 && (r.word === "tight" || r.word === "covered")) r = { word: "even", fill: 0.5 };
         if (play.value > 0 && r.word === "covered") r = { word: "tight", fill: 0.25 };
         if ((checks.beatMinus || (play.value !== null && play.value <= -1)) && r.word === "open") r = { word: "even", fill: 0.75 };
       }

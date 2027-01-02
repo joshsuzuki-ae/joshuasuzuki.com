@@ -8,6 +8,7 @@ import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
+import { trackCheck } from "./check-track.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
@@ -4489,6 +4490,7 @@ export function step(state, dt = DT) {
   if (state.solid) solidStep(state, dt, state.struggle ? "struggle" : "play");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
+  if ((state.analysis || state.checkTrack) && state.phase === "live" && !state.throwQueue && !state.struggle && state.ball.state === "held") trackCheck(state, readSnapshot);
   // (Kept up each step, so the cue and a press read the same plan.)
   if (state.screen && state.screen.men && state.phase === "live" && !state.throwQueue && !state.qbRunner && state.ball.state === "held" && t > state.screen.rules.turnAt) state.screen.plan = latePlan(state, state.screen.rules.id);
   if (state.phase === "live" && t > 9 && !state.struggle) {
