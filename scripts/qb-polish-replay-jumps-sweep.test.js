@@ -63,6 +63,12 @@ const ALLOWED = [
     off: 2.5, offHelmet: 2.75,
     when: (e) => e.free && LINEMEN.has(e.pos),
   },
+  {
+    name: "spare blockers stepping over to help",
+    why: "a blocker with nobody of his own closes onto a rusher beside him (gfx/anim/pairs/fight/double/)",
+    off: 2.2, offHelmet: 2.2,
+    when: (e) => e.what === "set",
+  },
 ];
 
 // Measurements left out altogether. `when(e)` as above. Besides these,

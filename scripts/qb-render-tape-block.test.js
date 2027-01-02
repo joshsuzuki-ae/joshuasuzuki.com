@@ -96,7 +96,7 @@ test("a shed builds on the named hip and the rusher carries his speed out", () =
   }
 });
 
-test("hands re-set about once a second, not always, and often off the chest", () => {
+test("hands re-set in every rep, about once or twice a second, and often off the chest", () => {
   let resets = 0, none = 0, off = 0, all = 0, edgeOff = 0, edgeAll = 0;
   const N = 24;
   for (let i = 0; i < N; i++) {
@@ -106,8 +106,8 @@ test("hands re-set about once a second, not always, and often off the chest", ()
     for (const f of g.c.fits[0]) { all++; if (f !== "chest") off++; if (edge) { edgeAll++; if (f !== "chest") edgeOff++; } }
   }
   const rate = resets / (N * 2);
-  assert.ok(rate > 0.6 && rate < 1.4, `${rate} re-sets a second`);
-  assert.ok(none >= 2 && none <= 12, `${none} without`);
+  assert.ok(rate > 0.8 && rate < 2, `${rate} re-sets a second`);
+  assert.equal(none, 0, `${none} without`);
   assert.ok(off / all > 0.25 && off / all < 0.65, `${off / all} off the chest`);
   assert.ok(edgeOff / edgeAll > off / all, "mostly on the edge");
 });
