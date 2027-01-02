@@ -22,6 +22,7 @@ export const SCREENS_RULES = {
   slow: 3, // yd/s under which the carrier and chasers leave the steering to others
   idle: 2.5, // yd/s a lineman left in protection follows the play at
   idleRate: 4,
+  idleRoom: 2.5, // yards ahead of him that have to be clear first
 };
 
 const R = SCREENS_RULES;
@@ -55,9 +56,17 @@ export function screensStep(state, dt, how) {
     if (b.pos !== "OL" || b.screenBlock || b.down > 0 || (b.solid && b.solid.tie != null)) continue;
     const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
     if (r && r.rush && r.rush.phase === "engaged" && state.t < state.ball.releaseT + 0.7) continue;
-    // Left in protection, he pulls up and follows in his own lane.
-    const ex = clamp((c.x - b.x) * 0.15, -1.2, 1.2) - b.vx;
-    const ey = R.idle - b.vy;
+    // Left in protection, he pulls up and follows in his own lane once
+    // the man in front of him has gone.
+    if (b.solid) b.solid.blind = true;
+    let pace = R.idle;
+    for (let j = 0; j < D.length; j++) {
+      const d = D[j];
+      const dy = d.y - b.y;
+      if (dy > -0.5 && dy < R.idleRoom && Math.abs(d.x - b.x) < 1.3) pace = 0;
+    }
+    const ex = (pace ? clamp((c.x - b.x) * 0.15, -1.2, 1.2) : 0) - b.vx;
+    const ey = pace - b.vy;
     const e = hypot(ex, ey);
     const lim = R.idleRate * dt;
     const k = e > lim ? lim / e : 1;

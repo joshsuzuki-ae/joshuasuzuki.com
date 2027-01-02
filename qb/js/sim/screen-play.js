@@ -273,7 +273,7 @@ function readOf(state) {
   const sc = state.screen;
   if (sc.cap || !sc.rules) return heldFor(state);
   const call = sc.rules.call;
-  return call && !call.safe ? clamp(call.pass / 2, 0, 1) : 0;
+  return call && !call.safe ? clamp(0.5 + call.pass / 2, 0, 1) : 0;
 }
 
 // A defender coming down for a screen held too long. False when he isn't.

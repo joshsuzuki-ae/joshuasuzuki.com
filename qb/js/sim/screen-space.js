@@ -60,6 +60,9 @@ export const SCREEN_SPACE = {
   sealGive: 1.5, // and upfield when he is right on them
   sealIn: 2.6, // yards from that path within which it does
   sealKeep: 0.6, // share of the fight toward the ball left
+  boxed: 0.4, // seconds the carrier stands held up before held men near him come off
+  boxedIn: 2.2, // yards within which they do
+  left: 6, // yards behind the carrier from which a blocker stops chasing men
 
   // The carrier's choice of way.
   look: 1.1, // seconds ahead
@@ -83,7 +86,7 @@ export const SCREEN_SPACE = {
   // Pursuit: chasers running the same way take lanes of their own.
   apart: 2.2, // yards from another chaser within which he moves off
   apartBy: 2.0, // and how far across that bends his aim
-  pairApart: 2.0, // yards two held pairs keep between their defenders
+  pairApart: 2.4, // yards two held pairs keep between their middles
   pairPush: 1.2,
   slip: 3.0, // yd/s a chaser held up behind a body works round it at
   slipAfter: 0.25, // seconds held up before he does
@@ -93,8 +96,8 @@ export const SCREEN_SPACE = {
 
   // Balance against the game without solid bodies: scale on the chance a
   // block is won, and more of their top speed for the pursuit.
-  odds: { rb: 1.1, te: 1.05, bubble: 1, other: 1 },
-  pursue: { rb: 0, te: 0, bubble: 0.04, other: 0 },
+  odds: { rb: 1.15, te: 1.15, bubble: 1, other: 1 },
+  pursue: { rb: -0.03, te: -0.02, bubble: 0.05, other: 0 },
   sooner: { rb: 0.1, te: 0.05 }, // seconds earlier the line releases
 };
 
@@ -219,6 +222,7 @@ export function planBlocks(state, free, threats, taken, plan, carrier) {
     if (sb.last === d.id && sb.offAt > state.t - 1.5) return Infinity;
     const g = len(d.x + (at.x - d.x) * 0.25 - b.x, d.y + (at.y - d.y) * 0.25 - b.y);
     if (g > G.range + (kept ? 2 : 0)) return Infinity;
+    if (carrier && b.y < carrier.y - G.left && g > G.bump) return Infinity;
     let cost = g - (kept ? (carrier ? G.keep : G.keepPre) : 0);
     if (!carrier) {
       if (!ol) {
@@ -443,7 +447,7 @@ export function spareAim(state, b, carrier, top) {
   let y = Math.max(carrier.y + G.ahead + k * 1.2, b.y);
   if (g > G.far || b.y < carrier.y - 2.5) {
     // Left behind or far off: he follows at a jog in his own lane.
-    x = lerp(b.x, x, 0.5);
+    x = lerp(b.x, x, 0.25) + sb.laneWay * k;
     y = Math.max(b.y + 3, carrier.y + 1);
     SPOT.top = Math.min(top, b.y < carrier.y - 2.5 && g < G.far ? top : G.jog);
     SPOT.vEnd = SPOT.top;
@@ -479,8 +483,10 @@ export function sealAim(state, b, d, carrier, wx, wy, out, read) {
   for (let i = 0; i < D.length; i++) {
     const o = D[i];
     if (o === d || !o.heldBy) continue;
-    const gx = d.x - o.x;
-    const gy = d.y - o.y;
+    if (Math.abs(d.x - o.x) > 4 || Math.abs(d.y - o.y) > 4) continue;
+    const m = state.byId[o.heldBy];
+    const gx = (d.x + b.x - o.x - m.x) / 2;
+    const gy = (d.y + b.y - o.y - m.y) / 2;
     if (gx > G.pairApart || gx < -G.pairApart || gy > G.pairApart || gy < -G.pairApart) continue;
     const g = len(gx, gy) || 1;
     if (g >= G.pairApart) continue;
@@ -670,6 +676,12 @@ export function carryWay(state, c, ux, uy, chasers, dt, read) {
     k.cutAt = -9;
     k.cutWay = 0;
     k.notedAt = -9;
+    k.boxed = 0;
+  }
+  // Held up in a crowd: the men held beside him come off their blocks.
+  k.boxed = since > 0.6 && c.vx * c.vx + c.vy * c.vy < 2.5 ? k.boxed + dt : 0;
+  if (k.boxed > G.boxed) {
+    for (const d of chasers) if (d.heldBy && d.blockedUntil > state.t && len(d.x - c.x, d.y - c.y) < G.boxedIn) d.blockedUntil = state.t;
   }
   if (state.t >= k.lookAt) {
     k.lookAt = state.t + G.every;
