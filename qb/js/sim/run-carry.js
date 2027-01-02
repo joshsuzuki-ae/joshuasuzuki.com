@@ -5,8 +5,6 @@
 import { solidStep } from "./solid.js";
 import { liftFights, endFights } from "./line-fight.js";
 import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
-import { liftFights } from "./line-fight.js";
-import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay } from "./carry-lanes.js";
 import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
