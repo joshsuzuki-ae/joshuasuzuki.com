@@ -12,7 +12,7 @@
 // The plan is kept on the ball as `b.meet`.
 
 import { clamp, lerp, angleDiff, rotateToward } from "./geom.js";
-import { hypot, atan2, sin, cos } from "./math.js";
+import { atan2, sin, cos } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP, GRAVITY } from "./field.js";
 import { createRng, copyRng } from "./rng.js";
 import { bulkOf, gapOf } from "./solid-read.js";
@@ -23,35 +23,42 @@ import { meetBall } from "./contact.js";
 export const CATCH_BODY = {
   on: true,
   lead: 0.55, // seconds before arrival that the contest is settled
-  soonest: 0.1, // and never sooner than this after the release
+  again: 0.36, // and looked at once more when nobody was credited then
+  soonest: 0.05, // never sooner than this after the release
+  kept: 1, // share of two bodies' gap a projected run keeps off the receiver
   far: 3.2, // yards off the ball past which nobody is looked at
-  hands: 0.38, // seconds before arrival that hands go up
+  hands: 0.51, // seconds before arrival that hands go up
   after: 0.3, // and how long they stay up after it
   // Where the defender plays it from, yards between middles.
   fight: 0.5, // nearest he and the receiver come, hand fighting
-  body: 0.54, // in a contest
-  swat: 0.5, // off the ball to break it up
-  take: 0.24, // off the ball to pick it
-  give: 0.34, // most yards the receiver is edged off the ball on a pick
+  body: 0.57, // in a contest
+  swat: 0.52, // off the ball to break it up
+  take: 0.32, // off the ball to pick it
+  give: 0.32, // most yards the receiver is edged off the ball on a pick
   show: 0.72, // off the receiver when the catch is made anyway
   showFrom: 1.25, // and only a man this near the ball puts a hand in then
   apart: 0.95, // a second defender's spot from the first one's
   wide: 0.85, // and from the receiver
   // What counts as contact when the ball arrives.
-  hand: 0.95, // most yards from his middle to a ball he knocks away
+  hand: 0.92, // most yards from his middle to a ball he knocks away
   hold: 0.7, // and to one he catches
-  touch: 0.16, // yards past two free bodies' gap that still counts as body contact
+  touch: 0.15, // yards past two free bodies' gap that still counts as body contact
   // How hard he goes for it.
-  burst: 12, // yd/s^2
+  burst: 11, // yd/s^2
+  hard: 1.6, // times that to keep out of another body
+  slack: 0.04, // yards to spare he wants before he commits
   over: 1.04, // share of top speed
   press: 1.25, // how much sooner than needed he makes up ground
   edgeAcc: 8, // yd/s^2 the receiver gives way with
   // What genuine contests win back for those given up, by depth
   // (short, medium, deep): scale on what a defender takes, and on picks.
-  edge: [1, 1, 1],
-  picks: [1, 1, 1],
+  edge: [1.35, 0.85, 1.05],
+  picks: [1.15, 1, 1],
   bands: [10, 20],
   bandOver: 4,
+  // For contestRoom: yards added to `room` close in and farther out, by depth.
+  readNear: [-0.3, 0.1, 0],
+  readFar: [0.25, 0.1, 0],
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -74,8 +81,11 @@ const oddsAt = (air) => ({ edge: byDepth(CATCH_BODY.edge, air), picks: byDepth(C
 // `room`, the yards ballSteer leaves a defender off a ball `air` downfield.
 export function contestRoom(room, air) {
   if (!CATCH_BODY.on) return room;
-  const e = byDepth(CATCH_BODY.edge, air);
-  return Math.max(0, room - (e - 1) * 1.2 * clamp(1 - (room - 1.6) / 1.4, 0, 1));
+  const B = CATCH_BODY;
+  const shift = lerp(byDepth(B.readNear, air), byDepth(B.readFar, air), clamp((room - 1.2) / 0.8, 0, 1));
+  // Nothing changes at the ball itself or well clear of anyone.
+  const w = clamp(room / 0.6, 0, 1) * clamp((4 - room) / 1, 0, 1);
+  return Math.max(0, room + shift * w);
 }
 
 const dice = (state, what) => {
@@ -199,7 +209,7 @@ function ownRun(state, d, rg, n, dt) {
     g.y += g.vy * left;
     return g;
   }
-  g.legs = { ...d.legs };
+  g.legs = { ...d.legs, room: null };
   g.cover = { tech: d.cover ? d.cover.tech : "zone", openT: d.cover ? d.cover.openT : 0, gaits: [] };
   const R = ghost(rg);
   const r = state.byId[rg.id];
@@ -210,6 +220,7 @@ function ownRun(state, d, rg, n, dt) {
   const V = view(state, [R], [g]);
   const react = reactOf(state, d);
   const h = n > 12 ? dt * 2 : dt;
+  const gap = gapOf(d, r) * CATCH_BODY.kept;
   let t = 0;
   let s = dt;
   while (t < left - 1e-6) {
@@ -217,6 +228,22 @@ function ownRun(state, d, rg, n, dt) {
     g.y += g.vy * s;
     R.x += R.vx * s;
     R.y += R.vy * s;
+    // Bodies keep him off the receiver, as solid.js does.
+    const ox = g.x - R.x;
+    const oy = g.y - R.y;
+    const o2 = ox * ox + oy * oy;
+    if (o2 < gap * gap && o2 > 1e-6) {
+      const o = Math.sqrt(o2);
+      const nx = ox / o;
+      const ny = oy / o;
+      g.x = R.x + nx * gap;
+      g.y = R.y + ny * gap;
+      const into = (g.vx - R.vx) * nx + (g.vy - R.vy) * ny;
+      if (into < 0) {
+        g.vx -= nx * into;
+        g.vy -= ny * into;
+      }
+    }
     t += s;
     s = Math.min(h, left - t);
     if (s <= 1e-6) break;
@@ -232,7 +259,7 @@ function ownRun(state, d, rg, n, dt) {
     } else ballSteer(V, g, clamp(b.target.x, 0.6, FIELD_WIDTH - 0.6), b.target.y, s, ARRIVE);
   }
   const sp = len(g.vx, g.vy);
-  if (sp > 1.5) g.facing = rotateToward(d.facing, atan2(g.vy, g.vx), 6 * left);
+  if (sp > 2.5) g.facing = rotateToward(d.facing, atan2(g.vy, g.vx), 7.5 * left);
   return g;
 }
 
@@ -246,7 +273,7 @@ function close(p, tx, ty, ex, ey, left, dt, acc, top) {
   const ax = (tx - p.x) / h;
   const ay = (ty - p.y) / h;
   // Make the ground up early, then settle into the pace he arrives with.
-  const k = 1 + (B.press - 1) * clamp((h - 0.08) / 0.25, 0, 1);
+  const k = 1 + (B.press - 1) * clamp((h - 0.1) / 0.25, 0, 1);
   let wx = ex + (ax - ex) * k;
   let wy = ey + (ay - ey) * k;
   const w = len(wx, wy);
@@ -273,12 +300,12 @@ function close(p, tx, ty, ex, ey, left, dt, acc, top) {
 
 const topOf = (d) => d.attrs.speed * CATCH_BODY.over * (d.fatigue ?? 1);
 
-// Keeps `p` from running into `o` this step: no nearer than `gap`.
+// Keeps `p` from running into `o`: no nearer than `gap`.
 function keepOff(p, o, gap, dt, acc) {
   let nx = p.x - o.x;
   let ny = p.y - o.y;
   let d = len(nx, ny);
-  if (d > gap + 1.5) return;
+  if (d > gap + 2) return;
   if (d < 1e-4) {
     nx = 1;
     ny = 0;
@@ -290,42 +317,25 @@ function keepOff(p, o, gap, dt, acc) {
   const rel = (p.vx - o.vx) * nx + (p.vy - o.vy) * ny;
   // The fastest he may close and still stop at the gap.
   const room = d - gap;
-  const most = room > 0 ? -Math.min(room / dt, Math.sqrt(2 * acc * room) + 0.5) : Math.min(1.5, -room * 8);
+  const most = room > 0 ? -Math.min(room / dt, Math.sqrt(2 * acc * 0.7 * room)) : Math.min(1.6, -room * 6);
   if (rel >= most) return;
-  const add = Math.min(most - rel, acc * (room < 0.1 ? 1.8 : 1.2) * dt);
+  const add = Math.min(most - rel, acc * (room < 0.08 ? CATCH_BODY.hard : 1) * dt);
   p.vx += nx * add;
   p.vy += ny * add;
 }
 
-// The way from the receiver to the defender's side of him.
-function sideOf(b, R, G, d, r) {
-  let ux = G.x - R.x;
-  let uy = G.y - R.y;
-  const g = len(ux, uy);
-  let cx = d.x - r.x;
-  let cy = d.y - r.y;
-  const c = len(cx, cy) || 1;
-  cx /= c;
-  cy /= c;
-  if (g > 0.25) {
-    ux = ux / g + cx * 0.35;
-    uy = uy / g + cy * 0.35;
-  } else if (c > 0.2) {
-    ux = cx;
-    uy = cy;
-  } else {
-    ux = b.from.x - b.target.x;
-    uy = b.from.y - b.target.y;
-  }
-  const l = len(ux, uy) || 1;
-  return [ux / l, uy / l];
+// Nearest the straight way from (ax, ay) to (bx, by) comes to the origin.
+function passes(ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  const u = l2 > 1e-9 ? clamp(-(ax * dx + ay * dy) / l2, 0, 1) : 0;
+  return len(ax + dx * u, ay + dy * u);
 }
 
 // Fills S with where the defender means to be when the ball arrives.
 function spotFor(b, M, rx, ry, S) {
   const B = CATCH_BODY;
-  const px = b.target.x;
-  const py = b.target.y;
   const ux = M.ux;
   const uy = M.uy;
   if (M.play === "contest" || M.play === "catch") {
@@ -334,14 +344,14 @@ function spotFor(b, M, rx, ry, S) {
     S.y = ry + uy * g;
   } else {
     const off = M.play === "pick" ? B.take : B.swat;
-    let x = px + ux * off;
-    let y = py + uy * off;
+    let x = b.target.x + ux * off;
+    let y = b.target.y + uy * off;
     // Never inside the receiver.
     let nx = x - rx;
     let ny = y - ry;
     const n = len(nx, ny);
     if (n < M.body) {
-      if (n < 0.05) {
+      if (n < 0.05 || (nx * ux + ny * uy) / n < 0.3) {
         nx = ux;
         ny = uy;
       } else {
@@ -387,62 +397,115 @@ function playOf(res) {
   if (res.why === "contested") return "contest";
   return null;
 }
+const manOf = (res, play) => (play === "pick" || !res.near ? res.def : res.near);
 
-const handOk = (d, b, x = d.x, y = d.y) => len(x - b.target.x, y - b.target.y) <= CATCH_BODY.hand * (bulkOf(d).arm / 0.86);
+const handOf = (d) => CATCH_BODY.hand * (bulkOf(d).arm / 0.86);
+const handOk = (d, b, x = d.x, y = d.y) => len(x - b.target.x, y - b.target.y) <= handOf(d);
 const holdOk = (b, x, y) => len(x - b.target.x, y - b.target.y) <= CATCH_BODY.hold;
 const bodyOk = (d, r, gap) => gap <= gapOf(d, r) + CATCH_BODY.touch;
+const fightOf = (d, r) => CATCH_BODY.fight * (gapOf(d, r) / 0.6);
 
-// How near `d` gets to his spot in `n` steps.
-function tryRun(d, tx, ty, ex, ey, n, dt) {
+// Where `d` gets to in `n` steps going for (tx, ty), round the receiver
+// who runs from `r` to (rx, ry).
+function tryRun(d, r, tx, ty, rx, ry, ex, ey, n, dt) {
   const g = { x: d.x, y: d.y, vx: d.vx, vy: d.vy, kin: null };
+  const left = n * dt;
+  const o = { x: r.x, y: r.y, vx: (rx - r.x) / left, vy: (ry - r.y) / left };
   const top = topOf(d);
-  const h = n > 16 ? 2 : 1;
+  const gap = fightOf(d, r);
+  const h = n > 12 ? 3 : 1;
   for (let i = 0; i < n; i += h) {
     const s = Math.min(h, n - i) * dt;
     close(g, tx, ty, ex, ey, (n - i) * dt, s, CATCH_BODY.burst, top);
+    keepOff(g, o, gap, s, CATCH_BODY.burst);
     g.x += g.vx * s;
     g.y += g.vy * s;
+    o.x += o.vx * s;
+    o.y += o.vy * s;
   }
   return g;
 }
 
-function plan(state, n, dt) {
+const TURNS = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4];
+
+// Picks the side of the receiver `d` plays the ball from: the one he is
+// on, turned only as far as it takes to get there without crossing him.
+function choose(state, M, d, r, R, G, n, dt, scr, ghosts) {
   const B = CATCH_BODY;
   const b = state.ball;
   const P = b.target;
   const left = n * dt;
-  const M = { t0: state.t, at: state.t + left, rec: b.targetId, def: null, play: null, ux: 0, uy: 1, body: B.body, show: B.show, gx: 0, gy: 0, rx: 0, ry: 0, rvx: 0, rvy: 0, rolls: null, runs: null, others: [], pace: {}, reach: -1, lost: null, dd: 0 };
-  b.meet = M;
-  const r = b.targetId ? state.byId[b.targetId] : null;
-  if (!r || !eligible(r) || P.x < 0.15 || P.x > FIELD_WIDTH - 0.15 || P.y > END_LINE_OPP) return M;
-  let any = false;
-  for (const d of state.defense) {
-    if (!covering(d)) continue;
-    const reach = B.far + Math.max(d.attrs.speed, len(d.vx, d.vy)) * left;
-    if (len(d.x - P.x, d.y - P.y) < reach) {
-      any = true;
-      break;
+  let cx = d.x - r.x;
+  let cy = d.y - r.y;
+  const c = len(cx, cy);
+  let gx = G.x - R.x;
+  let gy = G.y - R.y;
+  const g = len(gx, gy);
+  let base;
+  if (c > 0.3) {
+    base = atan2(cy, cx);
+    // Lean toward where his own run was taking him, never across.
+    if (g > 0.3) base += clamp(angleDiff(base, atan2(gy, gx)), -0.7, 0.7) * 0.6;
+  } else if (g > 0.3) base = atan2(gy, gx);
+  else base = atan2(b.from.y - P.y, b.from.x - P.x);
+  const floor = Math.min(fightOf(d, r), c) * 0.85;
+  let best = null;
+  let top = -Infinity;
+  let crowd = false;
+  for (const q of ghosts) if (q !== G && len(q.x - R.x, q.y - R.y) < 1.8) crowd = true;
+  for (let i = 0; i < TURNS.length; i++) {
+    const a = base + TURNS[i];
+    const ux = cos(a);
+    const uy = sin(a);
+    M.ux = ux;
+    M.uy = uy;
+    let ex = 0;
+    let ey = 0;
+    if (M.play === "pick" && !scr) {
+      // The receiver is edged off the ball, away from him.
+      const along = (R.x - P.x) * ux + (R.y - P.y) * uy;
+      const need = clamp(M.body - B.take + along, 0, Math.min(B.give, 1.2 * left));
+      ex = -ux * need;
+      ey = -uy * need;
     }
+    const rx = R.x + ex;
+    const ry = R.y + ey;
+    spotFor(b, M, rx, ry, S);
+    const fx = S.x - rx;
+    const fy = S.y - ry;
+    if (c > 0.3 && passes(cx, cy, fx, fy) < floor) continue;
+    paceFor(M, R.vx, R.vy, d, S, left, E);
+    const end = tryRun(d, r, S.x, S.y, rx, ry, E.x, E.y, n, dt);
+    const gap = len(end.x - rx, end.y - ry);
+    const off = len(end.x - P.x, end.y - P.y);
+    let spare;
+    if (M.play === "pick") spare = B.hold - off;
+    else if (M.play === "breakup") spare = handOf(d) - off;
+    else if (M.play === "contest") spare = gapOf(d, r) + B.touch - gap;
+    else spare = handOf(d) + 0.25 - off;
+    let score = Math.min(spare, 0.25) * 4 - Math.abs(TURNS[i]) * 0.5 - len(end.x - S.x, end.y - S.y) * 0.5;
+    // In a contest, the shoulder nearer the ball.
+    if (M.play === "contest") score -= Math.max(0, off - 0.8) * 1.5;
+    let jam = 0;
+    if (crowd) for (const q of ghosts) if (q !== G) jam = Math.max(jam, 0.9 - len(q.x - S.x, q.y - S.y));
+    score -= jam;
+    if (score > top) {
+      top = score;
+      best = { ux, uy, ex, ey, spare, off, gap };
+    }
+    if (i === 0 && spare > 0.15 && !jam && (M.play !== "contest" || off < 0.9)) break;
   }
-  if (!any) return M;
-  const R = ahead(state, r, n, dt);
-  M.rx = R.x;
-  M.ry = R.y;
-  M.rvx = R.vx;
-  M.rvy = R.vy;
-  const runs = [];
-  const ghosts = [];
-  for (const d of state.defense) {
-    if (!covering(d)) continue;
-    const dist = len(d.x - P.x, d.y - P.y);
-    if (dist > B.far + 4 + d.attrs.speed * left) continue;
-    const g = ownRun(state, d, R, n, dt);
-    ghosts.push(g);
-    runs.push({ id: d.id, x: g.x, y: g.y, vx: g.vx, vy: g.vy, facing: g.facing });
-  }
-  ghosts.sort((a, c) => len(a.x - P.x, a.y - P.y) - len(c.x - P.x, c.y - P.y));
-  if (!ghosts.length || len(ghosts[0].x - P.x, ghosts[0].y - P.y) > B.far) return M;
-  const recs = [R];
+  if (!best) return null;
+  M.ux = best.ux;
+  M.uy = best.uy;
+  M.gx = best.ex;
+  M.gy = best.ey;
+  return best;
+}
+
+function others(state, r, left) {
+  const P = state.ball.target;
+  const recs = [];
   for (const o of state.receivers) {
     if (o === r || !eligible(o) || len(o.x - P.x, o.y - P.y) > 3 + 10 * left) continue;
     const g = ghost(o);
@@ -450,68 +513,123 @@ function plan(state, n, dt) {
     g.y += g.vy * left;
     recs.push(g);
   }
-  M.rolls = fixedDice(state);
+  return recs;
+}
+
+// What he is seen going for: a pick that will be saved is a breakup.
+const shown = (state, M, saves) => (M.play === "pick" && saves && saves(state) ? "breakup" : M.play);
+
+function plan(state, n, dt, M, saves) {
+  const B = CATCH_BODY;
+  const b = state.ball;
+  const P = b.target;
+  const left = n * dt;
+  const again = !!M;
+  if (!M) {
+    M = { t0: state.t, at: state.t + left, rec: b.targetId, def: null, play: null, ux: 0, uy: 1, body: B.body, show: B.show, gx: 0, gy: 0, rx: 0, ry: 0, rvx: 0, rvy: 0, rolls: null, runs: null, others: [], pace: {}, reach: -1, lost: null, again: false, done: false };
+    b.meet = M;
+  }
+  const r = b.targetId ? state.byId[b.targetId] : null;
+  if (!r || !eligible(r) || P.x < 0.15 || P.x > FIELD_WIDTH - 0.15 || P.y > END_LINE_OPP) return M;
+  const F = state.playAction;
+  if (F && F.rb === r.id && F.off === null && F.path !== undefined && state.t < F.out) return M;
+  let any = false;
+  for (const d of state.defense) {
+    if (covering(d) && len(d.x - P.x, d.y - P.y) < B.far + Math.max(d.attrs.speed, len(d.vx, d.vy)) * left) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return M;
+  const R = ahead(state, r, n, dt);
+  const runs = [];
+  const ghosts = [];
+  for (const d of state.defense) {
+    if (!covering(d) || len(d.x - P.x, d.y - P.y) > B.far + 3 + d.attrs.speed * left) continue;
+    const old = again && M.pace[d.id] ? M.runs.find((q) => q.id === d.id) : null;
+    const g = old ? Object.assign(ghost(d), old) : ownRun(state, d, R, n, dt);
+    ghosts.push(g);
+    runs.push({ id: d.id, x: g.x, y: g.y, vx: g.vx, vy: g.vy, facing: g.facing });
+  }
+  ghosts.sort((a, c) => len(a.x - P.x, a.y - P.y) - len(c.x - P.x, c.y - P.y));
+  if (!ghosts.length || len(ghosts[0].x - P.x, ghosts[0].y - P.y) > B.far) return M;
+  if (!M.rolls) M.rolls = fixedDice(state);
   M.runs = runs;
-  const res = resolveCatch(view(state, recs, ghosts), replay(M.rolls), oddsAt(P.y - state.los));
-  let play = playOf(res);
-  let G = play === "pick" || !res.near ? res.def : res.near;
-  if (res.kind === "pbu" && res.def && res.near && res.def !== res.near) G = res.near;
-  M.dd = res.dd;
+  const res = resolveCatch(view(state, [R, ...others(state, r, left)], ghosts), replay(M.rolls), oddsAt(P.y - state.los));
   if (res.rec && res.rec.id !== r.id) return M;
-  if (!G) return M;
-  let d = state.byId[G.id];
+  let play = playOf(res);
   const scr = screenThrow(state);
+  if (again && !play) return M;
+  let G = play ? manOf(res, play) : res.near || res.def;
+  if (!G) return M;
+  const d = state.byId[G.id];
   if (!play && res.kind === "complete" && len(G.x - P.x, G.y - P.y) < B.showFrom && !scr) play = "catch";
+  const keep = again ? { ...M } : null;
+  M.rx = R.x;
+  M.ry = R.y;
+  M.rvx = R.vx;
+  M.rvy = R.vy;
+  M.lost = null;
   if (play && !freeMan(d, state.t)) {
     if (play !== "catch") M.lost = play;
     play = null;
   }
+  let got = null;
   if (play) {
-    const scale = gapOf(d, r) / 0.6;
-    M.body = B.body * scale;
-    let [ux, uy] = sideOf(b, R, G, d, r);
-    M.ux = ux;
-    M.uy = uy;
+    M.body = B.body * (gapOf(d, r) / 0.6);
     M.play = play;
-    if (play === "pick" && !scr) {
-      // The receiver is edged off the ball, away from him.
-      const along = (R.x - P.x) * ux + (R.y - P.y) * uy;
-      const need = clamp(M.body - B.take + along, 0, B.give);
-      M.gx = -ux * need;
-      M.gy = -uy * need;
+    M.gx = M.gy = 0;
+    if (play === "catch") M.show = clamp(len(G.x - R.x, G.y - R.y), M.body + 0.06, B.show);
+    got = choose(state, M, d, r, R, G, n, dt, scr, ghosts);
+    if (!got || got.spare < B.slack) {
+      // What he can't do one way he may do the other.
+      const alt = play === "contest" ? "breakup" : play === "breakup" && len(R.x - P.x, R.y - P.y) < 1.2 ? "contest" : play === "pick" ? "breakup" : null;
+      got = null;
+      if (alt) {
+        M.play = alt;
+        M.gx = M.gy = 0;
+        got = choose(state, M, d, r, R, G, n, dt, scr, ghosts);
+        if (got && got.spare >= B.slack) M.lost = `${play}>${alt}`;
+        else got = null;
+      }
+      if (!got && play !== "catch") M.lost = play;
     }
-    if (play === "catch") M.show = clamp(len(G.x - R.x, G.y - R.y), M.body + 0.08, B.show);
-    const rx = R.x + M.gx;
-    const ry = R.y + M.gy;
-    spotFor(b, M, rx, ry, S);
-    paceFor(M, R.vx, R.vy, d, S, left, E);
-    const end = tryRun(d, S.x, S.y, E.x, E.y, n, dt);
-    const gap = len(end.x - rx, end.y - ry);
-    const slack = 0.06;
-    let ok = true;
-    if (play === "pick") ok = len(end.x - P.x, end.y - P.y) <= B.hold - slack;
-    else if (play === "breakup") ok = len(end.x - P.x, end.y - P.y) <= B.hand * (bulkOf(d).arm / 0.86) - slack;
-    else if (play === "contest") ok = gap <= gapOf(d, r) + B.touch - slack;
-    else ok = len(end.x - P.x, end.y - P.y) <= B.hand + 0.25;
-    if (!ok && play === "contest" && handOk(d, b, end.x, end.y)) {
-      // Can't get his body there, but can get a hand on it.
-      M.play = "breakup";
-      spotFor(b, M, rx, ry, S);
-    } else if (!ok) {
-      if (play !== "catch") M.lost = play;
-      M.play = null;
-      M.gx = M.gy = 0;
-    }
-    if (M.play) M.def = d.id;
   }
-  if (!scr) spread(state, M, ghosts, R, n, dt);
+  if (got) {
+    if (again && M.def && M.def !== d.id) {
+      delete M.pace[M.def];
+      const was = state.byId[M.def];
+      if (was.solid) was.solid.blind = false;
+      shut(state, M);
+    }
+    M.def = d.id;
+    if (again) {
+      M.t0 = state.t;
+      M.others = M.others.filter((o) => o.id !== d.id);
+      const k = state.reaches[M.reach];
+      if (k) k.play = shown(state, M, saves);
+    }
+  } else if (again) {
+    const lost = M.lost;
+    Object.assign(M, keep);
+    M.lost = lost;
+    return M;
+  } else {
+    M.play = null;
+    M.gx = M.gy = 0;
+  }
+  if (!again) {
+    M.again = (!M.play || M.play === "catch") && left > B.again + 0.08;
+    if (!scr) spread(state, M, ghosts, R);
+  }
   return M;
 }
 
 // Separate spots for the other defenders coming to the same place.
-function spread(state, M, ghosts, R, n, dt) {
+function spread(state, M, ghosts, R) {
   const B = CATCH_BODY;
   const b = state.ball;
+  const r = state.byId[R.id];
   const rx = R.x + M.gx;
   const ry = R.y + M.gy;
   const taken = [];
@@ -527,24 +645,28 @@ function spread(state, M, ghosts, R, n, dt) {
     let y = g.y;
     const fromR = len(x - rx, y - ry);
     if (fromR > 2.5) continue;
+    const cx = d.x - r.x;
+    const cy = d.y - r.y;
+    const mine = len(cx, cy) > 0.2 ? atan2(cy, cx) : atan2(y - ry, x - rx);
     let moved = false;
-    const least = taken.length ? B.wide : M.body + 0.06;
+    const least = taken.length ? B.wide : (B.body + 0.08) * (gapOf(d, r) / 0.6);
     if (fromR < least) {
-      let [ux, uy] = sideOf(b, R, g, d, state.byId[R.id]);
-      x = rx + ux * least;
-      y = ry + uy * least;
+      x = rx + cos(mine) * least;
+      y = ry + sin(mine) * least;
       moved = true;
     }
     for (const o of taken) {
       if (len(x - o.x, y - o.y) >= B.apart) continue;
-      // Round the receiver, to the side he is already on.
+      // Round the receiver, on the side he is already on.
       const base = atan2(o.y - ry, o.x - rx);
-      const mine = atan2(d.y - state.byId[R.id].y, d.x - state.byId[R.id].x);
       const turn = angleDiff(base, mine) < 0 ? -1 : 1;
-      const rad = Math.max(B.wide, len(o.x - rx, o.y - ry));
-      const ang = base + turn * Math.min(2.6, 1.15 * (B.apart / Math.max(0.6, rad)) + 0.2);
-      x = rx + cos(ang) * Math.max(rad, B.wide);
-      y = ry + sin(ang) * Math.max(rad, B.wide);
+      const rad = Math.max(B.wide, fromR, len(o.x - rx, o.y - ry));
+      for (let k = 1; k <= 8; k++) {
+        const a = base + turn * k * 0.3;
+        x = rx + cos(a) * rad;
+        y = ry + sin(a) * rad;
+        if (taken.every((q) => len(x - q.x, y - q.y) >= B.apart)) break;
+      }
       moved = true;
     }
     x = inX(x);
@@ -558,38 +680,106 @@ function spread(state, M, ghosts, R, n, dt) {
 
 function handFor(d, x, y, both) {
   if (both) return "both";
-  const fx = cos(d.facing);
-  const fy = sin(d.facing);
-  return fx * (y - d.y) - fy * (x - d.x) > 0 ? "left" : "right";
+  return cos(d.facing) * (y - d.y) - sin(d.facing) * (x - d.x) > 0 ? "left" : "right";
 }
 
-function raise(state, M, d) {
+function raise(state, M, d, saves) {
   const b = state.ball;
-  const B = CATCH_BODY;
-  const z = b.catchZ ?? 1.5;
-  let x = b.target.x;
-  let y = b.target.y;
-  if (M.play === "contest" || M.play === "catch") {
-    // In at the receiver's hands, a little short of the ball.
-    spotFor(b, M, M.rx, M.ry, S);
-    const k = M.play === "contest" ? 0.45 : 0.2;
-    x = lerp(x, S.x, k);
-    y = lerp(y, S.y, k);
-  }
+  const play = shown(state, M, saves);
   M.reach = state.reaches.length;
-  state.reaches.push({ id: d.id, t0: state.t, t: M.at, t1: M.at + B.after, kind: "contest", x, y, z, hand: handFor(d, x, y, M.play === "pick" || M.play === "contest"), hit: null, play: M.play, with: M.rec });
+  state.reaches.push({ id: d.id, t0: state.t, t: M.at, t1: M.at + CATCH_BODY.after, kind: "contest", x: b.target.x, y: b.target.y, z: b.catchZ ?? 1.5, hand: handFor(d, b.target.x, b.target.y, play === "pick" || play === "contest"), hit: null, play, with: M.rec, ax: d.x, ay: d.y, rx: M.rx, ry: M.ry });
+}
+
+// Where the two will be when the ball arrives, for whoever draws it.
+function foretell(state, M, d, rx, ry, left) {
+  const k = state.reaches[M.reach];
+  if (!k) return;
+  spotFor(state.ball, M, rx, ry, S);
+  const w = clamp(1 - left / 0.3, 0, 1);
+  k.ax = lerp(S.x, d.x + d.vx * left, w);
+  k.ay = lerp(S.y, d.y + d.vy * left, w);
+  k.rx = rx;
+  k.ry = ry;
+}
+
+function lower(k, t) {
+  k.hit = false;
+  k.t1 = Math.max(k.t0, Math.min(k.t1, t + 0.15));
+  if (k.t > t) k.t = Math.max(k.t0, t);
+}
+
+function shut(state, M) {
+  const k = M.reach >= 0 ? state.reaches[M.reach] : null;
+  if (k && k.hit === null) lower(k, state.t);
+  M.reach = -1;
+}
+
+// The flight ended before the ball arrived: hands raised for the catch
+// come down empty and the plan for it is dropped. Safe to call twice.
+export function closeContest(state) {
+  const b = state.ball;
+  if (!b) return;
+  const M = b.meet;
+  if (M && M.done) return;
+  if (state.reaches) for (const k of state.reaches) if (k.kind === "contest" && (k.hit === null || (k.hit === false && k.t > state.t))) lower(k, state.t);
+  if (M) {
+    letGo(state, M);
+    delete b.meet;
+  }
+  delete b.was;
+}
+
+function letGo(state, M) {
+  for (const id in M.pace) {
+    const p = state.byId[id];
+    if (p && p.solid) p.solid.blind = false;
+  }
 }
 
 function face(d, x, y, dt) {
-  if (!d.legs) {
-    d.faceTarget = { x, y };
-    return;
+  if (d.legs) d.legs.face = rotateToward(d.facing, atan2(y - d.y, x - d.x), 7 * dt);
+}
+
+// A man moved from here goes on from the pace he really had over the last
+// step, whatever his own steering has asked for since.
+function held(M, p, dt, b) {
+  // A step aside he was carrying (cover-space.js) is in that pace already.
+  const R = p.legs && p.legs.room;
+  if (R && !R.held) R.sx = R.sy = 0;
+  const s = p.solid;
+  if (s) {
+    s.blind = true;
+    // Nor is he led back to the line he swerved off.
+    if (s.on) {
+      s.lead = false;
+      s.rest = 9;
+    }
   }
-  d.legs.face = rotateToward(d.facing, atan2(y - d.y, x - d.x), 7 * dt);
+  const v = M.pace[p.id] || (b.was && b.was[p.id]);
+  if (!v) return;
+  const vx = (p.x - v[0]) / dt;
+  const vy = (p.y - v[1]) / dt;
+  // (A correction by the solver shows in where he is; only part in his pace.)
+  p.vx = v[2] + clamp(vx - v[2], -0.5, 0.5);
+  p.vy = v[3] + clamp(vy - v[3], -0.5, 0.5);
+}
+function hold(M, p) {
+  note(M.pace, p);
+}
+function note(W, p) {
+  const v = W[p.id] || (W[p.id] = [0, 0, 0, 0]);
+  v[0] = p.x;
+  v[1] = p.y;
+  // With the step aside his own steering has taken off for this step.
+  const R = p.legs && p.legs.room;
+  const off = R && !R.held;
+  v[2] = off ? p.vx + R.sx : p.vx;
+  v[3] = off ? p.vy + R.sy : p.vy;
 }
 
 // Once a step while the ball is in the air, after everyone has steered.
-export function catchBodyStep(state, dt) {
+// `saves(state)` says whether a pick on this throw will be broken up instead.
+export function catchBodyStep(state, dt, saves = null) {
   const B = CATCH_BODY;
   const b = state.ball;
   if (!B.on || b.throwaway || !b.target || !state.reaches) return;
@@ -597,106 +787,119 @@ export function catchBodyStep(state, dt) {
   const n = Math.ceil((b.T - since - 1e-6) / dt);
   if (n <= 0) return;
   const left = n * dt;
-  if (!b.meet) {
-    if (left > B.lead || (since < B.soonest && left > 0.25)) return;
-    plan(state, n, dt);
-  }
-  const M = b.meet;
-  const r = M.rec ? state.byId[M.rec] : null;
+  const r = b.targetId ? state.byId[b.targetId] : null;
   if (!r) return;
+  if (!b.meet && left <= B.lead && (since >= B.soonest || left <= 0.3)) plan(state, n, dt, null, saves);
+  const M = b.meet;
+  if (!M) {
+    if (left < B.lead + 0.05 || left <= 0.35) remember(state, r);
+    return;
+  }
+  if (M.again && left <= B.again) {
+    M.again = false;
+    plan(state, n, dt, M, saves);
+  }
+  if (!M.def && !M.others.length) {
+    if (M.again) remember(state, r);
+    return;
+  }
   const edged = !!(M.gx || M.gy);
   if (edged) {
     // Edged off the ball by the man taking it.
-    held(M, r);
+    held(M, r, dt, b);
     close(r, M.rx + M.gx, M.ry + M.gy, M.rvx, M.rvy, left, dt, B.edgeAcc, r.attrs.speed);
-  } else if (M.def || M.others.length) {
+    const seen = r.route && r.route.run && r.route.run.seen;
+    if (seen) {
+      seen.vx = r.vx;
+      seen.vy = r.vy;
+    }
+  } else {
     // Follow where the receiver is really going.
-    const w = clamp(1 - left / 0.3, 0, 1) * 0.5;
+    const w = clamp(1 - left / 0.35, 0, 1) * 0.4;
     M.rx = lerp(M.rx, r.x + r.vx * left, w);
     M.ry = lerp(M.ry, r.y + r.vy * left, w);
   }
   let rx = M.rx + M.gx;
   let ry = M.ry + M.gy;
-  if (edged && left < 0.2) {
-    rx = r.x + r.vx * left;
-    ry = r.y + r.vy * left;
+  if (edged) {
+    const w = clamp(1 - left / 0.25, 0, 1);
+    rx = lerp(rx, r.x + r.vx * left, w);
+    ry = lerp(ry, r.y + r.vy * left, w);
   }
   const d = M.def ? state.byId[M.def] : null;
   if (d) {
-    held(M, d);
+    held(M, d, dt, b);
     spotFor(b, M, rx, ry, S);
     paceFor(M, r.vx, r.vy, d, S, left, E);
-    close(d, S.x, S.y, E.x, E.y, left, dt, B.burst, topOf(d));
-    keepOff(d, r, B.fight * (gapOf(d, r) / 0.6), dt, B.burst);
+    // Round the receiver's body when the straight way cuts across it.
+    const cx = d.x - r.x;
+    const cy = d.y - r.y;
+    const fx = S.x - rx;
+    const fy = S.y - ry;
+    const c = len(cx, cy);
+    const gap = fightOf(d, r);
+    if (c > 0.2 && left > 0.1 && passes(cx, cy, fx, fy) < gap * 0.9) {
+      const a0 = atan2(cy, cx);
+      const turn = angleDiff(a0, atan2(fy, fx));
+      const a = a0 + clamp(turn, -1.1, 1.1);
+      const rad = Math.max(gap + 0.12, Math.min(c, 1));
+      const part = clamp(1.1 / Math.max(1.1, Math.abs(turn)), 0.4, 1) * left;
+      const tx = r.x + (rx - r.x) * (part / left) + cos(a) * rad;
+      const ty = r.y + (ry - r.y) * (part / left) + sin(a) * rad;
+      close(d, tx, ty, E.x, E.y, Math.max(part, 0.12), dt, B.burst, topOf(d));
+    } else close(d, S.x, S.y, E.x, E.y, left, dt, B.burst, topOf(d));
+    keepOff(d, r, gap, dt, B.burst);
     if (len(d.vx, d.vy) < 4) face(d, b.from.x, b.from.y, dt);
-    if (M.reach < 0 && left <= B.hands) raise(state, M, d);
+    if (M.reach < 0 && left <= B.hands) raise(state, M, d, saves);
+    if (M.reach >= 0) foretell(state, M, d, rx, ry, left);
   }
   for (const o of M.others) {
     const q = state.byId[o.id];
     if (!freeMan(q, state.t)) continue;
-    held(M, q);
+    if (inLane(state, q.id)) {
+      // He is playing the ball in flight; that comes first.
+      delete M.pace[q.id];
+      if (q.solid) q.solid.blind = false;
+      continue;
+    }
+    held(M, q, dt, b);
     S.x = inX(rx + o.ox);
     S.y = inY(ry + o.oy);
     paceFor(M, r.vx, r.vy, q, S, left, E);
     close(q, S.x, S.y, E.x, E.y, left, dt, B.burst * 0.8, topOf(q));
+    keepOff(q, r, gapOf(q, r) + 0.08, dt, B.burst);
+    if (d) keepOff(q, d, gapOf(q, d) + 0.1, dt, B.burst);
   }
-  if (!screenThrow(state)) clear(state, M, r, d, dt);
   if (edged) hold(M, r);
   if (d) hold(M, d);
-  for (const o of M.others) hold(M, state.byId[o.id]);
+  for (const o of M.others) if (!inLane(state, o.id)) hold(M, state.byId[o.id]);
+  if (M.again) remember(state, r);
 }
 
-// A man moved from here goes on from the pace he was left with, whatever
-// his own steering asked for since.
-function held(M, p) {
-  const v = M.pace[p.id];
-  if (v) {
-    p.vx = v[0];
-    p.vy = v[1];
-  }
-}
-function hold(M, p) {
-  const v = M.pace[p.id];
-  if (v) {
-    v[0] = p.vx;
-    v[1] = p.vy;
-  } else M.pace[p.id] = [p.vx, p.vy];
+function inLane(state, id) {
+  const R = state.reaches;
+  for (let i = R.length - 1; i >= 0; i--) if (R[i].id === id && R[i].hit === null && R[i].kind === "lane") return true;
+  return false;
 }
 
-// Nobody near the catch runs through anybody else.
-function clear(state, M, r, d, dt) {
-  const B = CATCH_BODY;
-  const P = state.ball.target;
-  const D = state.defense;
-  for (let i = 0; i < D.length; i++) {
-    const a = D[i];
-    if (Math.abs(a.x - P.x) > 6 || Math.abs(a.y - P.y) > 6 || !freeMan(a, state.t)) continue;
-    if (a !== d) keepOff(a, r, d ? gapOf(a, r) + 0.05 : B.fight * (gapOf(a, r) / 0.6), dt, B.burst);
-    for (let j = 0; j < D.length; j++) {
-      const c = D[j];
-      if (c === a || a === d) continue;
-      if (Math.abs(a.x - c.x) > 2.5 || Math.abs(a.y - c.y) > 2.5) continue;
-      if (c !== d && j > i && freeMan(c, state.t) && len(c.x - P.x, c.y - P.y) > len(a.x - P.x, a.y - P.y)) continue;
-      if (c !== d && j < i && freeMan(c, state.t) && len(c.x - P.x, c.y - P.y) >= len(a.x - P.x, a.y - P.y)) continue;
-      keepOff(a, c, gapOf(a, c) + 0.08, dt, B.burst);
-    }
-  }
+function remember(state, r) {
+  const b = state.ball;
+  const W = b.was || (b.was = {});
+  note(W, r);
+  for (const d of state.defense) if (covering(d) && Math.abs(d.x - b.target.x) < 14 && Math.abs(d.y - b.target.y) < 14) note(W, d);
 }
 
 // ------------------------------------------------------------ arrival
 
+// Where each defender's own run had him. One left to run it is where he is.
 function shadow(state, M) {
   const out = [];
-  for (const q of M.runs) {
-    const g = ghost(state.byId[q.id]);
-    g.x = q.x;
-    g.y = q.y;
-    g.vx = q.vx;
-    g.vy = q.vy;
-    g.facing = q.facing;
-    out.push(g);
+  for (const d of state.defense) {
+    if (!covering(d)) continue;
+    const q = M.runs.find((e) => e.id === d.id);
+    if (q && M.pace[d.id]) out.push(Object.assign(ghost(d), q));
+    else out.push(d);
   }
-  for (const d of state.defense) if (covering(d) && !M.runs.some((q) => q.id === d.id)) out.push(d);
   return out;
 }
 
@@ -706,59 +909,53 @@ export function arriveCatch(state, rng) {
   const b = state.ball;
   if (!B.on || b.throwaway) return resolveCatch(state, rng);
   const M = b.meet || null;
-  const P = { x: b.target.x, y: b.target.y };
-  const odds = oddsAt(P.y - state.los);
-  let res;
-  let man = null;
-  if (M && M.rolls) {
-    const G = replay(M.rolls);
-    const was = resolveCatch(view(state, state.receivers, shadow(state, M)), G, odds);
-    for (let i = G.used(); i > 0; i--) rng.next();
-    res = { ...was };
-    delete res.near;
-    res.def = was.def ? state.byId[was.def.id] : null;
-    const r = state.byId[M.rec];
-    const d = M.def ? state.byId[M.def] : null;
-    let play = d && M.play !== "catch" ? M.play : playOf(was);
-    man = d || (play ? state.byId[(play === "pick" || !was.near ? was.def : was.near).id] : null);
-    if (play && man) {
-      const rec = d ? r : was.rec || r;
-      const got = settle(b, play, man, rec);
-      if (got) {
-        delete res.why;
-        res.rec = rec;
-        res.dr = len(rec.x - P.x, rec.y - P.y);
-        res.def = man;
-        res.dd = len(man.x - P.x, man.y - P.y);
-        res.kind = got === "pick" ? "int" : got === "breakup" ? "pbu" : "incomplete";
-        if (got === "contest") res.why = "contested";
-        if (got !== play) M.lost = `${play}>${got}`;
-      } else {
-        M.lost = M.lost || `${play}>none`;
-        res = alone(state, M.rolls, res);
-        man = null;
-      }
-    } else if (d) {
-      res.def = d;
-    }
-  } else {
-    res = resolveCatch(state, rng, odds);
-    const play = playOf(res);
-    if (play) {
-      man = play === "pick" || !res.near ? res.def : res.near;
-      const got = settle(b, play, man, res.rec);
-      if (got) {
-        delete res.why;
-        res.def = man;
-        res.kind = got === "pick" ? "int" : got === "breakup" ? "pbu" : "incomplete";
-        if (got === "contest") res.why = "contested";
-      } else {
-        res = alone(state, fixedDice(state), res);
-        man = null;
-      }
-    }
-    delete res.near;
+  delete b.was;
+  if (M) {
+    M.done = true;
+    letGo(state, M);
   }
+  const odds = oddsAt(b.target.y - state.los);
+  const rolls = M && M.rolls ? M.rolls : fixedDice(state);
+  const G = replay(rolls);
+  const own = M && M.rolls ? shadow(state, M) : null;
+  // The window the grade reads is the one their own runs left.
+  if (own && b.aim && Object.keys(M.pace).length) {
+    let w = Infinity;
+    for (const q of own) w = Math.min(w, len(q.x - b.aim.x, q.y - b.aim.y));
+    state.catchWindow = w;
+  }
+  const was = resolveCatch(own ? view(state, state.receivers, own) : state, G, odds);
+  for (let i = G.used(); i > 0; i--) rng.next();
+  let res = { ...was };
+  delete res.near;
+  res.def = was.def ? state.byId[was.def.id] : null;
+  const d = M && M.def ? state.byId[M.def] : null;
+  const set = d && M.play !== "catch";
+  const play = set ? M.play : playOf(was);
+  let man = null;
+  if (play) {
+    man = set ? d : state.byId[manOf(was, play).id];
+    const rec = set ? state.byId[M.rec] : was.rec;
+    let got = settle(b, play, man, rec);
+    // A contest settled early stands only while he could still play the ball.
+    if (got && set && was.why === "out of bounds") got = null;
+    if (got) {
+      delete res.why;
+      if (rec) {
+        res.rec = rec;
+        res.dr = len(rec.x - b.target.x, rec.y - b.target.y);
+      }
+      res.def = man;
+      res.dd = len(man.x - b.target.x, man.y - b.target.y);
+      res.kind = got === "pick" ? "int" : got === "breakup" ? "pbu" : "incomplete";
+      if (got === "contest") res.why = "contested";
+      if (M && got !== play) M.lost = `${play}>${got}`;
+    } else {
+      if (M && !M.lost) M.lost = `${play}>none`;
+      res = was.why === "out of bounds" ? res : alone(state, rolls, res);
+      man = null;
+    }
+  } else if (d) res.def = d;
   record(state, M, res, man);
   return res;
 }
@@ -783,6 +980,10 @@ function alone(state, rolls, was) {
 
 function record(state, M, res, man) {
   if (!state.reaches) return;
+  if (state.ballTouch && state.ballTouch.lane) {
+    if (M) shut(state, M);
+    return;
+  }
   const B = CATCH_BODY;
   const b = state.ball;
   const t = state.t;
@@ -794,7 +995,7 @@ function record(state, M, res, man) {
   let by = man;
   if (!kind && res.kind === "complete" && M && M.play === "catch" && r && r.id === M.rec) {
     const d = state.byId[M.def];
-    if (len(d.x - x, d.y - y) <= B.hand + 0.35) {
+    if (len(d.x - x, d.y - y) <= handOf(d) + 0.35) {
       kind = "catch";
       by = d;
     }
@@ -806,10 +1007,17 @@ function record(state, M, res, man) {
     reach.t = t;
     reach.t1 = t + B.after;
     reach.hit = hit && reach.id === by.id;
-    if (reach.hit) {
-      reach.x = x;
-      reach.y = y;
-    }
+    if (by && reach.id === by.id) reach.play = kind;
+    const d = state.byId[reach.id];
+    const w = state.byId[reach.with];
+    reach.ax = d.x;
+    reach.ay = d.y;
+    reach.rx = w.x;
+    reach.ry = w.y;
+  }
+  if (by && (!reach || reach.id !== by.id)) {
+    // Contact nobody planned for: his hands still go up for it.
+    state.reaches.push({ id: by.id, t0: Math.max(b.releaseT, t - 0.25), t, t1: t + B.after, kind: "contest", x, y, z, hand: handFor(by, x, y, kind !== "breakup"), hit, play: kind, with: r ? r.id : null, ax: by.x, ay: by.y, rx: r ? r.x : x, ry: r ? r.y : y });
   }
   if (!kind) return;
   const g = dice(state, "out");
@@ -829,9 +1037,9 @@ function record(state, M, res, man) {
     touch.by = r.id;
     touch.force = clamp(0.15 + 0.3 * pace, 0, 1);
     // Off his hands: on a little with him, up or down, to one side.
-    const on = 1 + 1.5 * j;
-    const lat = side * (0.6 + 1.2 * k);
-    touch.out = { vx: r.vx * 0.6 + ux * on - uy * lat, vy: r.vy * 0.6 + uy * on + ux * lat, vz: j < 0.6 ? 1.5 + 2 * k : -0.5 - k };
+    const on = 1.5 + 1.5 * j;
+    const lat = side * (1 + 1.2 * k);
+    touch.out = leaves(r.vx * 0.6 + ux * on - uy * lat, r.vy * 0.6 + uy * on + ux * lat, j < 0.6 ? 1.5 + 2 * k : -0.5 - k, ux, uy);
   } else {
     const d = by;
     const gap = r ? len(d.x - r.x, d.y - r.y) : 9;
@@ -869,18 +1077,30 @@ function record(state, M, res, man) {
       let ox = sx * 0.7 + ux * 0.6 - uy * side * 0.25 * j;
       let oy = sy * 0.7 + uy * 0.6 + ux * side * 0.25 * j;
       const ol = len(ox, oy) || 1;
-      const sp = clamp(vin * (0.22 + 0.12 * k), 3, 8);
-      touch.out = { vx: (ox / ol) * sp + d.vx * 0.3, vy: (oy / ol) * sp + d.vy * 0.3, vz: clamp(vz * 0.2, -2, 1) + (j < 0.55 ? 1.5 + 2.5 * k : -1 - 1.5 * k) };
+      const sp = clamp(vin * (0.22 + 0.12 * k), 3.5, 7.5);
+      touch.out = leaves((ox / ol) * sp + d.vx * 0.3, (oy / ol) * sp + d.vy * 0.3, clamp(clamp(vz * 0.2, -1.5, 1) + (j < 0.55 ? 1.5 + 2.5 * k : -0.5 - k), -2.5, 4.5), ux, uy);
     } else {
       touch.part = "hands";
       touch.force = clamp(0.35 + closing / 8 + 0.1 * j, 0, 1);
       // Jarred loose: up and away from the hit.
-      const sp = 1.5 + 1.5 * k + Math.min(2, closing * 0.3);
+      const sp = 2 + 1.5 * k + Math.min(2, closing * 0.3);
       const lat = side * (0.5 + k);
-      touch.out = { vx: r.vx * 0.5 + nx * sp - ny * lat, vy: r.vy * 0.5 + ny * sp + nx * lat, vz: 1.8 + 2.2 * j };
+      touch.out = leaves(r.vx * 0.5 + nx * sp - ny * lat, r.vy * 0.5 + ny * sp + nx * lat, 1.8 + 2.2 * j, nx, ny);
     }
   }
   state.ballTouch = touch;
+}
+
+// The velocity a loose ball leaves with, kept between 3 and 10 yd/s across.
+function leaves(vx, vy, vz, ux, uy) {
+  let h = len(vx, vy);
+  if (h < 0.3) {
+    vx = ux;
+    vy = uy;
+    h = 1;
+  }
+  const k = clamp(h, 3, 10) / h;
+  return { vx: vx * k, vy: vy * k, vz };
 }
 
 // A pick on the right read thrown on time is broken up instead.
@@ -895,7 +1115,8 @@ export function savedPick(state) {
   const g = dice(state, "saved");
   const side = g.next() < 0.5 ? -1 : 1;
   k.kind = "breakup";
+  for (const q of state.reaches || []) if (q.kind === "contest" && q.id === k.by && q.t === k.t) q.play = "breakup";
   k.part = "hand";
   k.force = Math.max(k.force, 0.5);
-  k.out = { vx: ((fx / fl) * 0.6 - (fy / fl) * side * 0.8) * 4.5 + d.vx * 0.3, vy: ((fy / fl) * 0.6 + (fx / fl) * side * 0.8) * 4.5 + d.vy * 0.3, vz: 1 + 2 * g.next() };
+  k.out = leaves(((fx / fl) * 0.6 - (fy / fl) * side * 0.8) * 4.5 + d.vx * 0.3, ((fy / fl) * 0.6 + (fx / fl) * side * 0.8) * 4.5 + d.vy * 0.3, 1 + 2 * g.next(), fx / fl, fy / fl);
 }
