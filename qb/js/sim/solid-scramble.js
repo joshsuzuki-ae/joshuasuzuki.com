@@ -20,7 +20,8 @@
 //   glide   { x, y, ux, uy, until, hold, on } the way contact turned his feet
 //   jam     seconds he has been held up against bodies
 //   lane    the way through bodies he picked for himself (openLane)
-//   over    { id: { t0, until } } pursuers on a keep going over the line
+//   over    { id: { t0, until, top } } pursuers on a keep going over the line
+//   back    { fixed, blind, by: { id: { side, hit } } } while he takes his drop up again
 
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { atan2, sin, cos } from "./math.js";
@@ -60,6 +61,16 @@ export const SCRAMBLE_RULES = {
   jamOver: 0.4, // seconds that takes to be full
   squeeze: 0.86, // share of the gap left when he is squeezed through a tight hole
   hard: 9, // yd/s of closing speed that makes a full-force bump
+  // Taking his drop up again after a brief breakout.
+  back: true,
+  backLook: 0.5, // seconds ahead a free teammate steers round him
+  backRoom: 0.35, // yards before touching over which a body gives way to him
+  backDec: 20, // yd/s per second that body takes the closing speed up at
+  backMost: 4, // most yd/s it gives at
+  backAcc: 40, // yd/s per second it builds that at
+  backShare: 0.15, // share of the way round he takes off a free teammate
+  backPair: 0.5, // and off a blocked pair
+  backLean: 2, // most yd/s he leans off his way back for it
   // Teammates who see him coming.
   aside: true,
   shared: false, // whether a free teammate's step aside is left to the general solver
@@ -340,9 +351,11 @@ const NEAR = []; // scratch, filled and emptied within one step
 // Once a step, before any pair is looked at.
 export function scrambleStep(state, dt, how) {
   if (!solidQb(state) || !(dt > 0)) return;
+  if (state.qbBody && state.qbBody.back && !regaining(state, how)) leaveBack(state, state.qbBody);
   if (how !== "play" || !afoot(state)) {
     if (state.qbBody) {
       rest(state, state.qbBody);
+      if (regaining(state, how)) makeWay(state, state.qbBody, dt);
       if (K.pack && how === "struggle" && state.struggle && state.tackle && state.tackle.carrier === state.qb.id) spread(state, dt);
     }
     return;
@@ -429,6 +442,7 @@ function gather(list, qb) {
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function scrambleRule(state, a, b, how, out) {
   const B = state.qbBody;
+  if (B && B.back && how === "play" && K.on) return backRule(state, a, b, out);
   if (!B || !B.on || how !== "play" || !K.on) return false;
   const qb = state.qb;
   if (a !== qb && b !== qb) return false;
@@ -1432,4 +1446,158 @@ export function overTop(state, d, tx, ty, v, dt) {
     d.kin.asked = true;
   }
   return true;
+}
+
+// ------------------------------------------------------------ back to the drop
+
+// Whether he is on the drop he took up again after a brief breakout. That
+// path is planned (freeRide in free-scramble.js), so whatever the solver
+// did to him would be undone in the next step.
+function regaining(state, how) {
+  const f = state.free;
+  return K.back && how === "play" && !!f && !!f.ride && !!f.ride.again && state.phase === "live" && !state.struggle && !!state.qb.solid;
+}
+
+// The yards he keeps off `p` then, or 0 for a body left to the solver.
+function backGap(state, p) {
+  const gap = gapTo(state.qb, p);
+  if (p.side === "D") return p.down > 0 || !held(state, p) ? 0 : Math.min(gap, K.chase);
+  if (meshing(state, p) > 0 || (state.mesh && p.id === state.mesh.rb && state.mesh.given === null)) return 0;
+  // Close behind the line coming off the snap under center.
+  if (state.t < 0.5 && state.clock && state.clock.kind === "center") return Math.min(gap, 0.45);
+  return gap;
+}
+
+// The share of the way round `p` that he takes himself.
+function backShare(state, p) {
+  const s = p.solid;
+  if (s && (s.fixed || s.rail || s.role === 5)) return 1; // 5: ROLE.rail
+  return tieOf(p) != null || partnerOf(state, p) ? K.backPair : K.backShare;
+}
+
+function backRule(state, a, b, out) {
+  const qb = state.qb;
+  if (a !== qb && b !== qb) return false;
+  const o = a === qb ? b : a;
+  const gap = backGap(state, o);
+  if (!gap) return false;
+  out.gap = Math.min(out.gap, gap) - K.backstop;
+  out.give = a === qb ? 0 : 1;
+  out.kind = "";
+  out.slip = true;
+  out.avoid = o.pos !== "OL" && tieOf(o) == null && !(o.down > 0);
+  out.look = K.backLook;
+  out.room = 0.05;
+  out.long = 0.6;
+  out.keep = 0.8;
+  return true;
+}
+
+function leaveBack(state, B) {
+  const S = state.qb.solid;
+  if (S) {
+    if (B.back.fixed) S.fixed = false;
+    if (B.back.blind) S.blind = false;
+  }
+  B.back = null;
+}
+
+// Bodies in his way back to the drop give way ahead of him, a little at a
+// time. What they can't give in time he leans off (leanOff).
+function makeWay(state, B, dt) {
+  const qb = state.qb;
+  const S = qb.solid;
+  if (!B.back) {
+    B.back = { fixed: !S.fixed, blind: !S.blind, by: {} };
+    S.fixed = S.blind = true;
+    S.shake = S.out = S.pin = 0;
+    if (S.on && !S.rail) {
+      S.on = S.still = false;
+      S.of = null;
+      S.side = 0;
+      S.sx = S.sy = S.rest = 0;
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    const list = i ? state.defense : state.offense;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
+      let nx = p.x - qb.x;
+      let ny = p.y - qb.y;
+      if (nx > 3 || nx < -3 || ny > 3 || ny < -3 || p === qb) continue;
+      const d = len(nx, ny);
+      if (d < 1e-4) continue;
+      nx /= d;
+      ny /= d;
+      const close = (qb.vx - p.vx) * nx + (qb.vy - p.vy) * ny;
+      const gap = backGap(state, p);
+      if (!gap) continue;
+      const room = d - gap;
+      // Coming together fast, it starts sooner.
+      if (room > Math.max(K.backRoom, (close * close) / (2 * K.backDec))) continue;
+      const allow = room > 0 ? Math.sqrt(2 * K.backDec * room) : Math.max(room * 8, -K.part);
+      if (close <= allow) continue;
+      const share = backShare(state, p);
+      if (share >= 1) continue;
+      const mate = partnerOf(state, p);
+      const given = Math.max(0, p.vx * nx + p.vy * ny);
+      const dv = Math.min((close - allow) * (1 - share * 0.5), K.backAcc * dt, Math.max(0, Math.max(K.backMost, qb.vx * nx + qb.vy * ny) - given));
+      if (dv <= 0) continue;
+      // Off to the side he is already going by on, more than straight back.
+      const tx = -ny;
+      const ty = nx;
+      const by = (p.vx - qb.vx) * tx + (p.vy - qb.vy) * ty;
+      const c = B.back.by[p.id] || (B.back.by[p.id] = { side: Math.abs(by) > 0.2 ? (by > 0 ? 1 : -1) : (p.x - state.ballX) * tx >= 0 ? 1 : -1, hit: false });
+      const sw = Math.min(Math.max(0, 1.2 - by * c.side), 10 * dt) * c.side;
+      shove(p, mate, nx * dv + tx * sw, ny * dv + ty * sw);
+      if (close > 1.5 && room < K.skin && !c.hit) {
+        c.hit = true;
+        const r = state.bumps[bump(state, qb, p, "brush", nx, ny, close, clamp(close / K.hard, 0.1, 0.4), -c.side)];
+        r.t1 = state.t + 0.15;
+        r.db.vx = r3(nx * dv * 4);
+        r.db.vy = r3(ny * dv * 4);
+      }
+    }
+  }
+}
+
+// Bends the velocity `w` ({ x, y }) he means to catch his drop up with off
+// any body in the way. The caller's own limit on how fast that velocity
+// changes keeps the bend smooth. True when it bent.
+export function leanOff(state, w) {
+  if (!K.back || !solidQb(state)) return false;
+  const qb = state.qb;
+  let bent = false;
+  for (let i = 0; i < 2; i++) {
+    const list = i ? state.defense : state.offense;
+    for (let j = 0; j < list.length; j++) {
+      const p = list[j];
+      let nx = p.x - qb.x;
+      let ny = p.y - qb.y;
+      if (nx > 1.6 || nx < -1.6 || ny > 1.6 || ny < -1.6 || p === qb) continue;
+      const d = len(nx, ny);
+      if (d < 1e-4 || d > 1.6) continue;
+      const gap = backGap(state, p);
+      if (!gap) continue;
+      const room = d - gap;
+      if (room > 0.6) continue;
+      nx /= d;
+      ny /= d;
+      const close = (w.x - p.vx) * nx + (w.y - p.vy) * ny;
+      const allow = room > 0 ? Math.sqrt(2 * 8 * room) : Math.max(room * 8, -1);
+      if (close <= allow) continue;
+      const share = backShare(state, p);
+      const dv = Math.min((close - allow) * share, K.backLean);
+      w.x -= nx * dv;
+      w.y -= ny * dv;
+      // And round him, the way he is already going by.
+      const c = state.qbBody && state.qbBody.back && state.qbBody.back.by[p.id];
+      const by = (w.x - p.vx) * -ny + (w.y - p.vy) * nx;
+      const side = c ? -c.side : by >= 0 ? 1 : -1;
+      w.x -= ny * side * dv * 0.6;
+      w.y += nx * side * dv * 0.6;
+      bent = true;
+    }
+  }
+  return bent;
 }

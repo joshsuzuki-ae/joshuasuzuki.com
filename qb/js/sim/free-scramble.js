@@ -39,7 +39,7 @@ import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
-import { solidQb, glideStep } from "./solid-scramble.js";
+import { solidQb, glideStep, leanOff } from "./solid-scramble.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
 export const FREE = {
@@ -391,6 +391,8 @@ function capPace(r, vx, vy, most) {
 // The pace he may catch the drop up at.
 const catchPace = (state, g) => Math.max(FREE.regain, hypot(g.vx, g.vy), Math.min(legsOf(state.qb), hypot(g.vx, g.vy) + FREE.regainOver));
 
+const LEAN = { x: 0, y: 0 }; // scratch for one tick
+
 // One tick of catching up with the drop after a brief breakout. `lag` is
 // how far off the drop's path he is and how fast that changes. `g` has
 // taken its velocity for this tick.
@@ -402,6 +404,14 @@ function regain(state, r, dt) {
   const close = spent ? 0 : Math.min(Math.sqrt(2 * FREE.regainAccel * 0.5 * d), d * 6, d / dt);
   let wx = g.vx - (d > 1e-6 ? (l.x / d) * close : 0);
   let wy = g.vy - (d > 1e-6 ? (l.y / d) * close : 0);
+  if (state.solid) {
+    LEAN.x = wx;
+    LEAN.y = wy;
+    if (leanOff(state, LEAN)) {
+      wx = LEAN.x;
+      wy = LEAN.y;
+    }
+  }
   const w = hypot(wx, wy);
   const top = catchPace(state, g);
   if (w > top) {

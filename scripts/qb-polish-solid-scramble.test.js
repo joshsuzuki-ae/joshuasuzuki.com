@@ -1,7 +1,8 @@
 // A quarterback on the move among solid bodies (qb/js/sim/solid-scramble.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnap, command, step } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, DT } from "../qb/js/sim/engine.js";
+import { FREE, freeReady } from "../qb/js/sim/free-scramble.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { copySnap } from "../qb/js/sim/oracle-replay.js";
@@ -139,4 +140,35 @@ test("switched off, it leaves the snap alone", () => {
   } finally {
     SCRAMBLE_RULES.on = true;
   }
+});
+
+test("taking the drop up again past a teammate, he turns back smoothly", () => {
+  let n = 0;
+  for (const [formation, concept, x, y] of [["gunDoubles", "stick", 1, 0], ["gunDoubles", "slantFlat", 1, 0], ["ucDoubles", "stick", 1, 0], ["ucDoubles", "smash", 1, 0], ["ucDoubles", "verts", 1, 0]]) {
+    const s = createSnap({ seed: 42, knobs: KNOBS, los: 50, ballX: FIELD_WIDTH / 2, dir: 1, down: 1, togo: 10, formation, concept, kill: "smash", coverage: "cover3", auto: true, scramble: true, freeScramble: true });
+    command(s, { type: "snap" });
+    for (const d of s.defense) d.down = 99;
+    s.rushers = [];
+    s.hitchN = 1e9;
+    while (live(s) && !freeReady(s)) step(s);
+    command(s, { type: "move", x, y, manual: true, pace: 1 });
+    for (let i = 0; i < 15; i++) step(s);
+    move(s, 0, 0);
+    let most = 0;
+    for (let i = 0; i < 150 && live(s); i++) {
+      const { vx, vy } = s.qb;
+      step(s);
+      if (i === 0 && !s.free.ride) break;
+      most = Math.max(most, Math.hypot(s.qb.vx - vx, s.qb.vy - vy));
+      for (const p of s.offense) if (p !== s.qb) assert.ok(apart(p, s.qb) > 0.5, `${concept} came within ${apart(p, s.qb)} of ${p.id}`);
+      if (!s.free.ride || !s.free.ride.lag) break;
+    }
+    if (s.free.firstBroke === undefined) continue;
+    n++;
+    assert.ok(most <= FREE.regainPlant * DT + 1e-6, `${concept} changed ${most} yd/s in a tick`);
+    for (let i = 0; i < 180 && s.free.ride; i++) step(s);
+    step(s);
+    assert.ok(!s.qb.solid.fixed, "the solver has him again");
+  }
+  assert.ok(n >= 3, `${n} drops resumed`);
 });
