@@ -1,0 +1,201 @@
+// The live helmet camera around a throw and after a handoff
+// (qb/fp/js/camera/watch*.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { command, createSnap, step } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { createRunFilm } from "../qb/js/sim/run-film.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
+import * as v from "../qb/fp/js/view.js";
+import { OVER, overLimit } from "../qb/fp/js/camera/watch.js";
+import { TURN, leaveFor, swing } from "../qb/fp/js/camera/watch-turn.js";
+import { ASIDE, createSight, hidden, leanFor, stepAside, keepSight, easeAside } from "../qb/fp/js/camera/watch-sight.js";
+import { RUN } from "../qb/fp/js/camera/watch-run.js";
+import { DT, DOWNFIELD, camera, see, onScreen, finite } from "./qb-camera-plays.js";
+
+function staged(concept, formation = "gunTrips", more = {}) {
+  const s = createSnap({ seed: 11, knobs: KNOBS, auto: false, ballX: 26.67, dir: 1, formation, concept, coverage: "cover2", los: 40, down: 1, togo: 10, ...SNAP_OPTIONS, playerEyes: true, ...more });
+  command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
+    command(s, { type: "hut" });
+    step(s);
+  }
+  assert.equal(s.phase, "live");
+  return s;
+}
+const frame = (c, s, dt = DT) => {
+  v.updateView(c.view, s, see(c.ctx, s), dt);
+  v.cameraOf(c.view, 0, c.cam, c.ctx.aspect);
+  assert.ok(finite(c.cam));
+  return c.cam;
+};
+const read = (s, key) => s.reads.map((r) => s.byId[r.id]).find((p) => p.routeKey === key);
+
+// Plays a throw pressed at `at`, calling `each` after every frame.
+function thrown(s, id, at, cams, each, fps = 60) {
+  let done = false, t = 0;
+  const dt = 1 / fps;
+  for (let i = 0; i < fps * 12 && s.phase !== "dead"; i++) {
+    if (s.phase === "live") {
+      if (s.drop.rpo && s.t < s.drop.mesh && !s.pullRequested) command(s, { type: "pull" });
+      if (!done && s.t >= at) done = command(s, { type: "throw", id, throwType: "bullet" });
+    }
+    for (t += dt; t >= DT - 1e-9; t -= DT) step(s);
+    for (const c of cams) frame(c, s, dt);
+    if (each(s) === false) break;
+  }
+}
+
+test("a short throw is watched from his eyes and a deep one rises gently", () => {
+  assert.equal(overLimit(10), 0);
+  assert.ok(overLimit(20) < 0.6 && overLimit(40) <= OVER.most);
+  const lift = (concept, key, at) => {
+    const s = staged(concept, "gunDoubles");
+    const c = camera();
+    const p = s.offense.find((m) => key.includes(m.routeKey));
+    let top = 0, climb = 0, was = null, far = 0;
+    thrown(s, p.id, at, [c], () => {
+      if (s.phase === "live") return;
+      if (s.phase !== "air") return false;
+      far = Math.hypot(s.throwInfo.aim.x - s.throwInfo.qb.x, s.throwInfo.aim.y - s.throwInfo.qb.y);
+      top = Math.max(top, c.view.z - 1.8);
+      if (was !== null) climb = Math.max(climb, (c.view.z - was) / DT);
+      was = c.view.z;
+    });
+    return { top, climb, far };
+  };
+  const short = lift("mesh", ["checkdown", "swing", "flat"], 2.2);
+  assert.ok(short.far > 0 && short.far < 15, `a short throw (${short.far})`);
+  assert.ok(short.top < 1e-6, `no lift (${short.top})`);
+  const deep = lift("verts", ["go", "seam"], 2.6);
+  assert.ok(deep.far > 26, `a deep throw (${deep.far})`);
+  assert.ok(deep.top > 0.6 && deep.top <= OVER.most + 1e-6, `lifts ${deep.top}`);
+  assert.ok(deep.climb < 1.9, `climbs at ${deep.climb} yd/s`);
+});
+
+test("a turn keeps under its cap and a quick target is left off the middle", () => {
+  const k = { x: 0, v: 0, a: 0 };
+  let peak = 0;
+  for (let i = 0; i < 180; i++) peak = Math.max(peak, (swing(k, 1.2, 0, DT, TURN.top), k.v));
+  assert.ok(peak <= TURN.top + 1e-9 && Math.abs(k.x - 1.2) < 0.01);
+  assert.ok(leaveFor(0.8, 0.6, 0.6, 0.8) > 0.2);
+  assert.equal(leaveFor(0.8, 2.5, 2.5, 0.8), 0);
+});
+
+test("a lean and a step aside clear the look, and the step is undone after the draw", () => {
+  const man = (id, x, y, pos = "OL") => ({ id, x, y, vx: 0, vy: 0, pos });
+  const qb = man("qb", 20, 10, "QB"), a = man("a", 20.15, 14), b = man("b", 20.2, 15, "DL");
+  const s = { qb, phase: "air", offense: [qb, a], defense: [b], byId: { qb, a, b }, blocks: [{ by: "a", on: "b", t1: null }] };
+  const before = hidden(s, 20, 10, 1.8, 20, 30, null);
+  assert.ok(before > 0.5);
+  const l = leanFor(s, 20, 10, 1.8, 20, 30, null, 0);
+  assert.ok(l < 0 && hidden(s, 20 + l, 10, 1.8, 20, 30, null) < before);
+  const o = createSight(), view = { mode: "helmet" };
+  keepSight(view, o, s.offense);
+  for (let i = 0; i < 60; i++) stepAside(o, s, 20, 10, 1.8, 20, 30, null, 0, DT, true);
+  const sh = easeAside(view, s);
+  assert.equal(sh.length, 2);
+  assert.ok(a.x > 20.15 && Math.abs(a.x - 20.15 - (b.x - 20.2)) < 1e-9 && a.x - 20.15 <= ASIDE.most + 1e-9, "a pair goes together");
+  assert.ok(hidden(s, 20, 10, 1.8, 20, 30, null) < 0.2);
+  v.restoreNearLens(sh);
+  assert.deepEqual([a.x, a.y, b.x, b.y], [20.15, 14, 20.2, 15]);
+});
+
+test("the RPO bubble opens into view and the turn starts when the throw is pressed, on the drawn camera only", () => {
+  const s = staged("rpo");
+  const p = read(s, "bubble");
+  const c = camera("helmet", { opens: true }), plain = camera("helmet", { polish: false });
+  let early = null, peak = 0, was = null, last = null, jump = 0, live = true;
+  thrown(s, p.id, 0.8, [c, plain], () => {
+    if (s.phase === "live") {
+      assert.deepEqual([c.view.yaw, c.view.pitch, c.view.z], [plain.view.yaw, plain.view.pitch, plain.view.z]);
+      if (s.t > 0.75 && !early) early = onScreen(c.cam, c.ctx.aspect, p.x, p.y, 1.2).x;
+    } else if (s.phase !== "air") return false;
+    if (was !== null) {
+      const d = Math.abs(v.angleDiff(was, c.cam.yaw));
+      peak = Math.max(peak, d / DT);
+      if (live && s.phase === "air") jump = d;
+    }
+    live = s.phase === "live";
+    was = c.cam.yaw;
+    if (!live) last = onScreen(c.cam, c.ctx.aspect, s.ball.target.x, s.ball.target.y, 1.2).x;
+  });
+  assert.ok(Math.abs(early) < 1, `in view before the press (${early})`);
+  assert.ok(peak <= TURN.most + 0.05, `peaks at ${peak} rad/s`);
+  assert.ok(jump <= peak * DT + 1e-9, "no jump at the release");
+  assert.ok(Math.abs(last) < 0.8, `in view at the catch (${last})`);
+});
+
+test("with the opening turn off, and on a shovel, the drawn view keeps its place", () => {
+  const s = staged("rpo");
+  const off = camera();
+  for (let i = 0; i < 50; i++) {
+    step(s);
+    frame(off, s);
+  }
+  assert.equal(off.cam.yaw, off.view.yaw);
+
+  const t = staged("shovel", "gunTrey");
+  const key = t.byId[t.conflictId];
+  const c = camera("helmet", { opens: true, softLook: true });
+  const to = v.openingYaw(t, c.ctx.aspect);
+  const side = Math.sign(v.angleDiff(DOWNFIELD, Math.atan2(key.y - t.qb.y, key.x - t.qb.x)));
+  command(t, { type: "pull" });
+  for (let i = 0; i < 50; i++) {
+    if (t.t >= 0.15) c.ctx.look.yaw += (to - c.ctx.look.yaw) * (1 - Math.exp(-DT * 16));
+    step(t);
+    frame(c, t);
+    assert.ok(side * v.angleDiff(DOWNFIELD, c.cam.yaw) > -0.03, "never away from the defender read");
+  }
+  assert.ok(Math.abs(onScreen(c.cam, c.ctx.aspect, key.x, key.y, 2).x) < 1);
+  const held = { ...c.cam };
+  assert.deepEqual(frame(c, t, 0), held, "a held frame holds");
+});
+
+test("after a handoff the camera stays with the runner", () => {
+  for (const formation of ["iPro", "gunDoubles"]) {
+    const s = staged("zoneRun", formation, { runType: "insideZone", kill: "stick" });
+    const c = camera();
+    let film = null, from = null, back = 0, n = 0, seen = 0;
+    for (let i = 0; i < 900 && !(film && film.done); i++) {
+      if (film) film.step(DT);
+      else step(s);
+      if (!film && s.phase === "dead") film = createRunFilm(s);
+      frame(c, s);
+      if (!film) continue;
+      from ||= { ...c.view };
+      back = Math.max(back, from.y - c.view.y);
+      const rb = s.byId[s.carrier];
+      if (film.t > 0.8) {
+        n++;
+        if (Math.abs(onScreen(c.cam, c.ctx.aspect, rb.x, rb.y, 1.1).x) < 0.7) seen++;
+      }
+    }
+    assert.ok(film && n > 10, "a handoff was run");
+    assert.ok(back < 0.4, `${formation}: goes back ${back} yd`);
+    assert.ok(seen > n * 0.9, `${formation}: runner in view ${seen}/${n}`);
+    assert.ok(c.view.z - 1.8 <= RUN.lift + 1e-6 && c.view.z - 1.8 > 0.4);
+  }
+});
+
+test("the same turn at 30 and 120 frames a second", () => {
+  const at = (fps) => {
+    const s = staged("rpo");
+    const c = camera("helmet", { opens: true });
+    let yaw = 0;
+    thrown(s, read(s, "bubble").id, 0.6, [c], () => {
+      yaw = c.cam.yaw;
+      if (s.t >= 1.5) return false;
+    }, fps);
+    return yaw;
+  };
+  assert.ok(Math.abs(v.angleDiff(at(30), at(120))) < 0.08);
+});
+
+test("the page asks for it", () => {
+  const main = fs.readFileSync(new URL("../qb/fp/js/main.js", import.meta.url), "utf8");
+  assert.match(main, /viewCtx\.opens = !!ctl\.openingTurn;/);
+  assert.match(main, /easeAside\(view, drawState\)/);
+  assert.match(main, /restoreNearLens\(asideShifts\);/);
+});
