@@ -10,6 +10,7 @@ import { socketQ, NB, restFrom, createSkeleton, measure, makeFK, newPose, copy, 
 import { within, add, sub, mul, mad, len, mix, norm, perp, put3, put4, get4, ID, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "./vec.js";
 import { ballInHands } from "../../js/gameday/rig.js";
 import { createDriver } from "./driver.js";
+import { createTrunks } from "./solid-drawn.js";
 import { holdFall } from "../camera/hold-fall.js";
 import { bridge, oldBody, createBridgeMemo } from "./bridge.js";
 import { BALL, createGrip, stepGrip, weight, clearChest, hold, setSocket } from "./grip.js";
@@ -28,7 +29,6 @@ import { createLayers } from "./layers/index.js";
 import { createAftermath } from "./aftermath.js";
 import { createHandover } from "../camera/handover-ease.js";
 import { hypot2 } from "../../js/gameday/hypot.js";
-import { createTrunks } from "./solid-drawn.js";
 import { report, tookOf, rebaseFrom, copyFrame, splay, leftOf, easeHands, toldOf, keepArm, mixArm } from "./report.js";
 
 export const BUILDS = { quarterback: 1.01, receiver: 0.98, lineman: 1.05 };

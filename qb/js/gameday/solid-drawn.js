@@ -13,14 +13,14 @@ import { scrambling } from "./free-animation.js";
 
 export const GUARD = {
   on: true,
-  fit: 0.9, // share of the simulation's touching distance kept between roots
-  trunk: 0.78, // and between the axes of two posed trunks
+  fit: 0.8, // share of the simulation's touching distance kept between roots
+  trunk: 0.74, // and between the axes of two posed trunks
   grow: 0.8, // how much of a larger figure's extra size that distance takes on
   most: 0.2, // furthest one man is moved, in yards
   alone: 1.5, // times that when the other man cannot give
   ahead: 0.14, // seconds ahead a closing pair is judged
   tail: 0.3, // seconds after a block ends that its two men keep its spacing
-  mesh: 0.45, // seconds either side of the exchange kept as it was
+  mesh: 0.5,  // seconds either side of the exchange kept as it was
   contest: 0.6, // seconds after the catch that the men at it are left to the catch
   near: 2.2, // yards from where the ball comes down that count as going for it
   gain: 12, // how quickly the offset closes on what is wanted, per second
@@ -88,7 +88,7 @@ function tie(m, hold, mate) {
 // itself (gfx/anim), and may hand over what it posed through `seen`.
 export function createGuard(posed = false) {
   const men = [], byId = new Map();
-  let s = null, t = 0, eyes = null, n = 0, seen = null, meshA = null, meshB = null, runner = false, fresh = false;
+  let s = null, t = 0, eyes = null, n = 0, seen = null, meshA = null, meshB = null, under = false, runner = false, fresh = false;
 
   const manAt = (id) => (id == null ? undefined : byId.get(id));
   const pair = (a, b, hold) => {
@@ -101,6 +101,7 @@ export function createGuard(posed = false) {
   function kept(a, b) {
     const A = a.guard, B = b.guard;
     if (A.hold !== FREE && B.hold !== FREE) return true;
+    if (under && (A.qb || B.qb) && A.it.p.side === B.it.p.side) return true;
     if (meshA !== null && ((A.id === meshA && B.id === meshB) || (A.id === meshB && B.id === meshA))) return true;
     return A.mate === B.id || A.mate2 === B.id || B.mate === A.id || B.mate2 === A.id;
   }
@@ -109,7 +110,8 @@ export function createGuard(posed = false) {
     n = list.length;
     byId.clear();
     const qb = s.qb, qid = qb ? qb.id : null;
-    runner = !!qb && s.phase === "live" && !s.carrier && (scrambling(s) || !!s.qbRunner);
+    const body = s.qbBody;
+    runner = !!qb && s.phase === "live" && !s.carrier && (body && Number.isFinite(body.since) ? t >= body.since - 1e-6 : scrambling(s) || !!s.qbRunner);
     for (let i = 0; i < n; i++) {
       const it = list[i], p = it.p, q = it.pose, m = men[i] || (men[i] = makeMan()), B = bulkOf(p);
       m.it = it; m.id = p.id; m.i = i; it.guard = m;
@@ -157,11 +159,13 @@ export function createGuard(posed = false) {
     }
     // The exchange.
     meshA = meshB = null;
+    // Under center he stands close behind the line at the snap.
+    under = t < 0.5 && !!s.clock && s.clock.kind === "center";
     const M = s.mesh, d = s.drop;
     if (qid !== null) {
       if (M && typeof M === "object" && M.rb != null && Number.isFinite(M.t)) {
         const from = Math.min(M.t0 ?? M.t, M.reach ?? M.t) - GUARD.mesh, to = (M.t1 ?? M.t) + GUARD.mesh;
-        if ((t >= from && t <= to) || (M.kind !== "fake" && s.phase === "live" && t <= to)) { meshA = qid; meshB = M.rb; }
+        if ((t >= from && t <= to) || (M.kind !== "fake" && s.phase === "live" && (t <= to || M.given === null))) { meshA = qid; meshB = M.rb; }
       } else if (d && (d.mesh || d.run || d.shovel) && s.phase === "live") {
         for (let i = 0; i < n; i++) { const k = men[i].it.p.routeKey; if (k === "mesh" || k === "shovel") { meshA = qid; meshB = men[i].id; break; } }
       }
@@ -204,7 +208,8 @@ export function createGuard(posed = false) {
     for (let i = 0; i < n; i++) {
       const m = men[i];
       if (m.eyes || m.hold !== FREE || (m.qb && runner)) m.give = 0;
-      else if (m.id === s.carrier) m.give = Math.min(m.give, 0.6);
+      else if (m.id === s.carrier) m.give = Math.min(m.give, 0.5);
+      else if (m.qb && s.phase === "live") m.give = Math.min(m.give, 0.3);
     }
   }
 
@@ -310,7 +315,7 @@ export function createGuard(posed = false) {
       }
     },
     // Whether this man's offset is eased by `follow`.
-    eases(it) { const m = it.guard; return !!m && m.hold === FREE && m.id !== meshB && m.id !== meshA; },
+    eases(it) { const m = it.guard; return !!m && m.hold === FREE && m.id !== meshB && m.id !== meshA && !(under && m.qb); },
     end() { for (let i = 0; i < n; i++) { men[i].it.guard = null; men[i].it = null; } byId.clear(); n = 0; },
   };
 }
