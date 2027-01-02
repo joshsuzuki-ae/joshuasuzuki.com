@@ -38,7 +38,6 @@ function bodies(c, x, y, far, skip) {
 // { c, s, lift, lands } to lay over the run with swerve().
 export function swerveFor(c, at, from, lands, r, u0 = 0) {
   const sc = c.scale || 1, end = Math.min(LOOK, Math.max(0.3, lands));
-  r += 0.1 * sc;
   const L = bodies(c, from[0], from[1], 9 * sc);
   if (!L.length) return null;
   const n = Math.ceil(end / STEP), P = new Float64Array(n * 3), o = [0, 0, 0];
@@ -46,7 +45,7 @@ export function swerveFor(c, at, from, lands, r, u0 = 0) {
   const q = [0, 0, 0];
   // A ball that starts inside someone may leave him.
   for (const B of L) { q[0] = from[0] - B.vx * u0; q[1] = from[1] - B.vy * u0; q[2] = from[2]; B.g0 = Math.min(r, gapTo(B.S, q)); }
-  const deep = (W, most) => {
+  const deep = (W, most, r) => {
     let sum = 0;
     for (let i = 0; i < n; i++) {
       const u = (i + 1) * STEP;
@@ -64,14 +63,18 @@ export function swerveFor(c, at, from, lands, r, u0 = 0) {
     return sum;
   };
   const make = (a, lift) => ({ c: Math.cos(a), s: Math.sin(a), a, lift: lift * sc, lands });
-  let best = null, least = deep(make(0, 0), Infinity);
-  if (least < 0.02 * sc) return null;
+  let best = null;
+  if (deep(make(0, 0), Infinity, r) < 0.02 * sc) return null;
+  // Another way is given a little more room, since men do not coast
+  // quite as foreseen.
+  const room = r + 0.08 * sc;
+  let least = deep(make(0, 0), Infinity, room);
   const tries = [];
   for (const a of TURNS) tries.push([Math.abs(a), a, 0]);
   for (const l of LIFTS) { tries.push([l * 1.1, 0, l]); for (const a of [0.4, -0.4, 0.9, -0.9]) tries.push([l * 1.1 + Math.abs(a), a, l]); }
   tries.sort((x, y) => x[0] - y[0]);
   for (const [, a, l] of tries) {
-    const W = make(a, l), d = deep(W, least);
+    const W = make(a, l), d = deep(W, least, room);
     if (d < least) { least = d; best = W; }
     if (d < 0.01 * sc) break;
   }
