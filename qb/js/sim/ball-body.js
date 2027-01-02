@@ -22,7 +22,8 @@ export const FLIGHT_BODY = {
   // CATCH_BODY.lead) and moves one defender (`b.meet.def`). His play on the
   // ball from then on is the catch's.
   meet: 0.55,
-  meetNear: 1.6, // reading ahead: a man expected this near the catch is taken for that one
+  meetNear: 2.2, // reading ahead: a man expected this near the catch may be that one
+  meetShare: 0.6, // and how often he is
 
   // Shapes, in yards.
   ball: 0.08, // the ball's own half width
@@ -45,23 +46,23 @@ export const FLIGHT_BODY = {
   lead: 0.38, // seconds before the ball that a reach is written
   after: 0.3, // and how long the hands stay up after it
   tryWide: 0.45, // yards past his reach at which he still puts a hand out
-  step: 0.7, // most yards he steps toward it
-  stepAcc: 7, // yd/s/s he can turn across his path with
+  step: 0.5, // most yards he steps toward it
+  stepAcc: 6, // yd/s/s he can turn across his path with
   stepFrom: 0.35, // yards off the line inside which he doesn't step
 
   // Whether a hand gets there.
-  sure: 0.92, // square on, set, with time
-  stretch: 0.55, // share lost at full stretch
-  overhead: 0.3, // share lost at full height
+  sure: 1, // square on, set, with time
+  stretch: 0.6, // share lost at full stretch
+  overhead: 0.25, // share lost at full height
   turned: 0.55, // share left with his back to the passer
   hot: [16, 26], // ball speeds (yd/s) over which it gets harder
-  hotCost: 0.3,
+  hotCost: 0.2,
   moving: 0.25, // share lost at a full run
 
   // Holding on to one square in the hands.
   both: 0.5, // yards off his middle inside which he uses both hands
   pick: 0.55,
-  pickHigh: 2.35, // above this it is fingertips
+  pickHigh: 2.5, // above this it is fingertips
 
   // Rushers.
   bat: 0.16, // chance a free rusher under the throw gets his hands up
@@ -85,9 +86,11 @@ export const FLIGHT_BODY = {
   give: 0.3, // and how far he leans out of its way
 
   // Reading a lane ahead of time.
-  carry: 0.6, // seconds of his present run that are carried on
-  close: 0.5, // share of the way to the catch he is expected to come
+  carry: 0.25, // seconds past his reaction that he runs on as he was
+  close: 5, // yd/s he is then expected to break on the catch with
+  keep: 0.5, // and the share of his old run he keeps meanwhile
   blur: 0.3, // yards of doubt in where the ball goes
+  doubt: 0.45, // and more for each second he has to move
 };
 
 const F = FLIGHT_BODY;
@@ -280,7 +283,7 @@ export function laneRisk(state, from, to, type = "bullet") {
       see = sightOf(d, from.x, from.y);
       react = reactOf(d, see);
       const own = ((d.ai && d.ai.ballReact) || 0.27) + (d.faceTarget ? 0 : 0.18);
-      const c = Math.min(t, own + 0.15, F.carry + 0.3);
+      const c = Math.min(t, own + F.carry);
       px += vx * c;
       py += vy * c;
       const more = t - c;
@@ -289,21 +292,24 @@ export function laneRisk(state, from, to, type = "bullet") {
         const gx = dx * len - px;
         const gy = dy * len - py;
         const g = Math.sqrt(gx * gx + gy * gy) || 1;
-        const go = Math.min(g, more * 6 * F.close * 2 * 0.8) / g;
-        px += gx * go;
-        py += gy * go;
+        const go = Math.min(g, more * F.close) / g;
+        px += gx * go + vx * more * F.keep;
+        py += gy * go + vy * more * F.keep;
       }
     }
     al = px * dx + py * dy;
     off = Math.abs(py * dx - px * dy);
     t = al / vh;
-    if (t < F.first || t > end) continue;
-    if (d === theirs && t > T - F.meet) continue;
+    // (Soft at the edge, where a little doubt puts him on either side.)
+    const edge = rush ? 0.02 : 0.03 + 0.04 * t;
+    if (t < F.first || t > end + edge) continue;
+    const inside = clamp(0.5 + (end - t) / (2 * edge), 0, 1);
     const z = zAt(z0, vz0, t);
     const B = bulkOf(d);
     const w = F.blur * (0.5 + al / len);
     const top = topOf(d);
-    const body = z < top + F.ball && z > F.low ? within(off, (z > top - F.neck ? F.helmet : B.r * F.torso) + F.ball, w) : 0;
+    const ww = rush ? w : w + F.doubt * t * Math.min(1, 0.3 + speed2(d) / 16);
+    const body = z < top + F.ball && z > F.low ? within(off, (z > top - F.neck ? F.helmet : B.r * F.torso) + F.ball, ww) : 0;
     let hand = 0;
     let pick = 0;
     if (rush) {
@@ -320,7 +326,6 @@ export function laneRisk(state, from, to, type = "bullet") {
       const span = spanAt(d, z, reachOf(d));
       if (avail > 0 && span > 0) {
         const near = Math.max(Math.min(off, F.stepFrom), off - stepIn(avail));
-        const ww = w + 0.25 * t;
         if (near < span + ww) {
           const mid = Math.min(near, span * 0.85);
           hand = within(near, span, ww) * handChance(d, mid, z, avail, see, vh);
@@ -328,7 +333,9 @@ export function laneRisk(state, from, to, type = "bullet") {
         }
       }
     }
-    const p = hand + (1 - hand) * body;
+    const own = inside * (d === theirs && t > T - F.meet ? 1 - F.meetShare : 1);
+    pick *= own;
+    const p = (hand + (1 - hand) * body) * own;
     if (p <= 0.001) continue;
     clear *= 1 - p;
     safe *= 1 - pick;
@@ -638,9 +645,12 @@ function stepToward(state, b, m, d, s, dt) {
   if (zAt(b.releaseZ, b.vz0, o.t) > reachOf(d) + 0.1) return;
   if (m.see < 0.2 && off > 1.2) return;
   const left = Math.max(0.08, o.t - s);
-  const want = Math.min(4, (off - F.stepFrom) / left);
   const have = hypot(m.sx, m.sy);
-  const add = Math.min(Math.max(0, want - have), F.stepAcc * dt);
+  m.went = (m.went || 0) + have * dt;
+  const room = Math.max(0, F.step - m.went - have * left);
+  if (room <= 0) return;
+  const want = Math.min(2.5, (Math.min(off - F.stepFrom, room) + have * left) / left);
+  const add = Math.min(Math.max(0, want - have), F.stepAcc * dt, room / left);
   if (add <= 0) return;
   const sg = o.off > 0 ? -1 : 1;
   const ax = -L.uy * sg * add;
@@ -863,9 +873,15 @@ function touched(state, b, s) {
   } else {
     kind = "body";
     const square = clamp(-(nx * L.ux + ny * L.uy), 0, 1);
-    if (part === "helmet") out = tame(bounce(vx, vy, vz, nx, ny, nz + 0.25, 0.35, 0.5), p, -1, 5);
-    else out = tame(bounce(vx, vy, vz, nx, ny, nz, 0.18, 0.4), p, -2, 2.5);
-    if (part === "body") out.vz -= 0.8 * square;
+    if (part === "helmet") {
+      // Off the crown it skips up and on; off the front it comes back.
+      out = tame(bounce(vx, vy, vz, nx, ny, nz + 0.3, 0.3, 0.55), p, 0.5, 4.5);
+      if (nz > 0.5) { out.vx = vx * 0.4 + nx * 2; out.vy = vy * 0.4 + ny * 2; out.vz = 3.5; }
+    } else {
+      // Pads and back deaden it: it drops off him, or glances round.
+      out = tame(bounce(vx, vy, vz, nx, ny, 0, 0.15, 0.45), p, -2, 2.5);
+      out.vz = 1.2 - 1.5 * square;
+    }
     force = clamp(0.3 + 0.7 * square * pace, 0, 1);
     res = !m ? "mate" : m.rush ? "batted" : "tipped";
   }
