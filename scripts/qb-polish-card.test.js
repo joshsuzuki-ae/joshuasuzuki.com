@@ -118,6 +118,7 @@ test("the RPO drill's hint gives the time flags start", async () => {
     }
     assert.ok(!(s.throwInfo && s.throwInfo.screen && s.throwInfo.screen.risk > 0));
   }
+  assert.ok(SP.OPTIONS.rpo.brief.endsWith(C.flagTimes()));
   // A retimed drop moves the hint with it.
   const s = drill("rpo");
   const later = { ...s, drop: { ...s.drop, mesh: s.drop.mesh + 1 } };

@@ -91,7 +91,7 @@ const ORDER = Object.keys(SCREENS);
 export const OPTIONS = {
   rpo: {
     concept: "rpo", book: "reid", formation: "gunTrips", name: "RPO bubble", seed: "rpo-1",
-    brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it to about 2.5 seconds and the catch draws a flag.",
+    brief: "Every snap is an RPO with a bubble, and you keep the ball at the mesh. Throw the bubble right away so he catches it behind the line. Hold it past 1.5 seconds and you risk a flag; by 2 it's likely.",
     coverages: ["cover2", "tampa2", "cover1", "cover3"],
     draws: [
       [390668380, "cover2", 1],
