@@ -6,7 +6,10 @@
 // stay about `least` yards off and he still reads as making the tackle.
 //
 // Only the live helmet view of First Person (`steadyEye`), only once he
-// can no longer throw, and only defenders.
+// can no longer throw, and only defenders. Once he is going down,
+// down-room.js takes over.
+import { fallTold } from "../../js/gameday/down-view.js";
+import { createDownRoom } from "./down-room.js";
 
 // Yards from the lens to the middle of a helmet. `trunk` is how much
 // nearer a trunk may come; `most` the furthest anyone is moved; `out` and
@@ -46,10 +49,17 @@ function need(x, y, z, slack, ax, ay) {
   return Math.min((want - d) * 1.4, -b + Math.sqrt(Math.max(0, b * b + want * want - d * d)));
 }
 
+function shift(J, x, y) {
+  for (const p of [J.pelvis, J.chest, J.neck, J.head]) { p[0] += x; p[1] += y; }
+  for (const A of J.arms) for (const p of [A.sh, A.elbow, A.hand]) { p[0] += x; p[1] += y; }
+  for (const L of J.legs) for (const p of [L.hip, L.knee, L.ankle, L.toe]) { p[0] += x; p[1] += y; }
+}
+
 export function createTackleRoom() {
   const held = new Map(); // id -> { s, way }
-  let on = 0, of = null, who = null, fresh = false;
-  const drop = () => { held.clear(); on = 0; };
+  const down = createDownRoom();
+  let on = 0, of = null, who = null, fresh = false, plan = null;
+  const drop = () => { held.clear(); down.drop(); on = 0; plan = null; };
 
   // Once a frame. Returns whether anyone may be moved on it.
   function begin(view, me, eye, cut) {
@@ -61,6 +71,8 @@ export function createTackleRoom() {
     if (fresh) on = 1;
     of = s.offense; who = me;
     const dt = clamp(view.dt || 0, 0, 0.1);
+    plan = f.steadyEye && s.qb && f.eyes === s.qb.id && !f.coach && !f.vision && !f.seek && (s.phase === "dead" || (s.phase === "live" && s.tackle)) ? fallTold(s) : null;
+    if (plan) { fresh = !!cut; return true; }
     on = clamp(on + (live ? dt : -dt) / ROOM.rise, 0, 1);
     return on > 0 || held.size > 0;
   }
@@ -70,6 +82,11 @@ export function createTackleRoom() {
   function push(id, J, eye, view, lens) {
     const k = Math.max(1, view.scale || 1), dt = clamp(view.dt || 0, 0, 0.1);
     const was = held.get(id);
+    if (plan) {
+      const o = down.push(id, J, plan, dt, k, fresh, was ? [Math.cos(was.way) * was.s * k, Math.sin(was.way) * was.s * k] : null);
+      if (o) shift(J, o[0], o[1]);
+      return o;
+    }
     const hx = J.head[0] - eye[0], hy = J.head[1] - eye[1], hz = J.head[2] - eye[2];
     const px = J.pelvis[0] - eye[0], py = J.pelvis[1] - eye[1], pz = J.pelvis[2] - eye[2];
     const cx = J.chest[0] - eye[0], cy = J.chest[1] - eye[1], cz = J.chest[2] - eye[2];
@@ -98,11 +115,9 @@ export function createTackleRoom() {
     if (s <= 1e-4) { held.delete(id); return null; }
     held.set(id, { s, way });
     const x = ax * s * k, y = ay * s * k;
-    for (const p of [J.pelvis, J.chest, J.neck, J.head]) { p[0] += x; p[1] += y; }
-    for (const A of J.arms) for (const p of [A.sh, A.elbow, A.hand]) { p[0] += x; p[1] += y; }
-    for (const L of J.legs) for (const p of [L.hip, L.knee, L.ankle, L.toe]) { p[0] += x; p[1] += y; }
+    shift(J, x, y);
     return [x, y];
   }
 
-  return { begin, push, holds: (id) => held.has(id) };
+  return { begin, push, get all() { return !!plan; }, holds: (id) => held.has(id) || down.holds(id) };
 }

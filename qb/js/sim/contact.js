@@ -22,6 +22,7 @@ import { moveDir, steer, brake, speedOf } from "./players.js";
 import { createRng } from "./rng.js";
 import { studiedUntil } from "./unseen.js";
 import { roomOnto } from "./solid-catch.js";
+import { trailOff } from "./after-catch.js";
 
 export const CONTACT = {
   // Meeting the ball.
@@ -952,6 +953,7 @@ export function chaseStep(state, d, c, tx, ty, dt) {
   const gl = len(gx, gy) || 1;
   gx /= gl;
   gy /= gl;
+  if (trailOff(state, d, c, gx, gy, want, dt)) return;
   // Caught going the other way, he plants and comes back.
   if (dv > 1.6 && (d.vx * gx + d.vy * gy) / dv < 0.2) {
     shift(d, gx * want, gy * want, a.decel * CONTACT.plant, dt);

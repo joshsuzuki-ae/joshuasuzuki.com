@@ -20,7 +20,7 @@ import { startCarry, stepOut, downStep, tryTackle, forcedOut, spaceOut } from ".
 import { escortReturn } from "./carry-lanes.js";
 import { trackBlocks } from "./pocket.js";
 import { stickTo, unsquare, letBy } from "./screen-play.js";
-import { shareMen, missedMan } from "./screen-play.js";
+import { shareMen, missedMan, trailFor } from "./screen-play.js";
 import { startScreenPlay, runsScreenRoute, screenRouteAhead, takeScreen, screenCarryStep, screenHold, screenOdds, noteBlock, offBlock, mayTake, holdBlock, heldStep, closeOn, screenReach, escortTo, rallyTo, screenThreat, screenChase, slippedOut, letThrough, backStep, triggerOn, sniffOut } from "./screen-play.js";
 import { screenLegs } from "./screen-rules.js";
 import { heldOff } from "./pocket.js";
@@ -39,6 +39,7 @@ import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
+import { fakeHolds, fakeBeaten } from "./after-catch.js";
 import { pickWindow } from "./route-run.js";
 import { planClear, liftClear, layClear } from "./presnap-clear.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
@@ -4946,6 +4947,7 @@ function queueThrow(state, cmd) {
     const wait = Math.max(earliestRelease(state) - state.t, WINDUP, releaseLag(state, state.byId[cmd.id]));
     state.throwQueue.releaseT = state.t + Math.ceil(wait / DT - 1e-6) * DT;
     if (state.rpoRun) rpoHolds(state, state.throwQueue);
+    else fakeHolds(state, state.throwQueue);
   }
   if (state.screen && state.screen.men && state.screen.men[cmd.id] && !screenSafe(state, cmd.id, state.t)) state.throwQueue.late = latePlanFor(state, cmd.id);
   if (state.free) pressThrow(state);
@@ -4960,12 +4962,13 @@ function releaseQueuedThrow(state) {
   // Pressed before he can let it go: hold the press and throw the first moment he can.
   if (state.rpoRun) rpoTurns(state, q, setEyes);
   if (state.rpoRun && rpoHolds(state, q)) return;
+  if (q.fakeHold && fakeHolds(state, q)) return;
   if (state.t < earliestRelease(state)) return;
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
   const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
-  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - (state.rpoRun ? rpoTurnFrom(state, q) : q.t0) < 0.6) {
+  if (!q.fakeHold && Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - (state.rpoRun ? rpoTurnFrom(state, q) : q.t0) < 0.6) {
     if (q.releaseT !== undefined) q.releaseT = Math.max(q.releaseT, state.t + DT);
     return;
   }
@@ -5757,6 +5760,12 @@ function escortBlocks(state, carrier) {
     if (state.rpoRun && rpoSells(state, b)) continue;
     let near = null;
     let nd = 9;
+    const own = state.screen && state.screen.space ? trailFor(state, b, carrier, DT) : undefined;
+    if (own !== undefined) {
+      if (!own) continue;
+      near = own;
+      nd = hypot(own.x - b.x, own.y - b.y);
+    } else {
     for (const d of state.defense) {
       if ((d.rush && d.rush.phase === "engaged") || d.ai.optionRead) continue;
       const toCarrier = hypot(d.x - carrier.x, d.y - carrier.y);
@@ -5768,8 +5777,9 @@ function escortBlocks(state, carrier) {
       }
     }
     if (!near) continue;
-    if (b.route && b.route.run) b.route.run.escortT = state.t;
+    b.escortT = state.t;
     if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
+    }
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
       if (state.rng.chance(b.pos === "WR" ? 0.3 : 0.45)) near.blockedUntil = state.t + 0.45;
@@ -5988,6 +5998,7 @@ function checkSack(state) {
     if (d > 0.85) continue;
     if (state.free && (freeClears(state, r) || freeSlips(state, r, d))) continue;
     if (state.pocket && heldOff(state, r)) continue;
+    if (state.throwQueue && fakeBeaten(state) && (releaseQueuedThrow(state), state.ball.state !== "held")) return;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;

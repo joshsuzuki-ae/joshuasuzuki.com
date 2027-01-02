@@ -5,6 +5,7 @@
 import { tierOf, TIER_LABEL } from "../../../js/sim/grading.js";
 import { GOAL_OPP } from "../../../js/sim/field.js";
 import { num, cap, low, stop, bare, sec, gradeText, yardsText, sentences, clean, manOf, routeName, jersey, GAINS, resultOf, isAway, isThrow, converted } from "./result-words.js";
+import { otherCatcher, otherCatchTag, UNSTUDIED } from "./result-facts.js";
 import { isScreenFlag, screenOutcome, screenReason } from "./screen-card-model.js";
 export * from "./result-words.js";
 export * from "./screen-card-model.js";
@@ -67,7 +68,9 @@ export function outcomeOf(s, entry, { over = null, mode = "" } = {}) {
     if (OVER[over.kind][1]) tone = "bad";
   }
   const ti = s && s.throwInfo;
-  const tgt = ti && !ti.throwaway && isThrow(s, r) ? manOf(s, ti.targetId) : null;
+  const meant = otherCatchTag(s, r);
+  if (meant) tags.unshift({ text: meant, tone: "" });
+  const tgt = ti && !ti.throwaway && isThrow(s, r) ? otherCatcher(s, r) || manOf(s, ti.targetId) : null;
   const yards = r.kind === "incomplete" || r.kind === "int" || two || !num(r.yards) ? "" : yardsText(r.yards);
   if (flag && flag.title) return { kind: r.kind, title, yards: flag.yards, target: "", tags, tone, flag: true };
   return { kind: r.kind, title, yards, target: tgt && tgt.label ? String(tgt.label) : "", tags, tone };
@@ -280,7 +283,9 @@ function reword(line, c, st) {
   if ((m = /^His first beat was too early as well: (\d+)% of throws there are picked$/.exec(t))) return `${m[1]}% of throws on his first beat are picked`;
   if (t === "His first beat was too early as well, and a defender got to it") return "His first beat was too early too, and a defender got to it";
   if ((m = /^(A sound read, )?[Bb]etween the beats, a shade before he came clear(?:: the expected play)?$/.exec(t))) return `${m[1] ? "Sound read" : "Right man"}, a shade early`;
-  if ((m = /^The answer key studied no throw to (\S+): the expected play$/.exec(t))) return `No study of a throw to ${m[1]}`;
+  // Only what the grade did: the man may be a read or the checkdown, and a
+  // note beside this may fault the throw.
+  if ((m = UNSTUDIED.exec(t))) return `The throw to ${m[1]} costs nothing and earns no extra credit`;
 
   // Holding the ball.
   if ((m = /^Held it: (\S+) was the (answer|best of what was left) at ([\d.]+) s$/.exec(t))) return (st.held = true), `${c.feet && c.feet.early ? "Took off and kept it too long" : "Held too long"}: ${m[1]} was ${m[2] === "answer" ? "the answer" : "best left"} at ${sec(Number(m[3]))}`;
