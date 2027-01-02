@@ -84,6 +84,27 @@ export const SCHEMES = {
   draw: { kind: "draw", flow: 0.3, flowFor: 1.5, fire: 2.6, give: 1.4, lb: 0.6, combos: 1, combo: 0.8, sell: 0.8 },
 };
 
+// A pair that has been locked up a while settles onto its feet. The first
+// stretch of a wide zone keeps its pace; after that no pair is carried
+// faster than two men fighting each other can go.
+export const SETTLE = {
+  on: true,
+  from: 1.4, // seconds after the snap when pairs begin to settle
+  over: 0.9, // and how long that takes
+  vary: 0.4, // how much sooner or later each pair does
+  free: 4, // yd/s allowed as that begins
+  most: 1.25, // and once it has settled
+  flow: 0.45, // share of the front's flow it keeps
+  surge: 0.5, // and of the surge downfield
+  surgeFrom: 2, // when the surge begins to die away
+  surgeFor: 1.4, // and over how many seconds
+  left: 0.25, // share of it left then
+  held: 0.8, // seconds a block has lasted before it can be torn apart
+  torn: 1.7, // yards apart at which a pair knocked apart lets go
+  drag: 4.5, // yd/s at which one carried along does
+  dragFor: 0.25, // after this many seconds of it
+};
+
 const dice = (state, what) => createRng(`${state.setup.seed ?? 1}:${what}`);
 const dist = (a, b) => hypot(a.x - b.x, a.y - b.y);
 
@@ -528,6 +549,7 @@ export function release(state, m, d, rest = 0.6) {
   m.on = null;
   m.until = 0;
   m.cake = 0;
+  if (m.drag) m.drag = 0;
   m.leave = 0;
   m.rest = state.t + rest;
   m.was = d.id;
@@ -644,6 +666,13 @@ export function moveFit(state, dt, run) {
   apart(state, fit, dt, run);
 }
 
+// The share of its pace (vx, vy) a pair `calm` of the way settled keeps.
+function settled(vx, vy, calm, k) {
+  const v = hypot(vx, vy);
+  const most = lerp(SETTLE.free, SETTLE.most * k, calm);
+  return v > most ? most / v : 1;
+}
+
 // An engaged defender and the men on him.
 function pair(state, fit, S, d, q, flow, dt, run) {
   const B = RUNBLOCK;
@@ -652,13 +681,17 @@ function pair(state, fit, S, d, q, flow, dt, run) {
   const age = state.t - m.since;
   let vx;
   let vy;
+  const Z = SETTLE;
+  const calm = Z.on && state.solid && m.job !== "stalk" ? clamp((state.t - Z.from + (m.luck - 0.5) * Z.vary) / Z.over, 0, 1) : 0;
+  if (calm > 0) flow *= 1 - (1 - Z.flow) * calm;
   if (d.lvl === 0) {
     const edge = Math.abs(d.l) > 3.5 * fit.wide;
     let push = B.drive + m.push + fit.bias + (two ? B.comboPush : 0) + (fit.lean || 0);
     if (m.lost) push -= 1.2;
     // The first surge dies away, and the front rolls on after the back.
     push *= clamp(1.2 - age / 2.5, 0.3, 1.2);
-    const surge = B.surge * clamp((state.t - 1.2) / 0.8, 0, 1) * (m.lost ? 0 : 1);
+    let surge = B.surge * clamp((state.t - 1.2) / 0.8, 0, 1) * (m.lost ? 0 : 1);
+    if (calm > 0) surge *= lerp(1, Z.surge * clamp(1 - (state.t - Z.surgeFrom) / Z.surgeFor, Z.left, 1), calm);
     vx = flow * m.k * (edge && S.kind !== "zone" ? 0.6 : 0.9);
     vy = push + surge;
     if (m.kick) {
@@ -671,6 +704,11 @@ function pair(state, fit, S, d, q, flow, dt, run) {
       vy = -1.2 * clamp(1.5 - age, 0.2, 1.2);
       vx = Math.sign(d.l) * fit.side * 0.8;
     } else if (m.job === "base" && edge) vx += Math.sign(d.l) * fit.side * 0.3 * clamp(1.2 - age, 0, 1);
+    if (calm > 0) {
+      const k = settled(vx, vy, calm, m.k);
+      vx *= k;
+      vy *= k;
+    }
     // A little give and take.
     vy += 0.45 * sin(state.t * 3.1 + m.luck * 40);
     vx += 0.4 * sin(state.t * 2.3 + m.luck * 70);
@@ -680,6 +718,10 @@ function pair(state, fit, S, d, q, flow, dt, run) {
     if (m.job === "stalk") {
       vx *= 0.5;
       vy = 0.2 + m.push * 0.4;
+    } else if (calm > 0) {
+      const k = settled(vx, vy, calm, m.k);
+      vx *= k;
+      vy *= k;
     }
   }
   // Working off toward the side he'll win on.
@@ -808,6 +850,16 @@ function hold(state, fit, S, m, p, dt, run) {
   }
   if (d.by.length > 1) return;
   let over = age > m.until;
+  // Knocked off his man, or swept along with the play: the block is over.
+  // (The one he means to run into holds on for that.)
+  if (run && !over && SETTLE.on && state.solid && m.job !== "stalk" && age > SETTLE.held && state.t > SETTLE.from) {
+    const dragged = hypot(q.vx, q.vy) > SETTLE.drag;
+    if (dragged || m.drag) m.drag = Math.max(0, (m.drag || 0) + (dragged ? dt : -dt));
+    if (g > SETTLE.torn || m.drag > SETTLE.dragFor) {
+      const W = state.runWay;
+      over = !(W && ((W.into && W.intoG === d.id) || (W.drive === d.id && !W.hits)));
+    }
+  }
   // Once the carrier is well past, the block is let go.
   if (run && !over && d.lvl === 0 && age > 1.2 && run.rb.y - q.y > 4 + m.luck * 6 + (m.unit === "line" ? PICK.past : 0)) over = true;
   if (over && (run || m.lost)) {
