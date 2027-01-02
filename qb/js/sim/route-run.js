@@ -18,6 +18,7 @@ import { FIELD_WIDTH, END_LINE_OPP, CENTER_X } from "./field.js";
 import { moveDir, brake, speedOf, timeToCover, curveS0, S0_OVER_TOP } from "./players.js";
 import { createRng } from "./rng.js";
 import { ROUTES, ROUTE_DEPTH, buildRoutePath } from "./routes.js";
+import { afterStep } from "./after-catch.js";
 
 export const RUN = {
   start: [0.2, 0.38], // seconds from the snap to his first step
@@ -79,9 +80,6 @@ export const RUN = {
   // Going round the quarterback and the linemen (route-avoid.js): how far
   // ahead he aims, how steeply he may cut across and how hard he turns.
   around: { look: 0.9, lookV: 0.28, steep: 1.3, lat: 0.95, back: 1.6, stepV: 2.6 },
-  // After the catch, receivers nobody needs run on for this long.
-  runOn: 2.2,
-  ease: 0.55,
   // Seconds before the ball arrives that he leaves his route to meet it.
   handoff: 0.3,
   // A back checking out bends across from `bend` yards and drifts on to
@@ -865,7 +863,7 @@ export function planRoute(state, r, o = {}) {
     clock: o.clock ?? edge < 2, los: state.los, qx: q.x, qy: q.y, jet: !!r.jetSnap, body: { ...body },
     legs: null, k: 0, cutT: -9, rel: null, ready: false, readyT: Infinity, now: 0, d: 0, grow: 0, push: 0,
     idle: null, aim: null, thrown: false, wall: null, dep: -1, chase: null, cut: null,
-    key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null, eased: false, escortT: -1,
+    key: route.key, pace: 0, shot: false, burst: null, heldUp: false, sitY: null,
     around: null, looked: false,
   };
   run.dep = route.pts.findIndex((p) => p.settleVsZone || p.window);
@@ -2046,24 +2044,8 @@ function giveWay(r, tr, m, o, t, i, from) {
 
 // ------------------------------------------------------------ after the catch
 
-// Receivers with nobody to block after the catch: one running deep carries
-// on a while, then everyone eases off inside the field.
+// Teammates nobody is steering after the catch pull up or turn to the play
+// (after-catch.js).
 export function afterCatch(state, c, dt) {
-  const since = state.t - state.yacStart;
-  // (On the step of the catch they have run their routes already.)
-  if (since <= 0) return;
-  for (const r of state.receivers) {
-    const run = r.route && r.route.run;
-    if (!run || r === c || r.screenBlock || r.status === "blocking" || run.escortT === state.t) continue;
-    const v = speedOf(r);
-    if (v < 0.05) continue;
-    const L = run.legs[run.k];
-    if (!run.left && !run.eased && r.status === "route" && L && !L.back && v > 3 && since < RUN.runOn && (r.vy > v * 0.5 || run.wall === "brake")) {
-      if (runStep(r, state.t, dt) === "run") continue;
-    }
-    run.eased = true;
-    const room = Math.min(wallSide(r.x, r.vx / v, 1), wallEnd(r.y, r.vy / v));
-    const need = (v * v) / (2 * Math.max(0.5, room)) / r.attrs.decel;
-    brake(r, dt, clamp(need, RUN.ease, 1));
-  }
+  afterStep(state, c, dt);
 }
