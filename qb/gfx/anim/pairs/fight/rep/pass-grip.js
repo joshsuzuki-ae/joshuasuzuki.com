@@ -54,7 +54,7 @@ function reachFor(O, sg, az, el, so, most, least, h) {
     const dc = far(onShell(P1, null, O, sg, h.ta, h.te, LIFT), so);
     want = d - dc > 1e-3 ? sat(((d - most) / (d - dc)) * 1.15) : 0;
   }
-  const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 30 : 8)) : (h.pull.x = want);
+  const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 40 : 8)) : (h.pull.x = want);
   if (k > 0.001) { az = lerp(az, h.ta, k); el = lerp(el, h.te, k); onShell(P0, N0, O, sg, az, el, LIFT); d = far(P0, so); }
   // Crowded: the hand gives way outward and down along the body.
   const c = h.sp ? sat(to(h.give, sat((least - d) / (0.2 * O.k)) * 0.6, 14)) : 0;
@@ -78,7 +78,7 @@ function onMate(h, M, so, most, slide) {
 // How far short of the helper a hand from `so` would fall.
 export function mateShort(h, M, so, most) { return onMate(h, M, so, most, 0); }
 
-const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
+const ARM = { at: null, q: null, pole: null, soft: 0.06, limit: 1.3 };
 
 // Places grip `h` of man `m` on man `o`. `fw` points at him and `lat` out
 // on this hand's side. `rest` is where a hand let go goes. `M` is a
@@ -86,7 +86,7 @@ const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
 export function placeGrip(m, o, h, fw, lat, rest, M) {
   T.rewind();
   const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
-  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.95 + 0.07 * k, most = full * 0.9 + 0.07 * k;
+  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.92 + 0.07 * k, most = full * 0.85 + 0.07 * k;
   if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
   const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
   const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));
@@ -110,6 +110,8 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
     // Fingers run on from the forearm, up the chest or over the pad.
     const line = T.norm(T.sub(at, so), fw);
     f = T.norm(T.reject(T.madd(T.madd(line, UP, 0.7 - 0.5 * sat(el)), lat, -0.25 + twist * 0.9), n), T.norm(T.reject(UP, n), fw));
+    // Reaching far, the fingers run on so that the elbow keeps a bend.
+    f = T.norm(T.mix(f, line, 0.6 * sat((len(T.sub(at, so)) - most * 0.85) / (0.15 * full))), f);
     if (twist) f = T.qrot(T.qa(n, twist * 0.5 * S.sg), f);
     // Elbows work out and down; a high grip carries the elbow higher.
     const high = sat((el + 0.1) / 1.0);
@@ -155,7 +157,7 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
   const sx = h.sp[0].x, sy = h.sp[1].x, sz = h.sp[2].x;
   to(h.sp[0], rel[0], w); to(h.sp[1], rel[1], w); to(h.sp[2], rel[2], w);
   // Never whipped across.
-  const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 5.0 * k * DT;
+  const sv = hypot3(h.sp[0].x - sx, h.sp[1].x - sy, h.sp[2].x - sz), top = 4.6 * k * DT;
   if (sv > top) { const f2 = top / sv; set3(WAS, sx, sy, sz); for (let i = 0; i < 3; i++) { h.sp[i].x = WAS[i] + (h.sp[i].x - WAS[i]) * f2; h.sp[i].v *= f2; } }
   T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(h.sp[0].x, h.sp[1].x, h.sp[2].x)));
   ARM.at = goal; ARM.q = h.q; ARM.pole = h.pole;

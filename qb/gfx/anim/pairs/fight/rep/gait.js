@@ -35,8 +35,10 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     home(f, cx + vx * h, cy + vy * h, o);
     let rx = H[0] - cx, ry = H[1] - cy;
     let u = rx * fx + ry * fy, v = (-rx * fy + ry * fx) * f.S.sg;
-    u = clamp(u, -0.42 * k, 0.45 * k);
-    v = clamp(v, lerp(0.7, 0.55, go) * width * k, (width + 0.04 + 0.05 * cross) * k);
+    // Held close while they fight in place; a full stride when running.
+    const run = sat((sp - (o.free ? 1.5 : 2.6)) / 1.5);
+    u = clamp(u, -lerp(0.42, 0.6, run) * k, lerp(0.45, 0.55, run) * k);
+    v = clamp(v, lerp(lerp(0.8, 0.6, go) * width, 0.08, run) * k, (width + lerp(0.03 + 0.04 * cross, 0.1 + 0.1 * cross, run)) * k);
     let gx = cx + fx * u - fy * v * f.S.sg, gy = cy + fy * u + fx * v * f.S.sg;
     const O = o.others;
     if (O) for (let i = 0; i < O.length; i++) {
@@ -44,7 +46,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
       if (d < n[2] && d > 1e-4) { const p = Math.min(n[2] - d, 0.15); gx += (dx / d) * p; gy += (dy / d) * p; }
     }
     // Never pushed across under the other hip.
-    const across = (-(gx - cx) * fy + (gy - cy) * fx) * f.S.sg, least = 0.5 * width * k;
+    const across = (-(gx - cx) * fy + (gy - cy) * fx) * f.S.sg, least = lerp(0.65, 0.3, run) * width * k;
     if (across < least) { gx -= fy * (least - across) * f.S.sg; gy += fx * (least - across) * f.S.sg; }
     // No single step longer than the legs allow.
     const sx = gx - f.fx, sy = gy - f.fy, l = hypot2(sx, sy), most = (0.8 + 0.9 * go + 0.6 * sat((sp - 3) / 3)) * k;
@@ -107,7 +109,7 @@ export function createGait(P, R, { width = 0.22, stagger = 0.14, lead = 1, strid
     // long that the planted foot is left out of reach.
     const cycle = clamp(lerp(0.56, 0.44, sat((sp - 0.6) / 2.4)) * tempo, 0.38, 0.75);
     const duty = lerp(0.56, 0.42, sat((sp - 0.8) / 2.4));
-    stance = Math.min(cycle * duty, ((lerp(0.6, 0.38, cross) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
+    stance = Math.min(cycle * duty, ((lerp(lerp(0.6, 0.38, cross), lerp(0.72, 0.42, cross), sat((sp - 2.6) / 1.5)) + 0.1 * sat((sp - 3) / 2)) * k) / Math.max(sp, 0.3));
     swingT = clamp(cycle * (1 - duty), 0.18, 0.28);
     const gapT = Math.max(0.1, (stance + swingT) / 2);
     st.landed = -1; st.since += DT;

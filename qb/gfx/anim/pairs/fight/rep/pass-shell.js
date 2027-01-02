@@ -95,7 +95,14 @@ function along(x, y, R, fx, fy) {
   const dx = o.q[0] - o.p[0], dy = o.q[1] - o.p[1], al = dx * fx + dy * fy, off = hypot3(dx - fx * al, dy - fy * al, o.q[2] - o.p[2]);
   return off < R ? Math.sqrt(R * R - off * off) - al : -1;
 }
-const ROOM = { trunk: 0, head: 0 };
+const ROOM = { trunk: 0, head: 0, helm: 0 };
+const HA = { a: v3(), b: v3(), r: 0.13 }, HB = { a: v3(), b: v3(), r: 0.13 }, H1 = v3(), H2 = v3();
+// The helmet as carried on the upper trunk.
+function helm(o, P) {
+  atTo(H1, P.p[4], P.q[4], set3(L1, 0, 0.08, 0), P.k); atTo(H2, P.p[4], P.q[4], set3(L1, 0, 0.1, 0.06), P.k);
+  for (let i = 0; i < 3; i++) { o.a[i] = P.p[6][i] + H1[i] - P.p[4][i]; o.b[i] = P.p[6][i] + H2[i] - P.p[4][i]; }
+  o.r = 0.13 * P.k; return o;
+}
 // How far B must go along (fx, fy) to leave `gap` between the trunks and
 // `hm` about the helmets.
 export function spacing(A, B, fx, fy, gap, hm) {
@@ -106,6 +113,8 @@ export function spacing(A, B, fx, fy, gap, hm) {
     hd = Math.max(hd, along(VA[5], VB[i], VA[5].r + VB[i].r * 0.85 + hm, fx, fy), along(VA[i], VB[5], VA[i].r * 0.85 + VB[5].r + hm, fx, fy));
   }
   hd = Math.max(hd, along(VA[5], VB[5], VA[5].r + VB[5].r + hm, fx, fy));
+  helm(HA, A); helm(HB, B);
+  ROOM.helm = along(HA, HB, HA.r + HB.r + 0.07, fx, fy);
   ROOM.trunk = tr; ROOM.head = hd;
   return ROOM;
 }
