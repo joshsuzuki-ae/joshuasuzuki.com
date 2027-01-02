@@ -12,3 +12,12 @@ export function markStudied(state, until) {
 
 // Undefined for a snap somebody may watch or grade.
 export const studiedUntil = (state) => studied.get(state);
+
+// Every snap a key plays, its scan and shared start too: nobody sees them.
+const hidden = new WeakSet();
+
+export function markUnwatched(state) {
+  hidden.add(state);
+}
+
+export const unwatched = (state) => hidden.has(state) || studied.has(state);

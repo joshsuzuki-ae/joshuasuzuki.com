@@ -619,6 +619,7 @@ function wornIn(state, left, rate, wear, more = 0, from = 0) {
   const c = state.pocketCollapse || 0;
   const grow = state.lastBeat === undefined ? Infinity : state.lastBeat + 0.35;
   const full = grow + 1.2 / 0.9;
+  if (t < grow && left <= (grow - t) * rate && !(more && from < grow)) return left / rate;
   let now = rate + (more && t >= from ? more : 0);
   for (let i = 0; i < 4; i++) {
     let next = Infinity;
@@ -706,7 +707,7 @@ function wantOffset(state, b, r, out) {
   const lean = mv.lean * (outside ? 0.7 : 1) + 0.14 * sin(state.t * 3.1 + rs.sway);
   let side = work;
   const build = POCKET.build * mv.build;
-  const left = rs.phase === "engaged" && state.phase === "live" ? (wayOn(state) && Number.isFinite(rs.winT) ? wornIn(state, Math.max(0, rs.winT - rs.engagedT), rateOf(state, rs), POCKET.wear) : leftOf(state, rs)) : 9;
+  const left = rs.phase === "engaged" && state.phase === "live" ? (wayOn(state) && Number.isFinite(rs.winT) ? (rs.shedAt != null && rs.held >= 0 ? Math.max(0, rs.shedAt - state.t) : wornIn(state, Math.max(0, rs.winT - rs.engagedT), rateOf(state, rs), POCKET.wear)) : leftOf(state, rs)) : 9;
   const hip = smooth(1 - left / build);
   rs.hip = hip;
   const P = state.pocket;

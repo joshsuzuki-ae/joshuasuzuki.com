@@ -40,6 +40,7 @@ export function readIntent(o, it, f) {
   const dead = s.phase === "dead", slow = !dead ? 1 : ctx.replay ? 0 : Math.max(0, 1 - (ctx.deadFor || 0) * 2.2), v = it.v || it.joltV;
   const lead = playLead(ctx);
   o.x = it.x; o.y = it.y; o.vx = v ? v[0] : (p.vx || 0) * slow; o.vy = v ? v[1] : (p.vy || 0) * slow;
+  if (it.swayV) { o.vx += it.swayV[0]; o.vy += it.swayV[1]; }
   o.face = Number.isFinite(q.face) ? q.face : Number.isFinite(p.facing) ? p.facing : 0;
   if (it.bend) o.face += it.bend;
   const sp = (o.speed = Math.hypot(o.vx, o.vy));
