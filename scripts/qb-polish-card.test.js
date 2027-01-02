@@ -174,9 +174,9 @@ test("a late low-risk checkdown costs half a point at most", async () => {
 test("a risky late checkdown is still a danger play", async () => {
   await setup();
   const t = backThrow().s.throwInfo.commandT;
-  assert.equal(graded({ open: 0.1 }).play, -1.5);
+  assert.equal(graded({ open: 0.6 }).play, -1.5);
   assert.equal(graded({ open: 0.1, answer: true }).play, -1);
-  assert.equal(graded({ read: { int: 0.25 } }).play, -1.5);
+  assert.equal(graded({ read: { int: 0.375 } }).play, -1.5);
   assert.equal(graded({ read: { comp: 0.25 } }).play, -1.5);
   assert.equal(graded({ read: { int: 0.5 } }).play, -2);
   assert.equal(graded({ read: { air: 12 } }).play, -1.5);

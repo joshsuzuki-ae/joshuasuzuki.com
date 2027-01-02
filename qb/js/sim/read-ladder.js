@@ -228,8 +228,9 @@ export function keepsWorthFree(state, an, rd, t, off) {
 export const SAFE_CHECK = {
   routes: new Set(["checkdown", "swing", "flat", "angle", "shallow", "arrow"]),
   air: 8, // air yards under which it is a short throw
-  int: 0.1, // the key's throws at his moment and after it are picked less than this
+  int: SOUND_INT, // the key's throws at his moment and after it are picked less than this
   comp: 0.5, // and caught at least this often
+  open: 0.7, // the picture at the release (engine.js readSnapshot): the ball gets there before the defender
 };
 const picks = (o) => (o.int || 0) + (o.saved || 0);
 export function safeCheckdown(state, rd) {

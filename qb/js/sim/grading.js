@@ -527,17 +527,16 @@ const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soun
 
 // A throw this far past LATE (read-ladder.js) is a danger play.
 const LATE_DANGER = 0.8;
-// Except a low-risk checkdown (read-ladder.js safeCheckdown) thrown while
-// the picture at the release has him open or even. Tight or covered then,
-// such throws are picked about one time in six; otherwise about one in 80.
+// Except a low-risk checkdown (read-ladder.js safeCheckdown) the ball
+// reaches ahead of the defender. Over 1,900 such late throws in First
+// Person's Dailies, those were picked 0.4% of the time and the rest 13%.
 // Judged before the ball is out, never from what became of it.
 function safeLate(state, rd) {
   if (!safeCheckdown(state, rd)) return false;
   const ti = state.throwInfo;
   const snap = ti && ti.readSnapshot ? ti.readSnapshot.find((x) => x.id === rd.id) : null;
   if (!snap || (ti.aim && ti.aim.y - state.los >= SAFE_CHECK.air)) return false;
-  const { word } = filmRead(snap.open, snap.depth);
-  return word === "open" || word === "even";
+  return snap.open >= SAFE_CHECK.open;
 }
 
 // A ball a defender got to without catching it.
