@@ -44,7 +44,7 @@ function chooser({ K, C, flight, aspect, want, G = null, roomy = false }) {
         s += f.w * Math.log(clamp(r, want * 0.25, want * 1.15) / want); ws += f.w;
       }
       s = ws ? s / ws : 0;
-      if (G) { if (!roomy) s *= 0.6; s -= sightCost(G, e.e[0], e.e[1], e.e[2]) * (roomy ? 0.6 : 1); }
+      if (G) { if (!roomy) s *= 1.0; s -= sightCost(G, e.e[0], e.e[1], e.e[2]) * (roomy ? 0.6 : 1); }
       if (C) s -= overlap(C, e.e[0], e.e[1], e.e[2]) * 1.1;
       s -= e.cost || 0;
       const d = Math.hypot(e.e[0] - K.x, e.e[1] - K.y);
@@ -81,19 +81,19 @@ export function carryRig({ K, from, line, C, flight, aspect, want = 0.36, wide =
     const along = (k, lo, hi) => clamp(lerp(K.y, from.y, k), lo, hi);
     switch (kind) {
       case "hard": {
-        const ys = alt ? [-28, -20, -12].map((d) => clamp(K.y + d, 8, 88)) : [-12, -4, 4, 12].map((d) => clamp(K.y + d, 10, 88));
-        return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [17, 14, 21], ys[1])), half: 2.3 * half } };
+        const ys = alt ? [-40, -30, -20].map((d) => clamp(K.y + d, 4, 88)) : [-22, -12, -4, 6].map((d) => clamp(K.y + d, 8, 88));
+        return { S: { ...still(S), eye: tripod(...row(MID_X + side * 48, ys, [15, 13, 18], ys[1])), half: 2.3 * half } };
       }
       case "slash": {
-        // Off a corner: ahead of the catch, or behind it when that shows more.
-        const ys = (alt ? [-34, -26, -18] : [12, 20, -22]).map((d) => clamp(K.y + d, 2, 112));
+        // Off a corner, mostly on the passer's side of the catch.
+        const ys = (alt ? [-44, -34, -26] : [-30, 16, 24]).map((d) => clamp(K.y + d, 2, 112));
         return { S: { ...still(S), eye: tripod(...row(MID_X + side * (alt ? 40 : 46), ys, [11 + lift, 14 + lift], ys[1])), half: 2.5 * half } };
       }
       case "chase": {
         // Off to one side behind the catch and low enough that the ball
         // crosses the picture above the turf.
         const d = clamp(back + 14, 26, 40);
-        const e = ring(alt ? [1.85, 2.0, 2.15, 2.3] : [2.0, 2.15, 2.3, 2.45], [d, d + 8], (steep ? [10, 13, 8] : alt ? [7, 5.5, 9] : [6, 7.5, 9.5]).map((z) => z + lift), alt ? 2.1 : 2.25);
+        const e = ring(alt ? [2.0, 2.2, 2.4, 2.6] : [2.2, 2.4, 2.6, 2.75], [d + 6, d + 14], (steep ? [9, 12, 7] : alt ? [5.5, 4.5, 7] : [4.5, 5.5, 7]).map((z) => z + lift), alt ? 2.3 : 2.5);
         return { S: { ...still(S), eye: creep(e, K, 0.1, -0.5), half: 2.6 * half } };
       }
       case "iso": {

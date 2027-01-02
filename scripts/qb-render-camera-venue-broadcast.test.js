@@ -84,10 +84,13 @@ test("the opening shot puts the venue behind the play", () => {
 });
 
 test("in every venue the play stays in view and on one side of the line", () => {
-  const cases = [[DEEP, SHAPES[0]], [BEST, SHAPES[0]], [BEST, SHAPES[2]], [DEEP, SHAPES[3]]];
+  // Each play leans to one look at the throw, and only some of those are
+  // the venue's own, so more plays are tried than the first two.
+  const more = [["2026-12-29", "reid"], ["2026-12-30", "shanahan"], ["2027-01-01", "johnson"], ["2027-01-06", "reid"]].map(([d, b]) => played(d, b, "best"));
+  const cases = [[DEEP, SHAPES[0]], [BEST, SHAPES[0]], [BEST, SHAPES[2]], [DEEP, SHAPES[3]], ...more.map((P) => [P, SHAPES[0]])];
   let placed = 0;
-  KINDS.forEach((kind, n) => {
-    const [P, sh] = cases[n % cases.length], d = build(P, sh, {}, worldOf(kind)), play = T.readPlay(P.s, P.frames);
+  cases.forEach(([P, sh], n) => {
+    const kind = KINDS[n % KINDS.length], d = build(P, sh, {}, worldOf(kind)), play = T.readPlay(P.s, P.frames);
     for (const s of d.built.shots) {
       assert.ok(SHOTS[s.kind]);
       assert.ok(!s.crossed);

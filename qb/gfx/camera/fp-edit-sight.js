@@ -205,7 +205,7 @@ export function sightLean(G) {
     const low = skims(G, e.x, e.y, e.z);
     shot.poseAt(Math.min(dur, 0.1), e);
     const jam = Math.min(1.8, traffic(G, e.x, e.y, e.z));
-    return -Math.min(2.6, hid * 3 + low * 2.5 + jam * 2);
+    return -Math.min(2.8, hid * 3 + low * 2.5 + jam * 2.6);
   };
 }
 

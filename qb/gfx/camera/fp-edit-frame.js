@@ -210,7 +210,7 @@ export function operate(F, view, o) {
     const shift = clamp(within(0, m.l, m.r, hx) - (SY[ki] - ref[ki]), -hx, hx) * o.centre;
     for (let i = 0; i < n; i++) {
       const dt = F[i].t - tKey;
-      SY[i] += shift * (dt < 0 ? smooth(1 + dt / 0.9) : 1 - smooth(dt / 1.0));
+      SY[i] += shift * (dt < 0 ? smooth(1 + dt / (o.over || 0.9)) : 1 - smooth(dt / 1.0));
     }
   }
 
