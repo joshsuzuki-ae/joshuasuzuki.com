@@ -18,7 +18,7 @@ const LOB = { bullet: 0, touch: 0.5, lob: 1 };
 const TAKE = 0.07; // seconds to take the arm over from the release
 const GIVE = 0.25; // seconds to hand it back to rest, out of sight
 const CLEAR = 0.3; // arm lengths the body keeps under the picture afterwards
-const PADS = 0.22; // arm lengths the shoulders keep under it meanwhile
+const PADS = 0.27; // arm lengths the shoulders keep under it meanwhile
 
 const R0 = newLayout(), G0 = {}, first = new Array(KEY).fill(0), now = new Array(KEY).fill(0);
 const keys = Array.from({ length: 5 }, () => new Array(KEY).fill(0));
