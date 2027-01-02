@@ -8,7 +8,7 @@ import { coverSteer, ballSteer, squareStep, manStep, biteStep, biteUntil, deepSt
 import { readReact, coverFace } from "./cover-move.js";
 import { SHIFT } from "./play-clock.js";
 import { isDrag, dropback } from "./cover-move.js";
-import { spotIs, hipSide, spareZone, handsOn, jamming, JOB, SPACE } from "./cover-space.js";
+import { spotIs, hipSide, spareZone, handsOn, jamming, roomOf, JOB, SPACE } from "./cover-space.js";
 import { cutStep, cutChance } from "./cover-move.js";
 
 const EDGE_PAD = 0.6;
@@ -241,6 +241,9 @@ function cutCrosser(state, d, dt) {
   if (!cut && solid) {
     // He takes the crosser he can get into the path of.
     if (state.ball.state !== "held" || state.t < SPACE.jam.read) return false;
+    const R = roomOf(state, d);
+    if (state.t < R.cutLook) return false;
+    R.cutLook = state.t + SPACE.jam.every;
     let best = null;
     let soon = 9;
     for (const r of state.receivers) {

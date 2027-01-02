@@ -533,7 +533,7 @@ export function cutChance(state, d, r) {
   if (state.t < J.read || r.status !== "route" || !r.route || !r.route.run) return -1;
   const dir = r.home ? -Math.sign(r.home.x - state.ballX) : Math.sign(r.vx);
   const ahead = (d.x - r.x) * dir;
-  if (ahead < J.front || ahead > J.reach || Math.abs(d.y - r.y) > 5 || r.vx * dir < J.seen) return -1;
+  if (ahead < J.front || ahead > J.reach || Math.abs(d.y - r.y) > 5 || r.vx * dir < J.seen || r.y - state.los > 7) return -1;
   // Only a route that runs flat across inside those five yards.
   const q = crossAt(state, r, 0.8);
   const across = (q.x - r.x) * dir;
@@ -556,22 +556,35 @@ export function cutStep(state, d, r, cut, dt) {
     cut.t0 = t;
     cut.dir = Math.sign(r.vx) || 1;
     cut.up = d.y >= r.y - 0.3 ? 1 : -1;
+    cut.look = -1;
+    cut.at = t;
+    cut.x = d.x;
+    cut.y = d.y;
+    cut.late = 0;
   }
   const dir = sp > 1.5 ? Math.sign(r.vx) || cut.dir : cut.dir;
   const holding = !!r.contact && r.contact.by === d.id;
   const top = paceWith(d, J.pace, sp);
   if (!cut.collided) {
     if (t - cut.t0 > J.quit || r.status !== "route") return false;
-    const m = meetAt(state, d, r, dir, cut.up, body, top);
-    if (m.late > J.slack + 0.5 && t - cut.t0 > 0.4) return false;
-    spotHeld(state, d, JOB.cut, r, m.x, m.y);
-    const ex = m.x - d.x;
-    const ey = m.y - d.y;
+    if (t >= cut.look) {
+      const m = meetAt(state, d, r, dir, cut.up, body, top);
+      cut.look = t + J.every;
+      cut.at = t + m.T;
+      cut.x = m.x;
+      cut.y = m.y;
+      cut.late = m.late;
+    }
+    if (cut.late > J.slack + 0.5 && t - cut.t0 > 0.4) return false;
+    spotHeld(state, d, JOB.cut, r, cut.x, cut.y);
+    const ex = cut.x - d.x;
+    const ey = cut.y - d.y;
     const e = hypot(ex, ey) || 1e-6;
     // Down into his path, and across with him as he comes.
-    const T = Math.max(m.T, 0.25);
+    const left = Math.max(0.1, cut.at - t);
+    const T = Math.max(left, 0.25);
     const wy = clamp(ey / T + r.vy * 0.3, -top, top);
-    const wx = (ex * dir > 0 ? ex / T : ex * 1.5) + r.vx * J.roll * clamp(1 - (m.T - 0.1) / 0.8, 0, 1);
+    const wx = (ex * dir > 0 ? ex / T : ex * 1.5) + r.vx * J.roll * clamp(1 - (left - 0.1) / 0.8, 0, 1);
     L.t = -1;
     L.sq = false;
     d.faceTarget = e < 2.5 ? { x: r.x, y: r.y } : null;

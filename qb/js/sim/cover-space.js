@@ -68,6 +68,7 @@ export const SPACE = {
     ride: 0.08, // and at which he rides a man he has hold of
     // Cutting a crosser.
     read: 0.8, // seconds after the snap from which he reads one
+    every: 0.1, // seconds between looks for where to meet him
     seen: 2, // yd/s across the crosser has to be going
     reach: 9, // yards from which he takes him
     front: 1.5, // yards in front of him he has to be
@@ -161,7 +162,7 @@ export function roomOf(state, d) {
     with: null, side: 0, ux: 0, uy: 0, gives: 0, withT: -1,
     hipOn: null, hip: 0,
     sx: 0, sy: 0, wx: 0, wy: 0, held: false, hard: false, look: -1, by: null, way: 0, byT: -1,
-    jam: -1, jamEnd: -1, pressed: false, press: 0, pressT: -1, pressSide: 0,
+    jam: -1, jamEnd: -1, pressed: false, press: 0, pressT: -1, pressSide: 0, cutLook: -1,
   });
 }
 
@@ -315,10 +316,8 @@ function split(state, d, R, job, r, x, y) {
   if (job === JOB.deep && r) bracket(state, d, R, r);
   for (let i = 0; i < D.length; i++) {
     const o = D[i];
-    if (o === d) continue;
-    const Q = fresh(state, o);
-    if (!Q || Q.job >= JOB.cut || job > Q.job) continue;
-    if (job === JOB.deep && Q.job === JOB.deep && Q.on === R.on) continue;
+    const Q = o.legs ? o.legs.room : null;
+    if (!Q || o === d || Q.job >= JOB.cut || job > Q.job) continue;
     // Where he is going, or where he is when he isn't going anywhere.
     const qx = Q.job === JOB.square ? o.x : Q.x + Q.ox;
     const qy = Q.job === JOB.square ? o.y : Q.y + Q.oy;
@@ -326,6 +325,8 @@ function split(state, d, R, job, r, x, y) {
     const gx = OUT.x - qx;
     const gy = OUT.y - qy;
     if (gx * gx + gy * gy >= apart * apart) continue;
+    if (!fresh(state, o)) continue;
+    if (job === JOB.deep && Q.job === JOB.deep && Q.on === R.on) continue;
     const g = len(gx, gy);
     // A teammate still far from his spot doesn't hold it yet.
     const far = len(o.x - qx, o.y - qy);
@@ -400,9 +401,8 @@ function bracket(state, d, R, r) {
   let right = 0;
   for (let i = 0; i < D.length; i++) {
     const m = D[i];
-    if (m === d) continue;
-    const M = fresh(state, m);
-    if (!M || M.job !== JOB.deep || M.on !== r.id) continue;
+    const M = m.legs ? m.legs.room : null;
+    if (!M || M.job !== JOB.deep || M.on !== r.id || m === d || !fresh(state, m)) continue;
     if (len(M.x - R.x, M.y - R.y) > 5) continue;
     if (m.x < d.x || (m.x === d.x && m.id < d.id)) left++;
     else right++;
