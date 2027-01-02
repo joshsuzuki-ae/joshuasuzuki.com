@@ -56,9 +56,11 @@ export const LANES = {
   touch: 0.08, // yards beyond touching at which the hit begins
   lean: 1.6, // yd/s he goes on closing on the man he hit while square behind him
   leanFor: 0.7, // seconds that holds him up at most
-  leanAcc: 45, // yd/s per second he is checked at
-  leanDeep: 0.06, // yards into that man at which he gives way himself
+  brace: 0.4, // yards before the hit he begins to check
+  leanAcc: 20, // yd/s per second he is checked at
   jolt: 26, // yd/s per second his body can drive that man at
+  leanDeep: 0.05, // yards into that man beyond which
+  joltDeep: 600, // that rises by this for each yard
   whole: 0.7, // seconds after a hit that the pair he hit moves as one
   wholeK: 8, // yd/s the man held in it makes up for each yard he lags
   wholeMost: 3.5, // yd/s at most
@@ -600,18 +602,18 @@ export function wayStep(state, W, rb, P, s, v, left, tackler, misser, dt) {
     W.k = W.k < cap ? Math.min(cap, W.k + (L.gather / ref) * dt) : Math.max(cap, W.k - (4 / ref) * dt);
   }
   // Square behind the man he hit, he leans on him and works round.
-  if (after < L.leanFor && ending > 0.2) {
-    const p = state.byId[W.hitId];
+  if ((after < L.leanFor || W.into) && ending > 0.2) {
+    const p = state.byId[W.into || W.hitId];
     const dx = p.x - rb.x;
     const dy = p.y - rb.y;
     const d = len(dx, dy) || 1e-3;
     const fore = (dx * A.hx + dy * A.hy) / d;
     const room = d - gapOf(rb, p);
-    if (fore > 0.3 && room < 0.3) {
+    if (fore > 0.3 && room < (W.into ? L.brace : 0.3)) {
       const along = p.vx * A.hx + p.vy * A.hy;
-      const may = Math.max(L.least, along + (L.lean + (1 - fore) * 5 + Math.max(0, room - 0.1) * 12) / fore);
+      const may = Math.max(L.least, along + (L.lean + (1 - fore) * 5 + Math.max(0, room - 0.1) * 8) / fore);
       const to = may / ref;
-      if (W.k > to) W.k = Math.max(to, W.k - (L.leanAcc / ref) * dt);
+      if (W.k > to) W.k = Math.max(to, W.k - ((after < L.hold + 0.1 ? L.leanAcc - L.stop * 0.5 : L.leanAcc) / ref) * dt);
     }
   }
 
@@ -914,34 +916,21 @@ export function wayAfter(state, W, dt) {
   if (W.whole) holdWhole(state, W, dt);
 }
 
-// After solid.js: the man he ran into takes the hit over a few steps, and
-// what that leaves of the two in each other the back gives way for.
-// Returns the yards he is held back along his track.
+// After solid.js: the man he ran into takes the hit over a few steps,
+// unless the back is getting well inside him.
 export function wayEase(state, W, rb, dt) {
   const H = W.whole;
+  const L = LANES;
   const p = state.byId[H.id];
   const dx = p.vx - H.px;
   const dy = p.vy - H.py;
   const e = len(dx, dy);
-  const lim = LANES.jolt * dt;
+  const deep = gapOf(rb, p) - len(p.x - rb.x, p.y - rb.y);
+  const lim = (L.jolt + Math.max(0, deep - L.leanDeep) * L.joltDeep) * dt;
   if (e > lim) {
     p.vx = H.px + (dx * lim) / e;
     p.vy = H.py + (dy * lim) / e;
   }
-  const gx = p.x - rb.x + (p.vx - rb.vx) * dt;
-  const gy = p.y - rb.y + (p.vy - rb.vy) * dt;
-  const g = len(gx, gy) || 1e-3;
-  const deep = gapOf(rb, p) - LANES.leanDeep - g;
-  if (deep <= 0) return 0;
-  const out = Math.min(deep, 3 * dt) / dt;
-  const ux = -gx / g;
-  const uy = -gy / g;
-  rb.vx += ux * out;
-  rb.vy += uy * out;
-  W.ex += ux * out * dt;
-  W.ey += uy * out * dt;
-  W.off += (ux * W.nx + uy * W.ny) * out * dt;
-  return Math.max(0, -uy) * out * dt;
 }
 
 // The man he ran into is shoved on by his body, and takes the defender he

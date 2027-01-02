@@ -1127,13 +1127,7 @@ export function createCarry(state, run) {
     }
     quarterback(dt);
     if (state.solid) solidStep(state, dt, "carry");
-    if (W && W.whole) {
-      const back = wayEase(state, W, rb, dt);
-      if (back > 0 && clock < tEnd - 1e-6) {
-        clock = Math.max(was, clock - (back * dt * go) / Math.max(1e-4, pace * dt));
-        creep = sAt(clock);
-      }
-    }
+    if (W && W.whole) wayEase(state, W, rb, dt);
     for (const p of state.offense) integrate(p, dt);
     for (const p of state.defense) integrate(p, dt);
 
