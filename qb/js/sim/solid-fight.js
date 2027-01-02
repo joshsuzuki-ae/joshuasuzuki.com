@@ -33,14 +33,15 @@ export const FIGHT_RULES = {
   makeMost: 3, // most yd/s
   makeHeld: 1.6, // and a locked pair
   // Winning back what the way round costs.
-  pace: 1.1, // scale on a winner's closing speed
-  burst: 1.4, // scale on the speed he leaves the block with
-  drive: 1.2, // scale on how hard he gathers pace
-  plain: 0.08, // more share of top speed in the plainer pocket
+  pace: 1.06, // scale on a winner's closing speed
+  burst: 1.25, // scale on the speed he leaves the block with
+  drive: 1.12, // scale on how hard he gathers pace
+  plain: 0.04, // more share of top speed in the plainer pocket
   // Before the win.
   round: 1.25, // radians round the blocker an inside winner has come at least
   plainHip: 1.0, // radians the plainer pocket's blocker is turned off his line
   plainBuild: 0.6, // seconds over which that happens
+  settle: 1.0, // seconds before the win inside which a helper no longer changes it
 };
 
 const K = FIGHT_RULES;

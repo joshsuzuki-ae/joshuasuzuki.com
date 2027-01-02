@@ -13,6 +13,7 @@ import { clamp } from "./geom.js";
 import { hypot, sin } from "./math.js";
 import { createRng } from "./rng.js";
 import { steer } from "./players.js";
+import { plainHip, offHip } from "./solid-fight.js";
 
 export const LINE = {
   off: [0.03, 0.1], // seconds before a lineman moves
@@ -359,6 +360,28 @@ export function lineFoe(state, d, dt) {
   return true;
 }
 
+// The extra wear a held block takes late on these snaps, or null.
+const WEAR = { line: false, more: 0, from: 0 };
+export function lineWear(state, r) {
+  const F = state.rpoRun && state.rpoRun.front;
+  if (F) {
+    const f = foeOf(F, r.id);
+    if (!f || f.by !== r.rush.blockerId) return null;
+    WEAR.line = true;
+    WEAR.more = LINE.wear;
+    WEAR.from = LINE.late;
+    return WEAR;
+  }
+  const rs = r.rush;
+  if (state.screen && quickOn(state) && !rs.crash && !rs.loop && !state.free && onLine(state.byId[rs.blockerId])) {
+    WEAR.line = false;
+    WEAR.more = QUICK.wear;
+    WEAR.from = Math.max(QUICK.until, QUICK.wearFrom);
+    return WEAR;
+  }
+  return null;
+}
+
 // Seconds a block is kept once the ball is out.
 function keepFor(state, F, o, d) {
   const S = LINE.shovel;
@@ -475,7 +498,13 @@ export function lineMan(state, b, dt) {
     if (paired) wx = (Math.sign(b.x - mate.x) || 1) * 0.6;
     const wl = hypot(wx, 1);
     wx /= wl;
-    const wy = -1 / wl;
+    let wy = -1 / wl;
+    const hip = !paired && m.rec >= 0 ? plainHip(state, rs) : 0;
+    if (hip > 0) {
+      offHip(rs, wx, wy, hip, W);
+      wx = W.x;
+      wy = W.y;
+    }
     if (m.rec < 0) {
       const g = dist(b, d);
       if (second && g < LINE.meet && rs.phase === "engaged") engage(state, F, m, f);
@@ -707,7 +736,8 @@ export function quickBlock(state, b, r, dt) {
     if (rs.phase === "engaged" && state.phase === "live") {
       b.squared = true;
       face(b, r.x, r.y);
-      hold(b, r, w, 4, 13, dt);
+      const hip = plainHip(state, rs);
+      hold(b, r, hip > 0 ? offHip(rs, w.x, w.y, hip, w) : w, 4, 13, dt);
       return true;
     }
     return false;

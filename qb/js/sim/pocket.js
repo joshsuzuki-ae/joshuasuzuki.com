@@ -19,6 +19,8 @@ import { hypot, sin, cos, atan2 } from "./math.js";
 import { createRng } from "./rng.js";
 import { steer, brake } from "./players.js";
 import { LINE_SPLIT } from "./field.js";
+import { FIGHT_RULES, wayOn } from "./solid-fight.js";
+import { lineWear } from "./line-engine.js";
 
 export const POCKET = {
   // How long a block holds.
@@ -608,6 +610,45 @@ function dueIn(state, rs) {
   return wait + (Math.sqrt(rate * rate + 2 * grow * rest) - rate) / grow;
 }
 
+// Seconds until `left` of a block has worn away, counting the collapse
+// still to come and `more` wear a second from time `from` on.
+function wornIn(state, left, rate, wear, more = 0, from = 0) {
+  if (left <= 0) return 0;
+  let t = state.t;
+  const c = state.pocketCollapse || 0;
+  const grow = state.lastBeat === undefined ? Infinity : state.lastBeat + 0.35;
+  const full = grow + 1.2 / 0.9;
+  let now = rate + (more && t >= from ? more : 0);
+  for (let i = 0; i < 4; i++) {
+    let next = Infinity;
+    if (more && from > t) next = from;
+    if (grow > t && grow < next) next = grow;
+    if (full > t && full < next) next = full;
+    const span = next - t;
+    const g = t >= grow && t < full && c < 1.2 ? 0.9 * wear : 0;
+    const worn = now * span + 0.5 * g * span * span;
+    if (left <= worn || next === Infinity) return t - state.t + (g > 0 ? (Math.sqrt(now * now + 2 * g * left) - now) / g : left / now);
+    left -= worn;
+    now += g * span;
+    if (more && next === from) now += more;
+    t = next;
+  }
+  return t - state.t + left / now;
+}
+
+// When a held rusher will be off his block, as near as can be told now.
+function foretold(state, r) {
+  const rs = r.rush;
+  const left = Math.max(0, rs.winT - rs.engagedT);
+  const D = state.free && state.free.def;
+  const m = D && D.men && D.awake !== null ? D.men[r.id] : null;
+  if (m && m.win0 !== null && m.shedAt !== null) return Math.max(state.t, Math.min(m.shedAt, state.t + left / (1 + (state.pocketCollapse || 0) * 0.8)));
+  if (state.pocket) return state.t + wornIn(state, left, rateOf(state, rs), POCKET.wear);
+  const w = lineWear(state, r);
+  const drift = w && w.line ? 0 : (state.qbDrift || 0) * 0.6 * (rs.edge ? 1 : 0.2);
+  return state.t + wornIn(state, left, 1 + (state.pocketCollapse || 0) * 0.8 + drift, 0.8, w ? w.more : 0, w ? w.from : 0);
+}
+
 // Seconds into the moves a settled pair works.
 const workIn = (state, rs, t) => t - Math.max(POCKET.workFrom + state.pocket.lag + (rs.sway / 6.28) * 0.2, rs.onT + 0.5);
 const workPhase = (rs, u) => (u / (POCKET.workTurn * (0.9 + (rs.sway / 6.28) * 0.2))) * 6.2832;
@@ -664,7 +705,7 @@ function wantOffset(state, b, r, out) {
   const lean = mv.lean * (outside ? 0.7 : 1) + 0.14 * sin(state.t * 3.1 + rs.sway);
   let side = work;
   const build = POCKET.build * mv.build;
-  const left = rs.phase === "engaged" && state.phase === "live" ? leftOf(state, rs) : 9;
+  const left = rs.phase === "engaged" && state.phase === "live" ? (wayOn(state) && Number.isFinite(rs.winT) ? wornIn(state, Math.max(0, rs.winT - rs.engagedT), rateOf(state, rs), POCKET.wear) : leftOf(state, rs)) : 9;
   const hip = smooth(1 - left / build);
   rs.hip = hip;
   const P = state.pocket;
@@ -694,7 +735,9 @@ function wantOffset(state, b, r, out) {
     uy /= l;
   }
   // Inside, a win off the outer shoulder stays nearer the blocker's chest.
-  const far = !outside && rs.winSide === rs.side ? Math.min(mv.hip, 0.95) : mv.hip;
+  let far = !outside && rs.winSide === rs.side ? Math.min(mv.hip, 0.95) : mv.hip;
+  // With bodies that can't pass through each other he comes further round.
+  if (hip > 0 && !outside && wayOn(state)) far = Math.max(far, FIGHT_RULES.round);
   s = s + (far - s) * (outside && rs.winSide !== rs.side ? smooth(hip * 1.2) : hip);
   side = s < 0 ? -rs.winSide : rs.winSide;
   return turn(ux, uy, side, Math.abs(s), out);
@@ -728,7 +771,8 @@ export function trackBlocks(state) {
       held.t1 = state.t;
       rs.held = -1;
     }
-    if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + (P ? leftOf(state, rs) : Math.max(0, rs.winT - rs.engagedT) / (1 + (state.pocketCollapse || 0) * 0.8));
+    if (on && state.phase === "live" && Number.isFinite(rs.winT) && wayOn(state)) rs.shedAt = foretold(state, r);
+    else if (on && state.phase === "live" && Number.isFinite(rs.winT)) rs.shedAt = state.t + (P ? leftOf(state, rs) : Math.max(0, rs.winT - rs.engagedT) / (1 + (state.pocketCollapse || 0) * 0.8));
     else if (!P) {
       if (!on && rs.shedAt !== null && rs.shedAt > state.t) rs.shedAt = null;
     }
@@ -1604,7 +1648,7 @@ export function shedOff(state, r) {
   const hl = hypot(hx, hy) || 1;
   hx /= hl;
   hy /= hl;
-  const v = POCKET.burst * mv.burst;
+  const v = POCKET.burst * mv.burst * (wayOn(state) && !moved(state) ? FIGHT_RULES.burst : 1);
   const keep = moved(state) ? 0.9 : 0.7;
   r.vx = r.vx * keep + hx * v;
   r.vy = r.vy * keep + hy * v;
@@ -1645,6 +1689,8 @@ function freeStep(state, r, b, dt) {
     }
     const mv = MOVES[rs.move] || MOVES.power;
     let speed = away || state.pocket.up > POCKET.climbLost ? r.attrs.speed * POCKET.chase : (POCKET.finish + POCKET.finishLate * (state.pocketCollapse || 0)) * (0.5 + 0.5 * mv.burst);
+    const firm = wayOn(state) && !away && !climbed;
+    if (firm) speed *= FIGHT_RULES.pace;
     if (rs.chipped > state.t) speed *= POCKET.chip;
     // Gather as he closes, so he doesn't run by.
     const sp = hypot(r.vx, r.vy);
@@ -1652,7 +1698,7 @@ function freeStep(state, r, b, dt) {
     if (!away && !climbed && !state.moveUntil) {
       // He squares up and comes straight on, with no swing round behind.
       const l = hypot(ax - r.x, ay - r.y) || 1;
-      ease(r, ((ax - r.x) / l) * speed, ((ay - r.y) / l) * speed, POCKET.square, dt);
+      ease(r, ((ax - r.x) / l) * speed, ((ay - r.y) / l) * speed, firm ? POCKET.square * FIGHT_RULES.drive : POCKET.square, dt);
       return;
     }
     if (c < 0.9 && !climbed) speed = Math.min(speed, 2.2 + 4 * Math.max(0, c));
@@ -1921,6 +1967,8 @@ function helpStep(state, b, dt) {
       const rs = rr.rush;
       if (k.only && !k.only.has(rr.id)) continue;
       if (!rs.blockerId || rs.phase === "free" || (rs.dbl && rs.dbl !== b.id) || rs.hip > 0) continue;
+      // Too late to change how he means to win.
+      if (wayOn(state) && rs.phase === "engaged" && rs.shedAt != null && rs.shedAt - state.t < FIGHT_RULES.settle) continue;
       const o = state.byId[rs.blockerId];
       if (!o || !o.block || o.block.role === "back") continue;
       // Inside first.
@@ -1968,7 +2016,7 @@ function helpStep(state, b, dt) {
     if (k.dblI < 0 && r.rush.phase === "engaged" && dist(b, r) < 1.5) {
       k.dblI = state.blocks.length;
       state.blocks.push({ by: b.id, on: r.id, t0: state.t, t1: null, kind: "double" });
-      if (!r.rush.doubled && r.rush.hip === 0) r.rush.winT += POCKET.doubleHold * (r.rush.skill || 1);
+      if (!r.rush.doubled && r.rush.hip === 0 && !(wayOn(state) && r.rush.shedAt != null && r.rush.shedAt - state.t < FIGHT_RULES.settle)) r.rush.winT += POCKET.doubleHold * (r.rush.skill || 1);
       r.rush.doubled = true;
     }
     return;

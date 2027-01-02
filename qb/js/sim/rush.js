@@ -6,6 +6,7 @@ import { freePressure } from "./free-scramble-defense.js";
 import { letGoStep, squareUp } from "./screen-play.js";
 import { quickRush, quickBlock, fixHold, fixRush } from "./line-engine.js";
 import { isWide, inNarrow, narrow } from "./front.js";
+import { FIGHT_RULES, wayOn, plainHip, offHip } from "./solid-fight.js";
 import { startPocket, pairStep, shedOff, shaped, pocketRush, pocketBlock, pocketTtc } from "./pocket.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
@@ -313,6 +314,8 @@ function meetBlocker(state, r, b, aim, dt) {
 const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
 
 const FREE_GO = { arrive: false, speedFrac: 0.92, turn: 0.8, drive: 1 };
+const WON_GO = { arrive: false, speedFrac: 0.92, turn: 0.8, drive: 1 };
+const HIP = { x: 0, y: 0 };
 const COME_GO = { arrive: false, speedFrac: 0.85 };
 
 export function rushStep(state, r, dt) {
@@ -367,6 +370,12 @@ export function rushStep(state, r, dt) {
   if (rs.phase === "free" || !b) {
     const aim = rushAim(state, r);
     if (rs.letGo !== undefined && letGoStep(state, r, aim, dt)) return;
+    if (b && rs.shedAt != null && wayOn(state) && !state.qbRunner && !state.scramble) {
+      WON_GO.speedFrac = FREE_GO.speedFrac + FIGHT_RULES.plain;
+      WON_GO.drive = FIGHT_RULES.drive;
+      steer(r, aim.x, aim.y, dt, WON_GO);
+      return;
+    }
     steer(r, aim.x, aim.y, dt, state.physics === 2 ? FREE_GO : { arrive: false });
     return;
   }
@@ -447,8 +456,14 @@ export function blockStep(state, b, dt) {
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
     const l = hypot(dx, dy) || 1;
-    const tx = r.x + (dx / l) * 0.95 - b.x;
-    const ty = r.y + (dy / l) * 0.95 - b.y;
+    let tx = r.x + (dx / l) * 0.95 - b.x;
+    let ty = r.y + (dy / l) * 0.95 - b.y;
+    const hip = wayOn(state) ? plainHip(state, r.rush) : 0;
+    if (hip > 0) {
+      offHip(r.rush, dx / l, dy / l, hip, HIP);
+      tx = r.x + HIP.x * 0.95 - b.x;
+      ty = r.y + HIP.y * 0.95 - b.y;
+    }
     const gap = hypot(tx, ty);
     const k = gap > ENGAGED_SHUFFLE * dt ? (ENGAGED_SHUFFLE * dt) / gap : 1;
     // He moves with his man, plus the shuffle (the step integrates it), no
