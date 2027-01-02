@@ -3,7 +3,7 @@
 // `c` is described in stage.js.
 import { clamp, smooth, sub, mix, along } from "./flight.js";
 import { growShare, eyesSize, reachBend, contestShare, bendShare } from "./handling.js";
-import { contestAim } from "./contest-aim.js";
+import { contestAim, contestBend } from "./contest-aim.js";
 import { LENGTH, gapOf, midOf } from "./stage.js";
 
 export function createCatch() {
@@ -53,7 +53,7 @@ export function createCatch() {
 
     // The drawn point `tt` seconds into the throw.
     path(c, shot, F, over, tt) {
-      const p = along(F.base(tt), shot.bend, bendShare(c.b.T - tt, over));
+      const p = along(F.base(tt), shot.bend, (shot.duel && !shot.duelLate ? contestBend : bendShare)(c.b.T - tt, over));
       p[2] = Math.max(0.12, p[2]);
       return p;
     },

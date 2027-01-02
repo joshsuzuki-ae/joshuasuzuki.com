@@ -23,7 +23,7 @@ import { PICK } from "./line-engine.js";
 export const FIGHT = {
   on: true,
   dt: 0.1, // seconds between samples of a track
-  every: 3, // steps between workings of the fights
+  every: 4, // steps between workings of the fights
   // Bodies.
   drive: 9, // force a man drives with per kg (kg yd/s²)
   vary: 0.08, // share his mass differs from his position's
@@ -166,7 +166,8 @@ function follow(state, S, dt) {
   const F = FIGHT;
   const M = S.men;
   const t = state.t;
-  const h = dt / F.every;
+  const steps = Math.max(1, Math.round(dt * 40));
+  const h = dt / steps;
   let n = 0;
   for (let i = 0; i < M.length; i++) {
     const m = M[i];
@@ -182,6 +183,12 @@ function follow(state, S, dt) {
     }
     const bvx = p.vx;
     const bvy = p.vy;
+    let x = m.x;
+    let y = m.y;
+    let vx = m.vx;
+    let vy = m.vy;
+    const tx = m.tx;
+    const ty = m.ty;
     let top = F.top;
     let acc = F.ease;
     let rate = F.follow;
@@ -193,10 +200,10 @@ function follow(state, S, dt) {
     }
     const calm = hu < 0.5 && t - m.turn < F.calm;
     const lim = acc * h;
-    for (let k = 0; k < F.every; k++) {
+    for (let k = 0; k < steps; k++) {
       // Toward the spot, no faster than he can still stop from.
-      const dx = m.tx - m.x;
-      const dy = m.ty - m.y;
+      const dx = tx - x;
+      const dy = ty - y;
       const e = len(dx, dy);
       let wx = 0;
       let wy = 0;
@@ -217,18 +224,22 @@ function follow(state, S, dt) {
           }
         }
       }
-      let ax = wx - m.vx;
-      let ay = wy - m.vy;
+      let ax = wx - vx;
+      let ay = wy - vy;
       const a = len(ax, ay);
       if (a > lim) {
         ax *= lim / a;
         ay *= lim / a;
       }
-      m.vx += ax;
-      m.vy += ay;
-      m.x += m.vx * h;
-      m.y += m.vy * h;
+      vx += ax;
+      vy += ay;
+      x += vx * h;
+      y += vy * h;
     }
+    m.x = x;
+    m.y = y;
+    m.vx = vx;
+    m.vy = vy;
     // Which way he has been going, and when he last turned back.
     const q = Math.min(1, dt * 12);
     m.rx += (bvx + m.vx - m.rx) * q;
@@ -553,13 +564,18 @@ function lay(state, S, f, p, x, y, hurry, due) {
     if (due - state.t < FIGHT.home + 0.15 || (x === 0 && y === 0)) return;
     const v = len(p.vx, p.vy);
     const L = state.fights[f.i].sway;
-    m = { id: p.id, i: f.i, j: L.length, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, hurry: 0, due, hx: 0, hy: 0, rx: p.vx, ry: p.vy, turn: -9 };
+    m = { id: p.id, i: f.i, j: L.length, x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, hurry: 0, due, hx: 0, hy: 0, rx: p.vx, ry: p.vy, turn: -9, k: -1 };
     if (v > 0.3) {
       m.hx = p.vx / v;
       m.hy = p.vy / v;
     }
     L.push({ id: p.id, t0: state.t, t1: null, dt: S.dt, path: [0, 0, 0, 0] });
     S.men.push(m);
+    for (let k = 0; k < bodies; k++) if (WHO[k] === p) {
+      m.k = k;
+      MAN[k] = m;
+      break;
+    }
   }
   m.tx = x;
   m.ty = y;
@@ -569,6 +585,7 @@ function lay(state, S, f, p, x, y, hurry, due) {
 
 function drop(state, S, m) {
   release(state, m, outFor(m));
+  if (m.k >= 0 && MAN[m.k] === m) MAN[m.k] = null;
   S.men.splice(S.men.indexOf(m), 1);
 }
 
@@ -580,49 +597,108 @@ function halt(state, S, i, id) {
 
 // ------------------------------------------------------------ third men
 
-// Scratch for one fight: the way to each man outside it and how far the
-// pair may sway that way.
-const WALL = [];
-let walls = 0;
+// Scratch for one working: where everyone stands, read once.
+const WHO = [];
+const AT = new Float64Array(64 * 6); // x, y, vx, vy, r, held
+const MAN = []; // each one's offset, or null
+let bodies = 0;
 
-function wallsOf(state, S, p, b, d, h) {
-  const F = FIGHT;
-  const R = 0.8 + F.all * 2 + 0.6;
-  const rp = bulkOf(p).r;
+function muster(state, S) {
+  bodies = 0;
   for (let side = 0; side < 2; side++) {
     const L = side ? state.defense : state.offense;
-    for (let i = 0; i < L.length; i++) {
+    for (let i = 0; i < L.length && bodies < 64; i++) {
       const q = L[i];
-      const dx = q.x - p.x;
-      if (dx > R || dx < -R) continue;
-      const dy = q.y - p.y;
-      if (dy > R || dy < -R || q === b || q === d || q === h) continue;
-      const keep = (rp + bulkOf(q).r) * F.clear;
-      let ex = dx + (q.vx - p.vx) * F.look;
-      let ey = dy + (q.vy - p.vy) * F.look;
-      let g2 = ex * ex + ey * ey;
-      const n2 = dx * dx + dy * dy;
-      if (n2 < g2) {
-        ex = dx;
-        ey = dy;
-        g2 = n2;
-      }
-      const far = keep + F.all * 2;
-      if (g2 > far * far || g2 < 1e-6) continue;
-      const g = Math.sqrt(g2);
-      const nx = ex / g;
-      const ny = ey / g;
-      let room = g - keep;
-      const o = findMan(S, q.id);
-      if (o) {
-        // Another pair: half the room each, less what it has taken.
-        const took = Math.max(0, -(o.x * nx + o.y * ny), -(o.tx * nx + o.ty * ny));
-        room = Math.min(room * 0.5, room - took);
-      } else if (q.solid && q.solid.tie !== null) room *= 0.5;
-      WALL[walls++] = nx;
-      WALL[walls++] = ny;
-      WALL[walls++] = F.bite + Math.max(0, room);
+      const k = bodies * 6;
+      WHO[bodies] = q;
+      MAN[bodies] = null;
+      AT[k] = q.x;
+      AT[k + 1] = q.y;
+      AT[k + 2] = q.vx;
+      AT[k + 3] = q.vy;
+      const O = q.solid;
+      AT[k + 4] = O ? O.r : bulkOf(q).r;
+      AT[k + 5] = O && O.tie !== null ? 1 : 0;
+      bodies++;
     }
+  }
+  const M = S.men;
+  for (let i = 0; i < M.length; i++) {
+    const m = M[i];
+    let k = m.k;
+    if (k < 0 || k >= bodies || WHO[k].id !== m.id) {
+      k = 0;
+      while (k < bodies && WHO[k].id !== m.id) k++;
+      m.k = k;
+    }
+    if (k < bodies) MAN[k] = m;
+  }
+}
+
+// Scratch for one fight: the way to each man outside it and how far the
+// pair may sway that way.
+const WALL = new Float64Array(64 * 9);
+let walls = 0;
+
+function wall(k, px, py, pvx, pvy, rp) {
+  const F = FIGHT;
+  const j = k * 6;
+  const dx = AT[j] - px;
+  const dy = AT[j + 1] - py;
+  const keep = (rp + AT[j + 4]) * F.clear;
+  let ex = dx + (AT[j + 2] - pvx) * F.look;
+  let ey = dy + (AT[j + 3] - pvy) * F.look;
+  let g2 = ex * ex + ey * ey;
+  const n2 = dx * dx + dy * dy;
+  if (n2 < g2) {
+    ex = dx;
+    ey = dy;
+    g2 = n2;
+  }
+  const far = keep + F.all * 2;
+  if (g2 > far * far || g2 < 1e-6) return;
+  const g = Math.sqrt(g2);
+  const nx = ex / g;
+  const ny = ey / g;
+  let room = g - keep;
+  const o = MAN[k];
+  if (o !== null) {
+    // Another pair: half the room each, less what it has taken.
+    const took = Math.max(0, -(o.x * nx + o.y * ny), -(o.tx * nx + o.ty * ny));
+    room = Math.min(room * 0.5, room - took);
+  } else if (AT[j + 5] === 1) room *= 0.5;
+  WALL[walls++] = nx;
+  WALL[walls++] = ny;
+  WALL[walls++] = F.bite + Math.max(0, room);
+}
+
+function wallsOf(b, d, h) {
+  const R = 0.8 + FIGHT.all * 2 + 0.6;
+  const bx = b.x, by = b.y, bvx = b.vx, bvy = b.vy, rb = b.solid ? b.solid.r : bulkOf(b).r;
+  const dx = d.x, dy = d.y, dvx = d.vx, dvy = d.vy, rd = d.solid ? d.solid.r : bulkOf(d).r;
+  let x0 = Math.min(bx, dx), x1 = Math.max(bx, dx), y0 = Math.min(by, dy), y1 = Math.max(by, dy);
+  let rh = 0;
+  if (h) {
+    x0 = Math.min(x0, h.x);
+    x1 = Math.max(x1, h.x);
+    y0 = Math.min(y0, h.y);
+    y1 = Math.max(y1, h.y);
+    rh = h.solid ? h.solid.r : bulkOf(h).r;
+  }
+  x0 -= R;
+  x1 += R;
+  y0 -= R;
+  y1 += R;
+  for (let k = 0; k < bodies; k++) {
+    const x = AT[k * 6];
+    if (x < x0 || x > x1) continue;
+    const y = AT[k * 6 + 1];
+    if (y < y0 || y > y1) continue;
+    const q = WHO[k];
+    if (q === b || q === d || q === h) continue;
+    if (Math.abs(x - bx) <= R && Math.abs(y - by) <= R) wall(k, bx, by, bvx, bvy, rb);
+    if (Math.abs(x - dx) <= R && Math.abs(y - dy) <= R) wall(k, dx, dy, dvx, dvy, rd);
+    if (h && Math.abs(x - h.x) <= R && Math.abs(y - h.y) <= R) wall(k, h.x, h.y, h.vx, h.vy, rh);
   }
 }
 
@@ -843,11 +919,7 @@ function work(state, S, f, b, d, h, dt, how, only = false) {
     f.k = k;
   } else if (t - f.low > F.wait && !late && !afoot(state)) f.k = Math.min(k, f.k + F.rise * dt);
   walls = 0;
-  if (f.k > 0 || f.wx !== 0 || f.wy !== 0) {
-    wallsOf(state, S, b, b, d, h);
-    wallsOf(state, S, d, b, d, h);
-    if (h) wallsOf(state, S, h, b, d, h);
-  }
+  if (f.k > 0 || f.wx !== 0 || f.wy !== 0) wallsOf(b, d, h);
   if (f.fresh) {
     f.fresh = false;
     stroke(f, h, mv, f.k, late || afoot(state), ends, t);
@@ -917,18 +989,21 @@ export function fightStep(state, dt, how) {
   const L = state.blocks;
   if (!L || (!L.length && !state.fightSim)) return;
   if (unwatched(state)) return;
-  const S = simOf(state);
-  S.dt = dt * FIGHT.every;
+  const S = state.fightSim || simOf(state);
   if (S.how !== how) {
     S.how = how;
     S.read = -1;
   }
   if (!unchanged(S, L)) read(state, S, L, dt, how);
   if (state.t < S.at - 1e-6) return;
+  S.dt = dt * FIGHT.every;
   S.at = state.t + S.dt;
   noteShoves(state, S);
-  S.soon = whistleIn(state, how);
   const live = S.live;
+  if (live.length) {
+    S.soon = whistleIn(state, how);
+    muster(state, S);
+  }
   for (let i = 0; i < live.length; i++) {
     const f = live[i];
     if (f.held) continue;
@@ -937,6 +1012,7 @@ export function fightStep(state, dt, how) {
     work(state, S, f, state.byId[f.by], state.byId[f.on], f.help ? state.byId[f.help] : null, span, how);
   }
   follow(state, S, S.dt);
+  bodies = 0;
 }
 
 function read(state, S, L, dt, how) {
