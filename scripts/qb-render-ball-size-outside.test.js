@@ -143,7 +143,7 @@ test("shovels and very short throws stay near true size from any camera", () => 
   }
 });
 
-test("a shotgun snap into the eyes takes up its held size over the whole way", () => {
+test("a shotgun snap into the eyes keeps its size on the way and takes up the held size late", () => {
   for (const eyesBall of EYES) {
     const R = rig({ eyes: true, eyesBall }).snap();
     const from = R.frames.length - 1;
@@ -151,8 +151,10 @@ test("a shotgun snap into the eyes takes up its held size over the whole way", (
     const F = R.frames.slice(from), S = F.filter((q) => q.stage === "snap");
     assert.ok(S.length > 20);
     assert.ok(oneWay(F), "one way only");
-    assert.ok(worst(F) < 0.02, `steps ${worst(F)} a frame`);
+    assert.ok(worst(F) < 0.04, `steps ${worst(F)} a frame`);
     near(F[F.length - 1].size, TRUE * eyesBall, "held size");
+    const done = (q) => Math.log(q.size / F[0].size) / Math.log((TRUE * eyesBall) / F[0].size);
+    assert.ok(done(S[Math.floor(S.length / 2)]) < 0.15, "keeps its size over the first half");
     // On screen it grows all the way in, with no stall.
     for (let i = 1; i < S.length; i++) assert.ok(S[i].size / S[i].away > S[i - 1].size / S[i - 1].away, `stalls at ${S[i].t}`);
   }
