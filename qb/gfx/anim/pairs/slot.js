@@ -27,7 +27,7 @@ const FREE_ARM = Float32Array.from(BONES, (b, i) => (i && (i < 17 || i > 21) && 
 const FADE = 0.3;
 
 // Only the keyed exchanges can start with one man unseen.
-const defaults = (approach) => ({ lone: approach === APPROACHES.keyed, sets: approach === APPROACHES.keyed, between: true, fade: FADE });
+const defaults = (approach) => ({ lone: approach === APPROACHES.keyed, sets: approach === APPROACHES.keyed, between: true, fade: FADE, cover: approach === APPROACHES.keyed });
 
 async function load(approach) {
   const a = typeof approach === "string" ? APPROACHES[approach] : approach;
