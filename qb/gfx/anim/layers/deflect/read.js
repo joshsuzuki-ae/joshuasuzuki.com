@@ -15,6 +15,7 @@ export const DEFLECT = {
   recover: 0.6, // seconds to come back down
   show: 0.85, // the same after a reach in the lane, which is held out longer
   stretch: 0.96, // share of his arm's length a lane reach puts out
+  clearOf: 0.24, // room a hand keeps off his outline as the game sees him
   hop: 0.5, // highest jump, rig units
   step: 0.4, // most he shifts toward a ball he meets, rig units
   bend: 1.1, // most the drawn ball leaves the touch point to meet him
@@ -194,6 +195,14 @@ export function touchAhead(s, t) {
 // (x, y) moving at (vx, vy) `now` seconds into the flight. Fills o with
 // { e, part } and returns true when it will within `ahead` seconds.
 const M1 = {}, STEP = 1 / 60;
+// Whether he gets his hands in front of a ball coming at his body, as
+// the simulation settled at release. (A tape knows the touch itself.)
+function guards(b, p, rush) {
+  const men = b.lane && b.lane.men;
+  if (!men || (rush && p.rush.phase === "engaged")) return false;
+  for (let i = 0; i < men.length; i++) if (men[i].id === p.id) return !!men[i].guards;
+  return false;
+}
 export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   const b = s.ball, F = FLIGHT_BODY;
   if (b.throwaway || p === s.qb || p.id === b.targetId || p.down > 0) return false;
@@ -220,6 +229,8 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   const r = bulkOf(p).r * F.torso + F.ball - give, hr = F.helmet + F.ball + crown * 0.5 - give * 0.5, hz = top - F.helmet + crown * 0.5;
   const w = Math.abs(off);
   // Where the simulation has a defender carry his helmet ahead of him.
+  // `off` and `across` are both + to the left of the throw, so the helmet
+  // is `off + across` off the ball's line, as the simulation sweeps it.
   const rush = !!p.rush && p.rush.phase !== "dropped";
   const fore = mate || !(F.fore > 0) ? 0 : rush ? Math.min(0.4, (F.foreRush || 0) + (F.foreRun || 0) * Math.hypot(vx, vy)) : F.fore;
   const across = fore > 0 ? (Math.sin(p.facing || 0) * ux - Math.cos(p.facing || 0) * uy) * fore : 0;
@@ -247,6 +258,7 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   }
   if (!part) return false;
   if (e > end) return false;
+  if (!mate && e >= F.guardFrom - 0.02 && guards(b, p, rush)) return false;
   o.e = Math.max(F.first, e); o.part = part;
   return true;
 }

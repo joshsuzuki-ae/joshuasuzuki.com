@@ -8,8 +8,10 @@ import { clamp, lerp, wrap, smooth, damp, qnlerp } from "../../locomotion/math.j
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, fitOf, poleOf, stash, layArm, clearBody } from "../catch/body.js";
 import { looseRun } from "../../../../js/gameday/solid-loose.js";
 import { ballHeightAt } from "../../../../js/sim/ball.js";
+import { FIELD_WIDTH } from "../../../../js/sim/field.js";
 import { DEFLECT, drawnZ, heldAt, aimOf, thrown } from "./read.js";
 import { createShape, shapeOf, strike } from "./shape.js";
+import { viewsOf, clearOf } from "./view.js";
 
 const TIED = new Set(["block", "set", "help", "chip"]);
 const SECURE = 0.26, KEEP = 0.3, TUCK = 0.24; // a picked ball comes in and goes away
@@ -105,6 +107,7 @@ export function begin(D, m, F, r, k, now, cut = false) {
   const o = D.trunk; o.twist = o.pitch = o.roll = o.hips = o.lift = o.knee = 0; o.shift[0] = o.shift[1] = o.shift[2] = 0;
   D.size = (BALL * (F.ballK || 1) * 0.72) / m.frame.k;
 
+  D.views = viewsOf(D.pt, D.vel, FIELD_WIDTH / 2);
   choose(D, m, r, k, now);
 }
 
@@ -126,9 +129,34 @@ function choose(D, m, r, k, now) {
   // A hand named for the far side of him is not believed.
   if (D.one >= 0 && Math.abs(side) > 0.15 && D.one !== near) D.one = near;
   if (D.one < 0 && (D.tied || off > (bat ? 0.85 : 0.7) || (!bat && Math.abs(side) > 0.45))) D.one = near;
+  // Both hands together in front of the helmet are lost against it from
+  // the high camera behind the passer. There one arm leads out to the
+  // side and the other goes up beside it.
+  D.beside = null;
+  D.pair = D.one < 0 && !bat && hides(D, m, face, dx, dy);
+  if (D.pair) D.one = near;
+  D.cross = bat ? null : crossFor(D, face, dx, dy);
   const struck = (D.part === "helmet" || D.part === "body") && !(k && k.kind === "tip");
   D.style = struck ? "struck" : bat ? "swat" : D.one < 0 ? "take" : "tip";
   o.leg = D.one === 0 ? 1 : 0;
+}
+
+// The level way across both views that hand D.one goes out, in the
+// world. Chosen once, so it never swaps sides partway.
+function crossFor(D, face, dx, dy) {
+  const [a, b] = D.views;
+  const vx = a[0] + b[0] / 0.85, vy = a[1] + b[1] / 0.85, n = Math.hypot(vx, vy) || 1, ax = -vy / n, ay = vx / n;
+  const sg = D.one === 1 ? -1 : 1, lx = -Math.sin(face) * sg, ly = Math.cos(face) * sg;
+  const lean = lx * ax + ly * ay + 0.5 * (Math.cos(face) * ax + Math.sin(face) * ay) + 0.8 * (dx * ax + dy * ay);
+  return lean < 0 ? [-ax, -ay, 0] : [ax, ay, 0];
+}
+
+function hides(D, m, face, dx, dy) {
+  const z = sizeOf(m.sk), f = { face };
+  const want = dirLocal(f, [dx, dy, D.pt[2] / m.frame.k - z.usual]);
+  const el = clamp(Math.atan2(want[1], Math.max(0.05, want[2])), 0.72, 0.97), L = z.arm * DEFLECT.stretch;
+  const palm = [0, Math.sin(el) * L, Math.cos(el) * L], H = [0, z.neck, 0.04];
+  return D.views.some((v) => clearOf(palm, dirLocal(f, v), H, z) < DEFLECT.clearOf * 0.75);
 }
 
 // A touch still to come, known ahead or foreseen on his body. `k` is a
@@ -191,7 +219,7 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     // He has changed his mind about which hands.
     if (D.r.hand !== D.hand && D.hands < (tips(D) ? 0.3 : 0.6) && now < D.t - 0.12) {
       // Both hands already going up stay up.
-      if (D.one < 0 && D.hands > 0.15 && D.r.hand !== "both") D.hand = D.r.hand;
+      if ((D.one < 0 && D.hands > 0.15 && D.r.hand !== "both") || (D.pair && D.hands > 0.1)) D.hand = D.r.hand;
       else choose(D, m, D.r, null, now);
     }
     // Called off: the ball went elsewhere, or never came.
@@ -258,9 +286,9 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
       if (cut) { D.turned = goal; D.tv = 0; } else glide(D, "turned", "tv", goal, 9, 70, dt);
       // He has come round the other side of it: the near hand takes over
       // while the hands are still low.
-      if (D.one >= 0 && D.hands < 0.25 && u < -0.08) {
+      if (D.one >= 0 && D.hands < (D.cross ? 0.12 : 0.25) && u < -0.08) {
         const f = I.face + clamp(g * 0.85, -most, most), side = (-(D.pt[0] - px) * Math.sin(f) + (D.pt[1] - py) * Math.cos(f)) / sc;
-        if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; }
+        if ((D.one ? side : -side) > 0.2) { D.one = 1 - D.one; D.trunk.leg = D.one ? 0 : 1; if (D.cross) D.cross = crossFor(D, f, (D.pt[0] - px) / sc, (D.pt[1] - py) / sc); }
       }
       // Close what his arms cannot.
       const z = sizeOf(m.sk), reach = (D.one < 0 ? 0.62 : 0.95) * z.arm + (D.one < 0 ? 0 : z.half * 0.6);
@@ -281,6 +309,13 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
         const dn = Math.hypot(dx, dy) || 1;
         gx = (dx / dn) * go; gy = (dy / dn) * go;
         D.gx = (dx / dn) * all; D.gy = (dy / dn) * all;
+        if (D.one >= 0 && D.will && D.cross) {
+          // Off to the side of it, so the arm goes across the view.
+          const [ax, ay] = D.cross;
+          const have = ((D.pt[0] - px - D.gx) * ax + (D.pt[1] - py - D.gy) * ay) / sc;
+          const more = clamp(z.half + 0.15 - have, 0, 0.25) * sc;
+          D.gx -= ax * more; D.gy -= ay * more;
+        }
         // And on toward wherever his hand would otherwise miss it.
         if (D.will && D.known && !cut) {
           const pull = 8 * dt * smooth(-span, -span * 0.7, u) * smooth(-0.06, -0.14, u);
@@ -632,10 +667,23 @@ function armWay(d, sg, low = -0.1, out = 0.38) {
   return [(x / k) * sg, y / k, f / k];
 }
 
+// Turns an arm going out along `way` from shoulder `S` across the views
+// the game has of him, toward where its hand stands clear of his
+// outline. `most` bounds how far the hand moves.
+function inSight(D, m, way, S, H, L, inv, most) {
+  const z = sizeOf(m.sk), V = D.views.map((v) => qv(inv, dirLocal(m.frame, v)));
+  const p = mad(S, way, L), gap = Math.min(clearOf(p, V[0], H, z), clearOf(p, V[1], H, z)), room = DEFLECT.clearOf;
+  if (gap >= room + 0.1) return way;
+  const to = norm(mad(qv(inv, dirLocal(m.frame, D.cross)), UP, clamp(way[1] + 0.2, 0.5, 1.1)));
+  const d = sub(to, way), far = len(d) * L || 1e-6;
+  // Eased in, so that a small change in where he stands moves it little.
+  return norm(mad(way, d, Math.min(clamp((room + 0.1 - gap) / 0.3, 0, 1) * 0.8, most / far)), way);
+}
+
 // Where a lane reach meets a ball wanted at `want` (chest frame, from
 // between the shoulders): at full stretch of the arms on it. `S` are the
 // shoulders and `H` the helmet's middle in that frame.
-function stretch(D, m, want, S, H, lv) {
+function stretch(D, m, want, S, H, lv, turn = 0) {
   const z = sizeOf(m.sk), W = z.arm * DEFLECT.stretch, inv = qi(lv), v = norm(dirLocal(m.frame, D.vel), [0, 0, -1]);
   const reachOf1 = (c, i) => {
     const g = stretchGrip(D, i, qv(lv, norm(sub(c, S[i]), FWD)), v, lv);
@@ -645,7 +693,10 @@ function stretch(D, m, want, S, H, lv) {
     const i = D.one, sg = i ? -1 : 1, d0 = sub(want, S[i]);
     // A little give in the elbow for a ball just inside full stretch.
     const W1 = clamp(len(d0) - 0.12, W * 0.94, W);
-    let way = armWay(d0, sg, 0.1, 0.2), c = mad(S[i], way, W1 + 0.12);
+    let way = armWay(d0, sg, 0.1, 0.2);
+    // Off his outline, as the game looks at him.
+    if (D.cross) way = armWay(inSight(D, m, way, S[i], H, W1 + 0.08, turn ? qm(inv, qa(UP, -turn)) : inv, 0.25), sg, 0.1, 0.2);
+    let c = mad(S[i], way, W1 + 0.12);
     for (let pass = 0; pass < 3; pass++) {
       const r = reachOf1(c, i);
       c = mad(c, r, (W1 - len(r)) / (len(r) || 1));
@@ -683,7 +734,11 @@ function carryOn(D, m, i, from, lv) {
   to = norm(mad(to, [go[0], 0, Math.max(-0.5, go[2])], two ? 0.2 : 0.3));
   to = armWay(to, sg, 0.6, out);
   // Never still: a hand already there goes on out to the side.
-  return armWay(mad(to, [sg, 0, 0], (two ? 0.15 : 0.4) * smooth(0.85, 1, dot(to, from))), sg, 0.5, out);
+  to = armWay(mad(to, [sg, 0, 0], (two ? 0.15 : 0.4) * smooth(0.85, 1, dot(to, from))), sg, 0.5, out);
+  if (two) return to;
+  if (!D.cross) return to;
+  const z = sizeOf(m.sk);
+  return armWay(inSight(D, m, to, [sg * z.half, 0, 0], [0, z.neck, 0.04], z.arm + 0.05, inv, 0.6), sg, 0.3, out);
 }
 
 // Lays the reach over the finished pose.
@@ -714,7 +769,7 @@ export function poseDeflect(D, m, F, dt) {
       const trust = D.then && u < 0 ? smooth(0.06, Math.max(0.2, D.span * 0.75), left) : 0;
       if (trust > 0) {
         const T = D.then, lv1 = qa(UP, T.yaw), want1 = qv(qi(lv1), sub(thenOf(D, m), T.mid));
-        const S1 = [[z.half, 0, 0], [-z.half, 0, 0]], rel1 = stretch(D, m, want1, S1, [0, z.neck, 0.04], lv1);
+        const S1 = [[z.half, 0, 0], [-z.half, 0, 0]], rel1 = stretch(D, m, want1, S1, [0, z.neck, 0.04], lv1, D.turnTo);
         const there = toWorld(m.frame, qv(qa(UP, D.turnTo), add(T.mid, qv(lv1, rel1))));
         soon = [there[0] + I.vx * left + D.gx, there[1] + I.vy * left + D.gy, there[2]];
         rel = mix(rel, rel1, trust); want = mix(want, want1, trust);
@@ -780,6 +835,18 @@ export function poseDeflect(D, m, F, dt) {
         wrist = mix(wrist, mad(sh, way, W + 0.01), smooth(0, 0.08, u));
       }
       lay(D, m, pose, i, wrist, g, mid, lv, wi, -0.15, true);
+      continue;
+    }
+    if (wi <= 1e-3 && long && D.pair && !D.tied) {
+      // The other hand of a pair goes up beside the leading one.
+      const sg = i ? -1 : 1, sh = add(mid, qv(lv, S[i])), lead = norm(sub(c, add(mid, qv(lv, S[1 - i]))), UP);
+      const beside = norm(mad(mad(lead, qv(lv, [sg, 0, 0]), 0.55), UP, 0.35));
+      const way = qv(lv, armWay(qv(inv, beside), sg, 0.5, 0.05));
+      const k = u < 0 ? 0 : follow(u / 0.3) * go;
+      const way1 = norm(mad(way, qv(lv, [sg * 0.25, 0.2, 0]), k));
+      const g = stretchGrip(D, i, way1, v, lv), wrist = mad(sh, way1, A * DEFLECT.stretch * (0.95 - (u < 0 ? 0.08 * x * x : 0)));
+      D.beside = { r: sub(wrist, sh), g };
+      lay(D, m, pose, i, wrist, g, mid, lv, w, -0.15, true);
       continue;
     }
     if (wi <= 1e-3) {
@@ -910,11 +977,15 @@ export function holdDeflect(D, m, F, dt, size, below) {
   const c1 = add(mid, qv(lv, c0));
   for (let i = 0; i < 2; i++) {
     const sg = i ? -1 : 1;
-    let wt = on * (D.one < 0 || D.one === i ? 1 : smooth(0.01, 0.16, t));
+    const beside = D.pair && D.beside && D.one >= 0 && D.one !== i && D.fix && D.hands0 === 1 ? D.beside : null;
+    let wt = on * (D.one < 0 || D.one === i || beside ? 1 : smooth(0.01, 0.16, t));
     if (!i) wt *= 1 - off;
     if (wt <= 1e-3 && !i) continue;
     let g0 = grip(D, m, i, c1, mid, lv), wr0 = null;
-    if (tips(D) && D.fix) {
+    if (beside) {
+      wr0 = sub(add(P(fk, sk.sides[i].arm.a), beside.r), wristFor(D, c1, g0));
+      g0 = beside.g;
+    } else if (tips(D) && D.fix) {
       const gs = stretchGrip(D, i, norm(sub(c1, P(fk, sk.sides[i].arm.a)), FWD), norm(dirLocal(m.frame, D.vel), [0, 0, -1]), lv);
       wr0 = sub(stretchWrist(D, c1, gs), wristFor(D, c1, g0));
       g0 = gs;

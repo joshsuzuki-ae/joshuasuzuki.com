@@ -211,6 +211,49 @@ test("holds up at 20 fps, at 1.75 scale, on a held frame and across a cut", () =
   assert.ok(held && cut && o.up > 0.8);
 });
 
+test("a foreseen hit on a helmet carried ahead agrees with the simulation's sweep", () => {
+  const F = M.body.FLIGHT_BODY;
+  let hits = 0, misses = 0;
+  for (const off of [-0.45, 0.45]) for (const turn of [-1.3, 1.3]) {
+    // Facing 0 looks along +x; the throw goes along +y.
+    const S = staged({ off, z: 1.2, sure: -1, stay: true }), { s, lb } = S, b = s.ball;
+    try {
+      const m = b.lane.men.find((q) => q.id === lb.id);
+      Object.assign(m, { guards: false, guard: false, done: true, side: 0 });
+      s.reaches = [];
+      const facing = Math.PI / 2 + turn, hold = () => Object.assign(lb, S.stay, { facing });
+      hold();
+      let seen = false, hit = null;
+      for (let i = 0; i < 60 && !hit && s.t - b.releaseT < b.T; i++) {
+        if (!seen && M.read.strikes(s, lb, lb.x, lb.y, 0, 0, s.t - b.releaseT, 0.2, {})) seen = true;
+        s.t += DT;
+        hit = M.body.flightBody(s, DT);
+        hold();
+      }
+      const what = JSON.stringify({ off, turn, across: M.body.foreAcross(lb, b.lane.ux, b.lane.uy), hit: s.ballTouch && s.ballTouch.part });
+      assert.equal(seen, !!hit, what);
+      if (hit) hits++; else misses++;
+    } finally { S.done(); }
+  }
+  assert.ok(F.fore > 0 && hits === 2 && misses === 2, `${hits} hits, ${misses} misses`);
+});
+
+test("a defender who guards his helmet with his hands is not foreseen taking a body hit", () => {
+  const S = staged({ off: 0.05, z: 1.2, sure: -1, stay: true }), { s, lb } = S, b = s.ball;
+  try {
+    const m = b.lane.men.find((q) => q.id === lb.id);
+    s.reaches = [];
+    const now = 12 / 28 - 0.1, foresees = () => M.read.strikes(s, lb, lb.x, lb.y, 0, 0, now, 0.2, {});
+    m.guards = true;
+    assert.equal(foresees(), false);
+    m.guards = false;
+    assert.equal(foresees(), true);
+  } finally { S.done(); }
+  const o = watch({ off: 0.05, z: 1.2, sure: -1, stay: true }, { after: 0.3 }), k = o.S.s.ballTouch;
+  assert.ok(k && k.kind === "tip", JSON.stringify(k));
+  assert.ok(o.up > 0.8 && o.hand < 0.25, `up ${o.up}, hand ${o.hand}`);
+});
+
 test("without solid bodies nothing of it runs", () => {
   const s = { solid: false, t: 3, reaches: [{ id: "d_MIKE", t0: 2.6, t: 3, t1: 3.3, kind: "lane", x: 26, y: 40, z: 1.8, hand: "left", hit: true }], ballTouch: TOUCH, ball: { state: "dead", x: 26, y: 40, z: 1.8, T: 1, releaseT: 2.5, from: { x: 26, y: 30 }, target: { x: 26, y: 50, z: 1.5 } } };
   assert.equal(M.loose.looseTouch(s), null);
