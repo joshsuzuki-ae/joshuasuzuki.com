@@ -415,20 +415,15 @@ function planBack(state, rb, g) {
     k = Math.max(1.2, (v * span) / L);
   }
   const hole = (RUN_TYPES[P.runType] || {}).gap ?? 1.5;
-  // Where he has driven on to before he turns for the hole.
-  const on = F ? (v + F.push / 2) * F.drive : 0;
-  const ox = mx + hx * on;
-  const oy = my + hy * on;
-  const sell = F ? F.sell : RPO.sell;
-  let ax = state.ballX + side * Math.min(hole, 4.5) - ox;
-  let ay = state.los - 1.2 - oy;
+  let ax = state.ballX + side * Math.min(hole, 4.5) - mx;
+  let ay = state.los - 1.2 - my;
   const al = hypot(ax, ay) || 1;
   const turn = G.turn ?? 0.6;
   ax = lerp(hx, ax / al, turn);
   ay = lerp(hy, ay / al, turn);
   const bl = hypot(ax, ay) || 1;
   P.rb = rb.id;
-  P.back = { kind, xs, ys, ls, L, t0: d.mesh - span, span, k, v, hx, hy, sx: ox + (ax / bl) * sell, sy: oy + (ay / bl) * sell };
+  P.back = { kind, xs, ys, ls, L, t0: d.mesh - span, span, k, v, hx, hy, sx: mx + (ax / bl) * RPO.sell, sy: my + (ay / bl) * RPO.sell };
   if (reads) P.back.reads = true;
   if (F) P.back.drive = d.mesh + F.drive;
   if (rb.status === "blocking") P.back.kept = true;
@@ -473,7 +468,7 @@ export function rpoBackStep(state, r, dt) {
   if (P.decided === null && (state.ball.state !== "held" || state.t > m.at + RPO.grace + 0.1)) rpoDone(state, false);
   if (B.kept && P.decided !== null && !state.optionKeep) {
     const k = r.block;
-    if (!B.back && k && (k.engaged || (state.t > m.at + RPO.protect.after && (k.rusherId || state.rushers.some((d) => d.rush && d.rush.phase === "free" && hypot(d.x - r.x, d.y - r.y) < RPO.protect.help))))) B.back = true;
+    if (!B.back && k && (k.engaged || (state.t > Math.max(m.at + RPO.protect.after, B.drive || 0) && (k.rusherId || state.rushers.some((d) => d.rush && d.rush.phase === "free" && hypot(d.x - r.x, d.y - r.y) < RPO.protect.help))))) B.back = true;
     if (B.back) return false;
   }
   r.faceTarget = null;
@@ -512,11 +507,24 @@ export function rpoBackStep(state, r, dt) {
     const F = ROOM.flip;
     const k = (B.v + F.push) / hypot(B.hx, B.hy * F.up);
     ease(r, B.hx * k, B.hy * F.up * k, F.acc, dt);
+    // He pulls up ahead of where that leaves him, bending upfield.
+    const sp = hypot(r.vx, r.vy) || 1;
+    const ux = r.vx / sp;
+    const uy = r.vy / sp + F.turn;
+    const l = hypot(ux, uy) || 1;
+    B.sx = r.x + (ux / l) * F.sell;
+    B.sy = r.y + (uy / l) * F.sell;
     return true;
   }
   const left = hypot(B.sx - r.x, B.sy - r.y);
   if ((P.fam !== "option" || (state.optionKeep && fitted(state))) && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
-  if (left < 0.3 || state.t > m.at + RPO.sellFor * 1.8) {
+  // Carried past that spot after driving across, he pulls up where he is.
+  const past = !!B.drive && (B.sx - r.x) * B.hx + (B.sy - r.y) * B.hy <= 0;
+  if (past) {
+    B.sx = r.x;
+    B.sy = r.y;
+  }
+  if (left < 0.3 || past || state.t > m.at + RPO.sellFor * 1.8) {
     brake(r, dt, 0.8);
     return true;
   }
@@ -1339,7 +1347,9 @@ function defend(state, d, dt) {
     if (state.scramble) return false;
     if (t >= state.drop.shovel + (d.ai.rpoBite ? S.hold : 0)) {
       // The ball still held, he goes on after the fake before he turns back.
-      if (!d.ai.rpoBite || !live || t >= state.drop.shovel + S.sold) return false;
+      // (No longer for the moment the flip waited.)
+      const sold = P.back && P.back.drive ? S.sold - ROOM.flip.wait : S.sold;
+      if (!d.ai.rpoBite || !live || t >= state.drop.shovel + sold) return false;
       d.faceTarget = null;
       to(d, boxX(state, side * S.x), state.los - 1.5, S.speed * 0.6, dt);
       return true;

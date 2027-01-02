@@ -110,7 +110,8 @@ export const ROOM = {
     push: 1.2, // yd/s more he drives for
     up: 0.5, // share of his upfield heading he keeps while he does
     acc: 9, // yd/s per second he drives with
-    sell: 1, // yards further he sells the run
+    sell: 1.2, // yards further he carries on before he pulls up
+    turn: 0.3, // share of the way upfield he bends while he does
   },
   // A man snapped in jet motion on one of those under center: the
   // quarterback lets him cross behind him before going back to the mesh.
