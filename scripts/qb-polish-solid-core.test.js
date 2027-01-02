@@ -398,3 +398,22 @@ test("a defender takes the whole way round a receiver, who stays free to make an
     assert.ok(without(RULES, "token", () => held(flip)) > 0);
   }
 });
+
+test("a receiver who runs into a defender takes no more than his share of the touch", () => without(SOLID, "steer", () => {
+  const moved = (flip) => {
+    const list = [{ x: 20, y: 25, vy: 9 }, { x: 20, y: 30, side: "D", pos: "LB" }];
+    const F = field(flip ? list.reverse() : list);
+    const r = F.s.offense[0];
+    r.status = "route";
+    r.route = { pts: [{ x: 20, y: 60 }], idx: 0, run: { seen: { t: 0 } } };
+    let most = 0;
+    const { least } = run(F, 1, { each: () => { most = Math.max(most, Math.hypot(r.solid.dvx, r.solid.dvy)); } });
+    assert.ok(least > gapOf(r, F.s.defense[0]) * 0.8, `${least}`);
+    return most;
+  };
+  for (const flip of [false, true]) {
+    const kept = moved(flip);
+    const given = without(RULES, "keepsShare", () => moved(flip));
+    assert.ok(kept > 0.5 && kept < given - 1, `${kept} ${given}`);
+  }
+}));

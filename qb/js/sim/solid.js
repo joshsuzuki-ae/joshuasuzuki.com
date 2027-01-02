@@ -5,7 +5,7 @@
 
 import { fightStep, endFights } from "./line-fight.js";
 import { carryLaneStep } from "./carry-lanes.js";
-import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, findsHome, wayShare, holdGap, freshAt, ROLE } from "./solid-rules.js";
+import { rulesStep, settlePair, rulesNow, createPair, clearPair, noteTies, standing, firmness, isCarrier, bound, goalOf, homes, findsHome, wayShare, keepsShare, holdGap, freshAt, ROLE } from "./solid-rules.js";
 import { bulkOf } from "./solid-read.js";
 import { cos, sin } from "./math.js";
 import { FIELD_WIDTH } from "./field.js";
@@ -1406,8 +1406,9 @@ function addHit(i, j, E, nx, ny, g, gap, d, dx, dy, dt) {
 function shareOut(i, j, nx, ny, g, close) {
   const ma = (Math.max(0, CX[i] * nx + CY[i] * ny) + SOLID.shove) / close;
   const mb = (Math.max(0, -(CX[j] * nx + CY[j] * ny)) + SOLID.shove) / close;
-  if (ma + mb < 1) return ma / (ma + mb);
-  return g > ma ? ma : 1 - g > mb ? 1 - mb : g;
+  const h = ma + mb < 1 ? ma / (ma + mb) : g > ma ? ma : 1 - g > mb ? 1 - mb : g;
+  if (h === g) return g;
+  return keepsShare(MEN[h > g ? i : j]) ? g : h;
 }
 
 // When within the step they come to `gap`, or -1.

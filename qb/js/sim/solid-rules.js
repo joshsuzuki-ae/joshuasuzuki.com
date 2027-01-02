@@ -71,6 +71,7 @@ export const RULES = {
   lend: true, // lend these detours to pairs an area rule settles without its own
   pick: true, // ask only the area rules that can apply just now
   token: 0.2, // a share of a way round this small is spared a route runner, and the opponent takes it all
+  keepsShare: true, // a route runner, the target and the man with the ball take no more of a touch than their share
   findsHome: true, // past the other man, a receiver or tight end is left to his route at once
 };
 
@@ -541,6 +542,15 @@ export function wayShare(a, b, g) {
   if (g <= most) return a.solid.role !== ROLE.target && homes(a) ? 0 : g;
   if (1 - g <= most) return b.solid.role !== ROLE.target && homes(b) ? 1 : g;
   return g;
+}
+
+// Whether `p` keeps the share of a touch he was given when the other man
+// would be driven back hard. Handing him the rest costs a route its
+// timing and a pass its target.
+export function keepsShare(p) {
+  if (!RULES.on || !RULES.keepsShare) return false;
+  const r = p.solid.role;
+  return r === ROLE.target || r === ROLE.ball || homes(p);
 }
 
 // The missed tackle that has `p` out of the play, or null.
