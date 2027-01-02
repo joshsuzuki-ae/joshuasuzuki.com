@@ -4,6 +4,7 @@ import { readColor } from "../../../js/render/read-colors.js";
 import { angleDiff, checkdownBack, eligible, inVisionCone } from "../view.js";
 import { besideTag, createTagLayout, edgeOf, layoutTags, resetTagLayout, steady, DIM, EDGE, LAYOUT } from "./tags-layout.js";
 import { passes } from "./tags-touch.js";
+import { isShovel } from "./result-facts.js";
 
 // Sizes in unscaled pixels. A chip is a cell for the read number and a cell
 // for the letter; at an edge a chevron joins them.
@@ -89,7 +90,7 @@ export function lineMarks(s, huddle, out = []) {
   return out;
 }
 
-export const throwWord = (kind) => (kind === "lob" ? "LOB" : "BULLET");
+export const throwWord = (kind, shovel = false) => (shovel ? "SHOVEL" : kind === "lob" ? "LOB" : "BULLET");
 
 // The prompt beside a held chip: what letting go now throws, and the lob
 // that holding on charges.
@@ -97,6 +98,9 @@ export function holdWords(lob) {
   if (lob) return { kind: "lob", word: "LOB", next: "LET GO" };
   return { kind: "bullet", word: "BULLET", next: "LOB" };
 }
+
+// The same beside the shovel man, whom either press flips it to.
+export const shovelWords = (lob) => ({ kind: lob ? "lob" : "bullet", word: "SHOVEL", next: "LET GO" });
 
 // The throw just made, while it is worth showing. A press the engine turned
 // down shows nothing.
@@ -415,7 +419,7 @@ export function addThrown(B) {
   const m = manFor(B, t.id);
   const side = sideFor(B, m, at, pt);
   const label = nameOf(p);
-  const word = throwWord(t.kind);
+  const word = throwWord(t.kind, isShovel(f.s, t.id));
   const cls = `fp-mark fp-pill fp-tag ${t.kind}${side ? (side < 0 ? " edge left" : " edge right") : ""}`;
   return addWord(B, t.id, "thrown", cls, `${label} ${word}`, "", pt ? pt.x : 0, pt ? pt.y : 0, label, word, side);
 }
@@ -465,7 +469,7 @@ export function endFrame(B) {
   layoutTags(B.L, B.items, B.box, f.avoid, B.dt, o);
   const held = f.hold && B.items.find((m) => m.kind === "chip" && m.hold);
   if (held) {
-    const words = holdWords(held.lob);
+    const words = isShovel(f.s, held.id) ? shovelWords(held.lob) : holdWords(held.lob);
     const cls = `fp-mark fp-pill fp-tag hold ${words.kind}`;
     const text = `${words.word} ${words.next}`;
     const w = ((f.measure && f.measure(null, "hold", cls, text, words.word, words.next)) || guessWidth("thrown", text, z)) * k;

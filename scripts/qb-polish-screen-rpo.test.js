@@ -704,7 +704,7 @@ test("the practice links deal throws that work on time and draw a flag held", ()
       assert.equal(hint.text, bubbleHint(man.label));
       assert.equal(practiceHint({ ...s, reads: [] }, { practice: sit.practice, practiceSnaps: 1 }).text, PRACTICE_HINTS.rpo);
     } else assert.equal(hint.text, PRACTICE_HINTS[d.concept]);
-    assert.match(hint.text, /2\.5 seconds/);
+    assert.match(hint.text, k === "rpo" ? /past 1\.5 seconds/ : /2\.5 seconds/);
   }
   assert.ok(!link("screen=all").practice.keeps);
   const s = optionSnap(optionSetup(0, OPEN, RPO).setup, { keep: false });

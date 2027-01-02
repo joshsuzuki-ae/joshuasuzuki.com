@@ -4968,8 +4968,11 @@ test("a key made at the line with no answer: the box says so and names the best 
         k.reads[0].comp = 0.125;
         return k;
       })();
-      const late = m.grading.gradeSnap(playWithKey(m, game, sc, none, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
-      const lateCalled = m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
+      const lateCalledSnap = playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + 1.3 }));
+      const lateCalled = m.grading.gradeSnap(lateCalledSnap);
+      // (A low-risk checkdown's late charge reads its catch rate, so there the key keeps that rate and names no best read.)
+      const lateNone = (await sim("read-ladder.js")).safeCheckdown(lateCalledSnap, answer) ? keyLike(an, { bestId: null }) : none;
+      const late = m.grading.gradeSnap(playWithKey(m, game, sc, lateNone, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
       if (lateCalled.play !== null && lateCalled.play < 0 && late.play !== null) assert.equal(late.play, lateCalled.play, `${where}: thrown 1.3 s late`);
       for (const rd of an.reads.slice(1)) {
         const s = playWithKey(m, game, sc, none, () => ({ id: rd.id, t: rd.idealT }));

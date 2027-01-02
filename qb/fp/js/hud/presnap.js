@@ -9,6 +9,7 @@ import { createDrawer } from "./presnap-drawer.js";
 import { createAudibles } from "./presnap-audibles.js";
 import { dockTools as tools, paintTool, paintTools, toolStrip } from "./tools-dock.js";
 import { createCardView } from "./card-view.js";
+import { waitWords } from "./snap-wait-model.js";
 
 export const part = "presnap";
 
@@ -55,6 +56,7 @@ export function createPresnap(deps) {
     const it = dockItem({ label: label.trim(), keys, cls: el.className, disabled: el.hasAttribute("disabled"), role, live: ctx.live, choosing: !!app.pocket && app.pocket.mode === "choose", runoff: ctx.runoff });
     if (!it) return null;
     it.run = () => el.click();
+    if (it.wait && it.label === "Snap armed") it.sub = waitWords(app.state);
     if (cam) {
       it.name = el.getAttribute("aria-label");
       it.on = false;
