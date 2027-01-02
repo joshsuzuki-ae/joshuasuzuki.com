@@ -213,9 +213,10 @@ export function planRpo(state) {
   state.carryOut = null;
   // Kept in to block, he comes through the mesh all the same.
   if (rb && rb.route && (rb.route.key === "mesh" || rb.status === "blocking") && hypot(rb.x - state.dropTarget.x, rb.y - state.dropTarget.y) < RPO.far) {
-    if (ROOM.jet.on && state.snapInMotion && roomy(state) && state.clock && state.clock.kind === "center") {
-      letJetBy(state);
-      roundQb(state, rb, -side);
+    if (roomy(state) && state.clock && state.clock.kind === "center") {
+      if (ROOM.jet.on && state.snapInMotion) letJetBy(state);
+      // Away from the mesh, or on a zone read from where a keep goes.
+      if (ROOM.rpo.on) roundQb(state, rb, fam === "option" ? side : -side);
     }
     planBack(state, rb, g);
   }
@@ -312,21 +313,27 @@ function letJetBy(state) {
   state.dropPath = path;
 }
 
-// A back lined up between the quarterback and `rb` goes round the
-// quarterback on `side`, away from the mesh.
+// A back lined up between the quarterback and `rb`, and headed up through
+// him, goes round the quarterback on `side`.
 function roundQb(state, rb, side) {
-  const K = ROOM.jet;
+  const K = ROOM.rpo;
   const qx = state.dropTarget.x;
   for (const r of state.receivers) {
     const route = r.route;
     if (r === rb || r.jetSnap || !route || !route.pts.length || route.legal || r.status === "blocking") continue;
     if (r.y > state.los - 2.5 || r.y < rb.y || Math.abs(r.x - qx) > K.by) continue;
+    const to = route.pts[0];
+    const dx = to.x - r.x;
+    const dy = to.y - r.y;
+    if (dy <= 0 || Math.abs(r.x + (dx * Math.min(1, (state.qb.y - r.y) / dy)) - qx) > K.by) continue;
     const x = qx + side * K.by - r.x;
     const run = route.run;
     if (run) {
+      // He steps aside at once, before the drop reaches him.
       const had = run.around;
-      const B = { a: -1.5, b: K.up, c: K.hold, d: K.hold + 4, x, y: 0 };
-      takeAround(r, aroundOf(had ? [...had.bumps, B] : [B], had ? had.step : null), r.startAt);
+      const B = { a: -3, b: -2, c: K.hold, d: K.hold + 4, x, y: 0 };
+      const W = { t: 0, x: r.x + x, y: r.y + 0.3 };
+      takeAround(r, aroundOf(had ? [...had.bumps, B] : [B], W), Math.max(r.startAt, K.aside));
     } else if (route.stalk) {
       const end = route.pts[route.pts.length - 1];
       route.pts = [{ ...end, x: r.x + x, y: r.y + K.up, stop: false }, { ...end, x: r.x + x }];
