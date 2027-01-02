@@ -12,6 +12,7 @@
 import { LINERS, blocksOf, under, runRecord, tackling, tackleAt, fitOf, lateOf, measured, sinceOf } from "../runblock/read.js";
 import { gap, pace, slip, soon, parting, driven, firesOut, lot, calledScreen, leads, screenRep } from "./read.js";
 import { clamp, wrap } from "../math.js";
+import { drawnDx, drawnDy } from "../drive/sway.js";
 
 const DT = 1 / 60;
 export const COVER = {
@@ -105,7 +106,7 @@ export function createCover() {
   }
 
   function begin(s, a, b, why, until) {
-    const dx = b.x - a.x, dy = b.y - a.y, g = hyp(dx, dy) || 1;
+    const dx = drawnDx(s, a, b), dy = drawnDy(s, a, b), g = hyp(dx, dy) || 1;
     const m = { a, b, why, t0: s.t, until, grip: 0.5, stay: 0, x0: (a.x + b.x) / 2, y0: (a.y + b.y) / 2, ax: Math.atan2(dy, dx), g: clamp(g, 0.8, 1.15), A: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, B: { x: 0, y: 0, vx: 0, vy: 0, yaw: 0 }, on: 0, ox: [0, 0, 0, 0] };
     mine.set(keyOf(a, b), m);
     return m;
@@ -137,7 +138,7 @@ export function createCover() {
     if (makesPlay(s, b, F, s.phase === "air" ? 2.5 : COVER.clear)) return false;
     if (F && s.phase === "yac" && gap(a, F) < 1.6) return false;
     // One man gone through or round the other.
-    if (g > 0.3 && Math.abs(wrap(Math.atan2(b.y - a.y, b.x - a.x) - m.ax)) > 0.9) return false;
+    if (g > 0.3 && Math.abs(wrap(Math.atan2(drawnDy(s, a, b), drawnDx(s, a, b)) - m.ax)) > 0.9) return false;
     return true;
   }
 

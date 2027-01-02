@@ -1,14 +1,16 @@
 // The second blocker of a double team, taking turns with the first
 // (pairs/runblock/fight/tandem.js).
 import { TANDEM, createTandem, tandemAt, tandemSeed, tandemTurn } from "../../pairs/runblock/fight/tandem.js";
+import { driveTandem } from "../../pairs/drive/tandem.js";
+import { pileShape } from "../../pairs/drive/pile.js";
 import { clamp, lerp } from "../../locomotion/math.js";
 
 export const createMate = () => ({ T: createTandem(), id: null, seed: 0, on: false, want: 0, aim: { x: 0, v: 0 }, w: { x: 0, v: 0 } });
 
 // Reads this moment's turn for the double on defender `id`.
-export function mateTurn(M, id, t) {
+export function mateTurn(M, id, t, s) {
   if (M.id !== id) { M.id = id; M.seed = tandemSeed(id); }
-  return tandemAt(M.T, t, M.seed);
+  return driveTandem(tandemAt, M.T, s, id, t, M.seed);
 }
 
 // How far the group is turned for the quarterback at `q`.
@@ -39,6 +41,6 @@ export function mateShape(T, inner, rel, out) {
   out.bank = inner * (0.06 + 0.2 * push - 0.1 * give);
   out.fwd = 0.08 * push - 0.04 * give - 0.04 * T.back;
   out.side = -inner * 0.05 * give + inner * 0.03 * push;
-  return out;
+  return T.pile ? pileShape(T, out) : out;
 }
 export const mateHand = (T, i, inner) => (inner ? lerp(0, 0.06, T.mate) : 0.08 * Math.sin(T.u * Math.PI) * ((T.n + i) % 2 ? 1 : -0.6));
