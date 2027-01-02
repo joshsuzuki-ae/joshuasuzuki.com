@@ -73,7 +73,7 @@ function build(lob, depth, run, hit) {
   const wide = hit ? 0 : clamp((depth - 0.55) / 0.35, 0, 1);
   const off = wide > 0 ? { at: mix(B.off.at, WIDE.at, wide), fwd: n(mix(B.off.fwd, WIDE.fwd, wide)), palm: n(mix(B.off.palm, WIDE.palm, wide)), down: mix(B.off.down, WIDE.down, wide) } : B.off;
   return {
-    stroke: true, dip: 0.01 + 0.02 * depth + 0.03 * slot,
+    stroke: true, high, dip: 0.01 + 0.02 * depth + 0.03 * slot,
     reach: { ...REACHING, at: [-0.12 - 0.08 * depth, -0.84 + 0.04 * high + 0.02 * depth, 1.16 + 0.04 * depth] },
     draw: { ...DRAWING, at: draw },
     cock: {

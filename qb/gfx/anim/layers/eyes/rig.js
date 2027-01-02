@@ -4,6 +4,7 @@ import { add, sub, mul, mad, mix, dot, len, norm, perp, put3, put4, get3, ID, qi
 import { GIRTH, ballFrame, placeOn } from "./clutch.js";
 import { lerp, smooth } from "../../locomotion/math.js";
 import { setSocket } from "../../grip.js";
+import { SWING_ROOM } from "./ball-size.js";
 
 export { GIRTH }; // a football's radius over its length
 
@@ -189,7 +190,7 @@ export function solve(R, lay, size, O, yaw, trunk, src, srcFk, held) {
     reach[1] *= 1 - k;
     const was = give;
     give = mix(give, sub(S, sh[1]), k);
-    const up = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad;
+    const up = Math.max(dot(add(sh[0], give), fl), dot(add(sh[1], give), fl), dot(mad(add(mid, give), UP, 0.15 * L), fl)) + pad - SWING_ROOM * L * k;
     give = mad(give, fl, -soft(up, 0.1 * L) * k);
     shift = sub(give, was);
   }

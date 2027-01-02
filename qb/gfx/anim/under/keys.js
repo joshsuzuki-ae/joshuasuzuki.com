@@ -30,7 +30,7 @@ const OPEN = [[0.4, 0.12, -0.2], [0.1, 0.08, -0.4]];
 export function key(k, G = k.grip || GRIP) {
   const r = G.r === HOLD ? CARRY.r : onBall(G.r), l = G.l === STEADIES ? CARRY.l : onBall(G.l);
   const att = facing(k.nose, r, k.over), q = ballFrame(att.nose, att.lace);
-  const hand = (g) => ({ ...g, out: qv(q, g.out), along: qv(q, g.along), seat: qv(q, g.seat), held: true });
+  const hand = (g) => ({ ...g, out: qv(q, g.out), along: qv(q, g.along), seat: qv(q, g.seat) });
   return { twist: 0, lean: 0.12, curl: [0.2, 0.25], open: OPEN, ...k, grip: G, ...att, r: hand(r), l: hand(l), hang: (k.hang || DOWN).map((v) => norm(v)) };
 }
 
@@ -44,7 +44,7 @@ export const MEET = key({
 
 // Pulled in toward the belly.
 export const PULL = key({
-  at: [0.16, -0.92, 0.92], grip: DRAWING,
+  at: [0.16, -0.9, 0.92], grip: DRAWING,
   nose: [-0.45, -0.8, 0.35], over: [-0.9, 0.35, 0.12],
   hang: [[0.55, -0.8, -0.25], [-0.45, -0.86, -0.25]], twist: -0.1,
 });
@@ -52,7 +52,7 @@ export const PULL = key({
 // On its way up to the chest, in the carry's own grip and near its
 // attitude, turned a little with his shoulders as on the drop.
 export const GATHER = key({
-  at: [0.33, -0.89, 1.0], curl: CARRY.curl,
+  at: [0.33, -0.875, 1.0], curl: CARRY.curl,
   nose: [-0.21, -0.975, -0.05], over: [-0.98, 0, -0.16],
   hang: [[0.45, -0.88, -0.2], [-0.5, -0.82, -0.28]], twist: -0.15,
 });

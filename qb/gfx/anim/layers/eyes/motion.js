@@ -9,13 +9,13 @@ import { restEdge, restAt, underEdge } from "./rest.js";
 import { offerSpot, offerPose } from "./turned.js";
 import { strokeOf } from "./stroke.js";
 import { droppingAt, PART } from "./timing.js";
-import { farther, THROW_OFF, MESH_REACH, TALL_NEAR } from "./ball-size.js";
+import { farther, throwOff, MESH_REACH, TALL_NEAR } from "./ball-size.js";
 
 const set = (o, a) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; };
 
 // The picture the layout is framed in. `tall` runs to 1 on an upright phone.
 export function createFrame() {
-  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], edge: [0, 1, 0], L: 0.6, size: 0.33, far: 1.25, tall: 0, f: null };
+  return { tv: 0.65, wide: 1, tilt: qa(LEFT, 0), up: [0, 1, 0], floor: [0, 1, 0], edge: [0, 1, 0], L: 0.6, size: 0.33, far: farther(0.33, 0.6), tall: 0, f: null };
 }
 export function frameFor(K, V, f, size) {
   K.tall = smooth(0.95, 0.55, V.aspect);
@@ -407,7 +407,7 @@ function turnHold(o, q) {
 }
 
 function cockOf(K, T, o) {
-  keyed(K, T.cock, o, -0.35 * K.tall, 0, THROW_OFF.cock);
+  keyed(K, T.cock, o, -0.35 * K.tall, 0, throwOff("cock", T.high));
   const H = o.hands[0];
   take(H, CARRY.l, ballFrame(o.nose, o.lace));
   H.at[1] += lift(K) * K.tv * K.L * 0.5;
@@ -441,7 +441,7 @@ export const throwLength = (T) => T.after[T.after.length - 1][0];
 function released(K, T, o, aim) {
   const R = T.let;
   set(o.nose, aim || norm(R.nose)); set(o.lace, norm(perp(R.lace, o.nose), UP));
-  spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1], THROW_OFF.let);
+  spot(K, R.at, o.c, -0.2 * K.tall, -0.25 * K.tall * R.at[1], throwOff("let", T.high));
   hold(o.hands[1], R.r, norm(R.pole), R.curl, ballFrame(o.nose, o.lace));
   loose(K, o.hands[0], T.off, REST.pole[0], T.stroke ? 0.8 : 0.4, 0);
   trunk(o, R);
@@ -491,7 +491,7 @@ export function throwing(K, T, from, cock, since, lag, aim, o) {
     // The grip holds until the swing is at its fastest.
     regrip(o, from, R0, smooth(0.35, 1, u));
     // Round the outside and over, less so from a full cock.
-    const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall + THROW_OFF.over), mid = mix(from.c, R0.c, 0.5);
+    const via = spot(K, T.over, undefined, -0.3 * K.tall, 0, 0.15 * K.tall + throwOff("over", T.high)), mid = mix(from.c, R0.c, 0.5);
     const ctl = T.stroke ? mix(via, [from.c[0] + (via[0] - from.c[0]) * 0.5, lerp(from.c[1], R0.c[1], 0.8), lerp(from.c[2], R0.c[2], 0.3)], cock) : mix(via, mad(mid, sub(via, mid), 0.6), cock);
     set(o.c, bez(from.c, ctl, R0.c, e));
     // The off hand pulls down out of the way.
