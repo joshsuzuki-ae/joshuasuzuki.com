@@ -81,7 +81,7 @@ function aimAt(c, shot, F) {
   const { s, b } = c;
   let A = shot.lane;
   if (A && F.since > A.show + 0.03) return;
-  const r = hitReach(s, Math.max(s.t, b.releaseT + F.since));
+  const r = hitReach(s, s.t);
   if (!r) return;
   const e = meeting(b, r, M0).e, show = reachShown(r, e, lagOf(s, b));
   if (show <= F.since - 0.02) return;

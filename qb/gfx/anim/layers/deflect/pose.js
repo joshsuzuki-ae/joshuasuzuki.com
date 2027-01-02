@@ -166,13 +166,13 @@ export function stepDeflect(D, m, F, k, now, dt, cut) {
     } else if (u >= 0) {
       if (D.fresh) { D.face = I.face; D.turned = 0; }
       const hold = D.mode === "held" ? 1 - smooth(0.08, 0.45, u) : 1 - smooth(R * 0.25, R, u);
-      const d = wrap(I.face - D.face), rate = (D.mode === "held" ? 7 : 5) * dt;
-      const go = clamp(d * damp(0.1, dt) * (1 - hold) + Math.sign(d) * Math.min(Math.abs(d), 0.4 * dt * (1 - hold)), -rate, rate);
-      // Never let the game's own turn run away from him.
-      D.face = wrap(D.face + go);
-      let tr = wrap(D.face - I.face);
-      if (Math.abs(tr) > 2.2) { tr = Math.sign(tr) * 2.2; D.face = wrap(I.face + tr); }
-      D.turned = tr;
+      const rate = (D.mode === "held" ? 7 : 5) * dt;
+      // Held where he faced it, then let go back to the game's facing.
+      const kept = clamp(wrap(D.face - I.face), -2.2, 2.2);
+      const tr = D.turned + wrap(kept - D.turned) * hold;
+      const go = Math.min(Math.abs(tr), Math.abs(tr) * damp(0.1, dt) * (1 - hold) + 0.6 * dt * (1 - hold), rate);
+      D.turned = tr - Math.sign(tr) * go;
+      D.face = wrap(I.face + D.turned);
       const n = Math.hypot(D.ox, D.oy);
       if (n > 0) { const f = Math.max(0, n - (0.5 + 0.2 * I.speed) * sc * smooth(0.1, 0.35, u) * dt) / n; D.ox *= f; D.oy *= f; }
     } else {
