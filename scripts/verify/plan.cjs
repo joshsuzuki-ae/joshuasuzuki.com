@@ -5,8 +5,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Rough seconds a file and a test took, read from the logs of all eight jobs
-// on the rebuilt engine. Only the balance depends on them.
+// Rough seconds a file and a test take on a fast CI runner: read from CI's
+// logs and scaled by how much slower each kind of test ran on the solid
+// bodies engine. Only the balance depends on them.
 const TIMES = JSON.parse(fs.readFileSync(path.join(__dirname, "times.json"), "utf8"));
 
 // Long files whose tests stand alone, and how many parts each runs in.
@@ -21,9 +22,16 @@ const PARTS = {
   "qb-calls": 2,
 };
 
-// Seconds already spoken for in a file's parts: qb-concept-keys runs beside
-// the first four parts of qb-sim.
-const BESIDE = { "qb-sim": [22, 22, 22, 22] };
+// Seconds already spoken for in a file's parts, four parts to each of
+// qb-sim's shards. A long file that runs whole takes one part's place.
+const BESIDE = {
+  "qb-sim": [
+    115, 55, 30, 30, // shard 0: qb-concept-keys and qb-calls
+    0, 0, 0, 0,
+    57, 57, 57, 57, // shard 2: playbook-ball
+    160, 0, 0, 0, // shard 3: qb-end-zone-scoring
+  ],
+};
 
 // Tests that read the same cached Dailies (dailyOf in qb-sim.test.js) stay
 // in one part, so each Daily is built about as often as before.
@@ -42,6 +50,12 @@ const ROOM = {
   "qb-render-stadium-sideline": "alone",
   "qb-oracle": 2, // two worker threads
   "game-bundle": 2, // a browser drawing in software
+};
+
+// Files that start out on worker threads: how many places each holds until
+// it writes the file named in VERIFY_RELEASE. After that it holds one.
+const BURST = {
+  "qb-comparison": 4, // builds its Dailies on four threads (qb-sim/daily-pool.mjs)
 };
 
 const UNKNOWN = 1; // seconds guessed for a file not in times.json
@@ -76,4 +90,4 @@ function placer(file, n) {
   return { place, expected };
 }
 
-module.exports = { TIMES, PARTS, ROOM, UNKNOWN, placer };
+module.exports = { TIMES, PARTS, ROOM, BURST, UNKNOWN, placer };
