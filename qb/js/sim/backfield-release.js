@@ -2,20 +2,19 @@
 // he looks at where the linemen and rushers really are, and when his way
 // through them has closed he takes another: a checkdown through whichever
 // gap is open, any other route a step to one side. The way he takes is
-// part of his route, so whoever predicts him sees it too. Caught against a
-// pair coming back at him, he slips off to the side and is not carried
+// part of his route, so whoever predicts him sees it too. Caught under a
+// pair coming back at him, the pair gives way and he is not carried
 // backward.
 //
-// `r.route.run.out`: { at, n, side, held, ex, ey, dir } while he is on his
-// way out. `at` is when he looks next, `n` how often he has changed his
-// way, `side` the way across he slips (+1 right, 0 none), `held` seconds
-// he has been held up, (ex, ey) where his route was drawn to end, `dir`
-// the way across it goes.
+// `r.route.run.out`: { at, n, ex, ey, dir } for a back watched on his way
+// out. `at` is when he looks next, `n` how often he has changed his way,
+// (ex, ey) where his route was drawn to end, `dir` the way across it goes.
 
 import { clamp, lerp } from "./geom.js";
 import { hypot } from "./math.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "./field.js";
-import { runTrack, aroundOf, relayRoute, GIVE } from "./route-run.js";
+import { runStep, aroundOf, relayRoute } from "./route-run.js";
+import { brake } from "./players.js";
 import { gapOf } from "./solid-read.js";
 import { ROOM } from "./backfield-room.js";
 
@@ -32,7 +31,6 @@ const WT = [];
 const GONE = new Array(N + 1).fill(0);
 const G = new Array((N + 1) * 3).fill(0);
 const FIRST = { i: -1, m: -1 };
-const OVER = { d: 0 };
 let count = 0;
 let skip = 0; // the quarterback counts, but alone sends nobody another way
 
@@ -49,6 +47,7 @@ export function releasers(state) {
   let ids = null;
   for (const r of state.receivers) {
     const run = r.route && r.route.run;
+    if (r.pos !== "RB" && r.pos !== "FB") continue;
     if (!run || run.left || r.jetSnap || r.screenBlock || r.status === "blocking" || !run.legs.length) continue;
     if (run.y0 > state.los - 2 || Math.abs(run.x0 - state.ballX) > 7) continue;
     const L = run.legs[0];
@@ -58,7 +57,7 @@ export function releasers(state) {
     if (Z.by < state.los + 1 && E.y < state.los + 1) continue;
     // Flats and swings go out round the end on their own.
     if (!leaks(r) && (L.uy < ROOM.out.up || WIDE.has(r.route.key))) continue;
-    run.out = { at: 0, n: 0, side: 0, held: 0, ex: E.x, ey: E.y, dir: (leaks(r) ? E.x : L.bx + (L.bx - L.ax) * 0.1) >= run.x0 ? 1 : -1 };
+    run.out = { at: 0, n: 0, ex: E.x, ey: E.y, dir: (leaks(r) ? E.x : L.bx + (L.bx - L.ax) * 0.1) >= run.x0 ? 1 : -1 };
     (ids || (ids = [])).push(r.id);
   }
   return ids;
@@ -171,10 +170,10 @@ function anyNear(state, r, run) {
       const wx = o.vx * 0.7 - ux * sp;
       const wy = o.vy * 0.7 - uy * sp;
       const w2 = wx * wx + wy * wy;
-      const tc = w2 > 0.1 ? clamp(-(dx * wx + dy * wy) / w2, 0, 1.1) : 0;
+      const tc = w2 > 0.1 ? clamp(-(dx * wx + dy * wy) / w2, 0, 0.9) : 0;
       const mx = dx + wx * tc;
       const my = dy + wy * tc;
-      if (mx * mx + my * my < 2.6) return true;
+      if (mx * mx + my * my < 1.2) return true;
     }
   }
   return false;
@@ -182,22 +181,19 @@ function anyNear(state, r, run) {
 
 // ------------------------------------------------------------ each step
 
-export function releaseStep(state, ids, dt) {
+export function releaseStep(state, ids) {
   const K = ROOM.out;
-  if (!K.on || !passing(state)) return;
+  const t = state.t;
+  if (!K.on || t > K.until || !passing(state)) return;
   for (let k = 0; k < ids.length; k++) {
     const r = state.byId[ids[k]];
-    if (!r || !r.solid || !r.route || !r.route.run || !r.route.run.out || !releasing(state, r)) continue;
-    const run = r.route.run;
-    const W = run.out;
-    const t = state.t;
+    const run = r && r.solid && r.route && r.route.run;
+    const W = run && run.out;
+    if (!W || t < W.at || W.n >= K.most || r.y > state.los + 0.5 || !releasing(state, r)) continue;
     if (t < r.startAt - K.early || r.down > 0 || r.held < 1) continue;
     if (state.throwQueue && state.throwQueue.id === r.id) continue;
-    const leak = leaks(r);
-    if (t >= r.startAt) slip(state, r, run, W, leak, dt);
-    if (t < W.at || t > K.until || W.n >= K.most || r.solid.out > 0) continue;
     W.at = t + K.every;
-    if (r.y > state.los + 0.5) continue;
+    const leak = leaks(r);
     const lost = astray(state, r, run, leak);
     if (!lost && !anyNear(state, r, run)) continue;
     gather(state, r);
@@ -206,13 +202,43 @@ export function releaseStep(state, ids, dt) {
   }
 }
 
+// Where `r` will be at each sample, run out in coarser steps than
+// runTrack's: x, y and yards along his route.
+function ahead(r, t0, around = r.route.run.around) {
+  const run = r.route.run;
+  const gr = { ...run, around, give: run.give ? { ...run.give, due: false } : null };
+  const g = { x: r.x, y: r.y, vx: r.vx, vy: r.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: { pts: r.route.pts, idx: r.route.idx, run: gr } };
+  const h = H / 2;
+  const T = [g.x, g.y, gr.legs[gr.k].d0 + alongOf(g, gr.legs[gr.k])];
+  let t = t0;
+  let over = false;
+  for (let i = 1; i <= N; i++) {
+    for (let k = 0; k < 2; k++) {
+      t += h;
+      if (!over) {
+        const res = runStep(g, t, h);
+        over = res !== "run" && res !== "wait";
+      }
+      if (over) brake(g, h);
+      g.x += g.vx * h;
+      g.y += g.vy * h;
+    }
+    const L = gr.legs[gr.k];
+    T.push(g.x, g.y, L.d0 + alongOf(g, L));
+  }
+  return T;
+}
+
 function look(state, r, run, W, leak, lost) {
   const K = ROOM.out;
   const t = state.t;
-  const T = runTrack(r, t, N);
+  const T = ahead(r, t);
   const now = cost(T, FIRST);
   const hit = FIRST.i >= 0 && FIRST.i * H <= K.see + 1e-6 && now > K.mind;
-  if (!hit && !lost) return;
+  if (!hit && !lost) {
+    if (now === 0) W.at = t + K.calm;
+    return;
+  }
   const of = hit ? MEN[FIRST.m].id : null;
   let U;
   if (leak) {
@@ -329,15 +355,12 @@ function relay(g, pts, c, t) {
   const last = pts.length - 1;
   route.pts = pts.map((p, i) => (i === last ? { ...p, x: c.ex, y: c.ey } : { ...p, x: c.cx, y: c.cy }));
   route.idx = 0;
-  if (run.cut != null && g.breaks) {
-    const b = g.breaks[run.legs[run.cut].b];
-    if (b && b.off == null) b.made = true;
-  }
+  const cut = run.cut != null ? run.legs[run.cut].b : -1;
   // (A leg he has come some way down, so that the new one starts here.)
   const back = g.breaks ? 1 : 0;
-  run.legs = [{ ...run.legs[0], ax: g.x, ay: g.y - back, ux: 0, uy: 1, f: 0, i: 0, used: 0, b: -1, d0: 0 }];
+  run.legs = [{ ...run.legs[0], ax: g.x, ay: g.y - back, ux: 0, uy: 1, f: 0, i: 0, used: 0, b: cut, d0: 0 }];
   run.k = 0;
-  run.cut = null;
+  run.cut = cut >= 0 ? 0 : null;
   run.cutT = t;
   run.around = null;
   run.give = null;
@@ -345,6 +368,7 @@ function relay(g, pts, c, t) {
   run.now = t;
   if (run.ease) run.ease = null;
   relayRoute(g);
+  run.cut = null;
   const L = run.legs[0];
   const M = run.legs[1];
   L.lat = Math.max(L.lat, g.attrs.lat * 0.9);
@@ -461,7 +485,7 @@ function through(state, r, run, W, T, low, lost) {
     if (best && Math.abs(best.cx - q.cx) < 0.3 && Math.abs(best.cy - q.cy) < 0.3) continue;
     tried++;
     relay(gh, pts, q, state.t);
-    const U = runTrack(gh, state.t, N);
+    const U = ahead(gh, state.t);
     const h = cost(U, null);
     if (h + q.own < low) {
       low = h + q.own;
@@ -508,7 +532,7 @@ function aside(state, r, run, T, low) {
         }
       }
       const A = aroundOf([...base, { a: Math.min(s, b - 1.2 - sh * 1.2), b, c, d, x: nx * sh * sg, y: 0 }], step);
-      const U = runTrack(r, state.t, N, A);
+      const U = ahead(r, state.t, A);
       const h = cost(U, null);
       if (h + own < low) {
         low = h + own;
@@ -566,7 +590,7 @@ function regain(state, r, run, now) {
     Object.assign(gr, run, { seen: null });
     gh.route.idx = r.route.idx;
     lay(gh, q);
-    const U = runTrack(gh, state.t, N);
+    const U = ahead(gh, state.t);
     const h = cost(U, null) + q.own;
     if (h < low) {
       low = h;
@@ -579,162 +603,29 @@ function regain(state, r, run, now) {
   return best.U;
 }
 
-// ------------------------------------------------------------ against a body
-
-// The man in the line standing over him.
-function over(r, list) {
-  let best = null;
-  OVER.d = 9;
-  if (!list) return null;
-  for (let i = 0; i < list.length; i++) {
-    const o = list[i];
-    const dx = o.x - r.x;
-    const dy = o.y - r.y;
-    if (dx > 1.2 || dx < -1.2 || dy > 1.2 || dy < 0.1 || o === r || !o.solid || o.down > 0 || !inLine(o)) continue;
-    const d = hypot(dx, dy) - gapOf(r, o);
-    if (d < OVER.d) {
-      OVER.d = d;
-      best = o;
-    }
-  }
-  return best;
-}
-
-// How crowded the ground beside him is.
-function crowd(state, r, o, x, y) {
-  let c = 0;
-  for (let k = 0; k < 2; k++) {
-    const list = k ? state.rushers : state.offense;
-    if (!list) continue;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i];
-      if (p === r || p === o || (o.solid.tie !== null && p.solid && p.solid.tie === o.solid.tie)) continue;
-      const dx = p.x + p.vx * 0.3 - x;
-      const dy = p.y + p.vy * 0.3 - y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < 2.2) c += 2.2 - d2;
-    }
-  }
-  return c;
-}
-
-// Caught under a man in the line, he slips off him to the open side.
-function slip(state, r, run, W, leak, dt) {
-  const K = ROOM.out;
-  const Gv = run.give;
-  const L = run.legs[run.k];
-  // Held up short of his corner, he finds another way and doesn't cut
-  // across behind the line.
-  if (Gv && leak && !L.end && r.y < state.los - 1 && Gv.stuck > GIVE.stuck * 0.6 && W.n < K.most && state.t < K.until) {
-    Gv.stuck = GIVE.stuck * 0.6;
-    if (W.at > state.t + K.every) W.at = state.t + K.every;
-  }
-  if (!K.slide) return;
-  let o = over(r, state.blockers);
-  let d = OVER.d;
-  const q = over(r, state.rushers);
-  if (q && OVER.d < d) {
-    o = q;
-    d = OVER.d;
-  }
-  let nx = 0;
-  let ny = 1;
-  let on = !!o && d < K.near;
-  if (on) {
-    const l = hypot(o.x - r.x, o.y - r.y) || 1;
-    nx = (o.x - r.x) / l;
-    ny = (o.y - r.y) / l;
-    const close = (r.vx - o.vx) * nx + (r.vy - o.vy) * ny;
-    on = ny > 0.45 && (close > 0.4 || (W.held > 0 && r.vy < 2.5) || r.solid.touch > 0);
-  }
-  if (!on) {
-    if (W.held > 0) {
-      W.held = Math.max(0, W.held - dt);
-      if (W.held === 0) W.side = 0;
-    }
-    return;
-  }
-  if (!W.side) {
-    const lean = (r.x - o.x) * 3 + (r.vx - o.vx) * 0.35 + L.ux * 1.5 + W.dir * 0.3;
-    const c = crowd(state, r, o, o.x - 1.1, o.y) - crowd(state, r, o, o.x + 1.1, o.y);
-    W.side = lean + c >= 0 ? 1 : -1;
-  }
-  W.held = Math.min(1, W.held + dt);
-  const S = r.solid;
-  // Wedged in, he works free.
-  if (K.free && W.held > K.free && S.live && S.out <= 0 && r.vy < 1.5 && !S.on) {
-    const ex = W.side * 0.8;
-    const ey = 0.6;
-    S.out = 0.6;
-    S.ex = ex;
-    S.ey = ey;
-    S.px = r.x;
-    S.py = r.y;
-    S.shake = 0;
-    W.at = state.t;
-    return;
-  }
-  if (S.out > 0) return;
-  // Round him, never back.
-  let tx = W.side * ny;
-  let ty = Math.max(0, -W.side * nx);
-  const tl = hypot(tx, ty) || 1;
-  tx /= tl;
-  ty /= tl;
-  const want = Math.min(K.slide, 1.5 + W.held * 15) + Math.max(0, o.vx * W.side) * 0.6;
-  const have = r.vx * tx + r.vy * ty;
-  const put = clamp(want - have, 0, K.acc * dt);
-  if (put <= 0) return;
-  r.vx += tx * put;
-  r.vy += ty * put;
-  // His own step, and his line comes with him.
-  const m = run.seen;
-  if (m && m.t === state.t) {
-    m.vx += tx * put;
-    m.vy += ty * put;
-  }
-  const g = Gv || (run.give = { x: 0, y: 0, hit: state.t, own: 0, jolt: 0, stuck: 0, slip: 0, slipT: -9, way: 0, due: false, planned: state.t, sum: 0 });
-  const raw = offOf(r, L) - planned(run, L, alongOf(r, L));
-  const lead = (ty * L.ux - tx * L.uy) * 0.6;
-  const off = clamp(raw + lead, -GIVE.most, GIVE.most);
-  g.x = -L.uy * off;
-  g.y = L.ux * off;
-  g.own = 0;
-  g.hit = state.t;
-  g.slip = 0;
-}
-
 // ------------------------------------------------------------ pair rule
 
-// Settles how a releasing back meets a man in the line.
+// Settles how a releasing back meets a man in the line. A rusher through
+// on the quarterback is left to the usual rules, and so is the way he
+// steers round.
 export function releaseRule(state, a, b, out) {
-  const K = ROOM.out;
-  if (!K.on || !K.rule) return false;
   const ra = a.side === "O" && !!a.route && !!a.route.run && !!a.route.run.out;
   const rb = b.side === "O" && !!b.route && !!b.route.run && !!b.route.run.out;
   if (ra === rb) return false;
+  const K = ROOM.out;
   const r = ra ? a : b;
   const o = ra ? b : a;
   const R = r.solid;
   const O = o.solid;
-  if (!R || !O || !releasing(state, r) || !inLine(o) || !passing(state)) return false;
+  if (!K.on || !R || !O || !releasing(state, r) || !inLine(o) || loose(state, o) || !passing(state)) return false;
   if (o.down > 0 || r.down > 0 || O.role !== 0 || R.tie !== null) return false;
   if (O.seek === r.id || R.seek === o.id || (R.was !== null && R.was === O.was)) return false;
   if (o.side === "D" && ((o.heldBy === r.id && o.blockedUntil > state.t) || (r.contact && r.contact.by === o.id))) return false;
-  const free = loose(state, o);
-  const W = r.route.run.out;
-  const v2 = r.vx * r.vx + r.vy * r.vy;
-  let give = free ? 0.85 : O.tie !== null ? K.give : O.seek !== null ? 0.8 : 0.5;
+  let give = O.tie !== null ? K.give : O.seek !== null ? 0.8 : 0.5;
   // Coming back down on him, the pair gives way round him.
-  if (!free && o.y > r.y + 0.2 && (o.vy < -0.4 || W.held > 0)) give = Math.min(give, K.hold);
-  out.gap *= free ? 1 : K.gap;
+  if (o.y > r.y + 0.2 && o.vy < -0.4) give = Math.min(give, K.hold);
+  out.gap *= K.gap;
   out.give = a === r ? give : 1 - give;
-  out.avoid = K.avoid && (R.of === o.id || (v2 > 4 && r.vy > 0.5 && W.held <= 0));
-  out.look = K.look;
-  out.room = 0.02;
-  out.long = 0.5;
-  out.soft = K.soft;
-  out.keep = 1;
-  out.slip = true;
+  out.avoid = true;
   return true;
 }

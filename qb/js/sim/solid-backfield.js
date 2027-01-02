@@ -79,7 +79,7 @@ export function backfieldStep(state, dt, how) {
   }
   if (how !== "play" || state.tackle) return;
   keepStep(state, B, dt);
-  if (B.out) releaseStep(state, B.out, dt);
+  if (B.out) releaseStep(state, B.out);
 }
 
 // How fast a and b close on each other.

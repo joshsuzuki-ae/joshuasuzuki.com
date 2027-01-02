@@ -45,7 +45,8 @@ export const ROOM = {
     up: 0.6, // how straight upfield a route's first leg runs to count
     deep: 1.5, // yards past the line where he is out
     early: 0.1, // seconds before he goes that he first looks
-    every: 0.15, // seconds between looks
+    every: 0.2, // seconds between looks
+    calm: 0.4, // and after one that found nobody near his way
     again: 0.35, // and after he has changed his way
     until: 4, // seconds into the snap he stops looking
     most: 4, // changes of way at most
@@ -63,20 +64,11 @@ export const ROOM = {
     turn: 1.2, // and turning against the way he runs
     keep: 4, // and leaving the way he had
     under: 3, // and going out under the end of the line
-    tries: 5, // ways checked by running them
-    shifts: [0.6, 1, 1.5, 2.2],
-    near: 0.05, // yards beyond touching inside which he slips off a body
-    slide: 3.2, // yd/s he slips across at
-    acc: 22, // yd/s per second
-    free: 0.2, // seconds wedged before he works free
-    rule: true,
-    avoid: true,
+    tries: 2, // ways checked by running them
+    shifts: [0.7, 1.3, 2],
     gap: 0.85, // share of the free gap he keeps off the line
     give: 0.6, // share he takes off a pair in a block
     hold: 0.25, // and off one coming back down on him
-    look: 0.5,
-    soft: 0.3,
-    x1: 0, x2: 0, x3: 0, x4: 0, x5: 0, x6: 0, x7: 0, x8: 0, x9: 0, x10: 0,
   },
   // Room kept round the quarterback.
   keep: {
