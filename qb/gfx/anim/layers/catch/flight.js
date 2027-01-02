@@ -12,6 +12,7 @@ import * as cover from "../../../../js/sim/cover-move.js";
 import * as screen from "../../../../js/sim/screen-play.js";
 import { measured, blockAt } from "../../sim-read.js";
 import { isFlip, releaseLag, catchBent, deadBall } from "../../../../js/gameday/motion.js";
+import { keepsTime, flownAt, paceAt } from "../../../../js/gameday/solid-loose.js";
 import { clamp, smooth } from "../../locomotion/math.js";
 import { BENDS, rivalShare, paceX, paceY, looseOf, looseAt } from "./drawn.js";
 import { arcLift } from "../../../football/lift.js";
@@ -41,14 +42,14 @@ export const flightSeen = (F) => shared.get(F) || null;
 
 // Where the ball is drawn `t` seconds after the release.
 export function flightAt(f, t, o = [0, 0, 0]) {
-  const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
+  const span = Math.max(1e-6, f.T - f.lag), k = f.timed ? flownAt(t, f.T, f.lag) / f.T : clamp((t - f.lag) / span, 0, 1);
   o[0] = f.fx + (f.tx - f.fx) * k + f.bx * k;
   o[1] = f.fy + (f.ty - f.fy) * k + f.by * k;
   o[2] = Math.max(0.12, f.lift ? ballHeightAt(f.b, k * f.T) + f.lift.at(k * f.T) : ballHeightAt(f.b, k * f.T));
   return o;
 }
 export function flightVel(f, t, o = [0, 0, 0]) {
-  const span = Math.max(1e-6, f.T - f.lag), k = clamp((t - f.lag) / span, 0, 1);
+  const span = f.timed ? f.T / paceAt(t, f.T, f.lag) : Math.max(1e-6, f.T - f.lag), k = f.timed ? flownAt(t, f.T, f.lag) / f.T : clamp((t - f.lag) / span, 0, 1);
   o[0] = (f.tx - f.fx + f.bx) / span; o[1] = (f.ty - f.fy + f.by) / span;
   o[2] = (((f.lift ? f.b.vz0 + f.lift.vel(k * f.T) : f.b.vz0) - (f.grav || GRAVITY) * k * f.T) * f.T) / span;
   return o;
@@ -71,6 +72,7 @@ function begin(f, F, s, b) {
   const aim = b.aim || b.target, ex = f.tx - aim.x, ey = f.ty - aim.y;
   f.along = ex * f.ux + ey * f.uy; f.across = -ex * f.uy + ey * f.ux;
   f.lag = !f.flip && s.qb && itemOf(F, s.qb.id) ? releaseLag(b) : 0;
+  f.timed = f.lag > 0 && BENDS && keepsTime(s);
   f.bx = f.by = 0; f.seen = false; f.air = false; f.ended = false;
   f.since = 0; f.taker = ""; f.loose = f.touched = false; f.why = "";
   f.foe = null; f.other = ""; f.foeD = f.foeE = 99; f.endT = f.T; f.recT = -1;
@@ -323,6 +325,7 @@ function settle(f, F, s, b, lead, after) {
   if (f.taker && !f.seen && f.toldZ === f.toldZ) f.meet[2] = f.toldZ * (f.lift ? f.lift.scale : 1);
   if (f.loose) {
     f.wrap.ball = tail || b; f.wrap.t = tail ? tail.missT : s.t; f.wrap.result.why = f.why;
+    f.wrap.solid = s.solid; f.wrap.ballTouch = s.ballTouch;
     f.touched = deadBall(f.wrap, 0).loose;
     // Where it will be a moment on, for those turning after it.
     f.run = f.seen ? looseOf(F) : null;
