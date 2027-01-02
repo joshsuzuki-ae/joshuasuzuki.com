@@ -133,3 +133,18 @@ test("short holds on a screen and a rusher met from behind stay sound", () => {
     assert.ok(jump < 0.12, `${jump} yd in a frame`);
   }
 });
+
+test("a spare lineman beside the pair sends the rusher the other way", () => {
+  for (const dx of [-1.2, 1.2]) {
+    const g = stage({ vy: 0 });
+    g.s.offense.push({ id: "c", pos: "OL", x: 20 + dx, y: 40.3, block: { rusherId: null, help: true } });
+    let long = 0, n = 0;
+    g.run(0.6, (poses, i) => {
+      if (i < 6) return;
+      for (const P of poses) for (const S of M.rig.SIDES) { n++; if (d3(P.p[S.arm.a], P.p[S.hand]) > 0.95 * (S.arm.lu + S.arm.ll) * P.k) long++; }
+    });
+    const [A, B] = g.c.poses;
+    assert.ok((mid(B)[0] - mid(A)[0]) * dx < 0, "shown away from the helper");
+    assert.ok(long / n < 0.2, `arms locked out ${long / n}`);
+  }
+});

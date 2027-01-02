@@ -10,12 +10,11 @@ const DT = 1 / 60;
 // sway   yards the pair slides that way
 // surge  yards the pair moves toward the rusher's end
 // gap    extra room between the trunks
-// slip   extra yards the chests sit off each other sideways
 // For each man (a blocker, b rusher): pitch, rise, turn, roll, nod, hip
 // (yards his hips shift). turn and roll + go toward the shown side.
 // For each hand: u round the body, v up it, e elbow flare, w wrist twist.
 // Hands: ao, ai the blocker's on the shown side and the other; bo, bi the rusher's.
-const PAIR = ["ang", "sway", "surge", "gap", "slip"];
+const PAIR = ["ang", "sway", "surge", "gap"];
 const BODY = ["pitch", "rise", "turn", "roll", "nod", "hip"];
 const HAND = ["u", "v", "e", "w"];
 const HANDS = ["ao", "ai", "bo", "bi"];
@@ -30,7 +29,7 @@ export const CH = {};
 const N = CH.n;
 // How stiffly each channel follows. The blocker answers a touch later.
 const STIFF = new Float64Array(N).fill(24);
-STIFF[CH.ang] = 17; STIFF[CH.sway] = 16; STIFF[CH.surge] = 13; STIFF[CH.gap] = 20; STIFF[CH.slip] = 14;
+STIFF[CH.ang] = 17; STIFF[CH.sway] = 16; STIFF[CH.surge] = 13; STIFF[CH.gap] = 20;
 for (const c of BODY) { STIFF[CH["a" + c]] = 16; STIFF[CH["b" + c]] = c === "hip" ? 16 : 19; }
 STIFF[CH.anod] = 14; STIFF[CH.bnod] = 14;
 

@@ -95,9 +95,9 @@ function along(x, y, R, fx, fy) {
   const dx = o.q[0] - o.p[0], dy = o.q[1] - o.p[1], al = dx * fx + dy * fy, off = hypot3(dx - fx * al, dy - fy * al, o.q[2] - o.p[2]);
   return off < R ? Math.sqrt(R * R - off * off) - al : -1;
 }
-const ROOM = { trunk: 0, head: 0, side: 0 };
+const ROOM = { trunk: 0, head: 0 };
 // How far B must go along (fx, fy) to leave `gap` between the trunks and
-// `hm` about the helmets. `side`: how far B's helmet is left of A's.
+// `hm` about the helmets.
 export function spacing(A, B, fx, fy, gap, hm) {
   fill(VA, A); fill(VB, B);
   let tr = -1, hd = -1;
@@ -107,6 +107,5 @@ export function spacing(A, B, fx, fy, gap, hm) {
   }
   hd = Math.max(hd, along(VA[5], VB[5], VA[5].r + VB[5].r + hm, fx, fy));
   ROOM.trunk = tr; ROOM.head = hd;
-  ROOM.side = -(VB[5].a[0] - VA[5].a[0]) * fy + (VB[5].a[1] - VA[5].a[1]) * fx;
   return ROOM;
 }

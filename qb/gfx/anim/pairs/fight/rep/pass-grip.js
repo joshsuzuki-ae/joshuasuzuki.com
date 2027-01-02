@@ -109,7 +109,7 @@ export function placeGrip(m, o, h, fw, lat, rest, M) {
     if (twist) f = T.qrot(T.qa(n, twist * 0.5 * S.sg), f);
     // Elbows work out and down; a high grip carries the elbow higher.
     const high = sat((el + 0.1) / 1.0);
-    pole = T.norm(T.madd(T.madd(T.mul(lat, 0.3 + flare), UP, lerp(-1.0, -0.35, sat(high * 0.5 + (flare - 0.7))) - 0.4 * (h.low || 0)), fw, -0.3));
+    pole = T.norm(T.madd(T.madd(T.mul(lat, 0.3 + flare), UP, lerp(-1.0, -0.5, sat(high * 0.4 + (flare - 0.8))) - 0.4 * (h.low || 0)), fw, -0.3));
     if (h.u < 1) {
       // Off quickly and home hard.
       const s = Math.sin(Math.PI * Math.pow(h.u, 0.8)) * k * h.amp, H = h.hit;

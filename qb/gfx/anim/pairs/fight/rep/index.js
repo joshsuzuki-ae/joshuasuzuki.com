@@ -24,7 +24,7 @@ import { CH, createBeats } from "./pass-beats.js";
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, `gap` the room left
 // between the drawn trunks.
-const TUNE = { leanA: 0.58, leanB: 0.6, hipA: 0.86, hipB: 0.88, gap: 0.32, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.1, show: 0.66, lo: 0.38, hi: 0.9, most: 0.7, dbl: 0.15, dshare: 0.6, mdbl: 0.1 };
+const TUNE = { leanA: 0.58, leanB: 0.6, hipA: 0.86, hipB: 0.88, gap: 0.32, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.1, show: 0.68, lo: 0.4, hi: 0.9, most: 0.7, dbl: 0.15, dshare: 0.6, mdbl: 0.1 };
 // Radians round the blocker, off the line from the quarterback, that each
 // move has gained as it comes free in the shaped pocket.
 const ROUND = { speed: 1.05, power: 0.9, inside: 1.1, swim: 1.0 };
@@ -46,7 +46,7 @@ const INNER = ["power", "swim", "power", "inside", "power", "swim", "power", "in
 // Where hands hold: [round, up, on the arm, kind].
 const HOLDS = {
   // The rusher's hand on the side he shows, round the outer edge of the pad.
-  lock: [[1.65, 0.4, 0, "shoulder"], [1.9, 0.6, 0, "shoulder"], [1.5, 0.2, 0, "shoulder"], [1.85, 0.3, 0, "shoulder"]],
+  lock: [[1.6, 0.15, 0, "shoulder"], [1.8, 0.4, 0, "shoulder"], [1.0, 0.3, 1, "arm"], [1.75, 0.0, 0, "shoulder"]],
   // The blocker's under it, into the rusher's chest.
   under: [[0.3, -0.1, 0, "chest"], [0.6, -0.25, 0, "chest"], [0.1, 0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
   edgeUnder: [[0.5, 0.2, 0, "shoulder"], [0.8, 0.1, 0, "shoulder"], [0.3, -0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
@@ -235,8 +235,8 @@ export function rep(spec) {
     return c > 0 ? 1 : -1;
   }
 
-  // Which side to show him on: toward open space, off the middle of the
-  // field, and where the simulation already leans him.
+  // Which side to show him on: away from a helper, toward open space,
+  // and where the simulation already leans him.
   const crowd = [0, 0];
   function choose(A, B, help) {
     const q = read.aim(), ax = q ? Math.atan2(A.y - q[1], A.x - q[0]) : C.axis.x;
@@ -318,7 +318,7 @@ export function rep(spec) {
     S.a.roll = lerp(S.a.roll, rr, 0.4); S.b.roll = lerp(S.b.roll, rr, 0.4);
     S.a.turn = lerp(S.a.turn, tt, 0.3); S.b.turn = lerp(S.b.turn, tt, 0.3);
     S.a.pitch = lerp(S.a.pitch, pp + 0.03, 0.5); S.b.pitch = lerp(S.b.pitch, 0.03 - pp, 0.5);
-    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 1.1 : 1.3); S.sway = X[CH.sway] * sg * 1.3; S.surge = X[CH.surge] * 0.8; S.open = X[CH.gap] * 1.8;
+    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 1.2 : 1.4); S.sway = X[CH.sway] * sg * 1.25; S.surge = X[CH.surge] * 0.8; S.open = X[CH.gap] * 1.8;
     S.fa = TUNE.fa; S.fb = TUNE.fb; S.arcW = 0; S.loose = 0; S.rip = 0; S.off = 0;
 
     // The hit: they close hard, are pressed together, and the blocker is
@@ -496,7 +496,7 @@ export function rep(spec) {
     neighbours(around, fx0, fy0);
     const w = shape(help, M);
     const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
-    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 16, 1.3), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 18, 1.7), drive = set(Q.drive, S.drive, 14);
+    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 16, 1.3), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 18, 1.6), drive = set(Q.drive, S.drive, 14);
     const open = set(Q.open, S.open, 30), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
     const D = Q.D.x;
     // Held, he stands off the line of sight. Winning, he comes round.
@@ -561,7 +561,7 @@ export function rep(spec) {
       let pg = G.pitch, rg = G.rise, tg = G.turn * (k ? -1 : 1), og = G.roll * s;
       // Each leans off the other's helmet.
       og -= pass * 0.1 * (1 - free) * (1 - w);
-      const shift = pace(m.shift, out ? 0 : G.hip * s, 14, 0.8);
+      const shift = pace(m.shift, out ? 0 : G.hip * s * 0.8, 14, 0.8);
       // Driving forward he leans in; giving ground he sits back a little.
       pg += (go > 0 ? 0.025 : 0.015) * go; rg -= 0.012 * Math.abs(go);
       og += clamp(C.across.x * s, -3, 3) * 0.02;
@@ -904,8 +904,8 @@ export function rep(spec) {
       const lock = k && lane === shown;
       // A locked grip slides less far round.
       const su = lock ? 0.8 : 1.2;
-      h.gAz = Hd[0] + X[c] * su * live; h.gEl = Math.min(lock ? 0.75 : 1.0, Hd[1] + X[c + 1] * (lock ? 1 : 1.25) * live);
-      h.gArm = Hd[2]; h.gFlare = m.flare * (lock ? 1 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live; h.low = !k && lane === shown ? 1 : 0; h.gTwist = X[c + 3] * live;
+      h.gAz = Hd[0] + X[c] * su * live; h.gEl = Math.min(lock ? 0.55 : 1.0, Hd[1] + X[c + 1] * (lock ? 1 : 1.25) * live);
+      h.gArm = Hd[2]; h.gFlare = m.flare * (lock ? 0.7 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live; h.low = lane === shown ? (k ? 0.6 : 1) : 0; h.gTwist = X[c + 3] * live;
       if (w > 0 && !k && near) { h.gAz = lerp(h.gAz, 0.8, 1 - live); h.gEl = lerp(h.gEl, 0.2, 1 - live); }
       h.gArc = k && !near && !out ? S.arcW : 0;
       if (h.gArc > 0) h.arcA = S.arcA;
