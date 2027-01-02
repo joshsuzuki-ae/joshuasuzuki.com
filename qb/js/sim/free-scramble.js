@@ -39,6 +39,7 @@ import { LINE_SPLIT, END_LINE_OWN, FIELD_WIDTH } from "./field.js";
 import { oldSteer as steer, oldMoveDir as moveDir, oldBrake as brake, integrate, oldLegs } from "./players.js";
 import { dropAt, dropStep, rollStep, SNAP } from "./play-clock.js";
 import { pressureRead } from "./rush.js";
+import { solidQb } from "./solid-scramble.js";
 
 // Tuning. Mutable, so that sweeps and tuning panels can vary it.
 export const FREE = {
@@ -128,7 +129,7 @@ export const FREE = {
   // Carry.
   carryHold: 0.2, // seconds it holds after he lets go or eases off
   fade: 9, // then yd/s per second it fades
-  // Brushing through his own blockers.
+  // Brushing through his own blockers, without solid bodies.
   room: 0.8, // yards from one at which contact starts
   rub: 0.15, // share of speed it costs
   slip: 0.4, // seconds of contact before he slips free
@@ -857,8 +858,10 @@ function buildUp(state, f, sp, dt) {
 // Brushing through one of his own blockers costs a little speed. He is
 // never stopped or turned aside: blockers stand between him and the rush,
 // so a wall would trap him and steering round them would dodge the rush
-// for him. Contact that lasts lets him slip free.
+// for him. Contact that lasts lets him slip free. (On solid bodies he
+// meets them for real, in solid-scramble.js.)
 function brush(state, k, weight, dt) {
+  if (solidQb(state)) return 1;
   const qb = state.qb;
   let touch = 0;
   if (weight > 0 && state.blockers) {
