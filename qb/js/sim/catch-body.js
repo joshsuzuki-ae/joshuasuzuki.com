@@ -63,6 +63,10 @@ export const CATCH_BODY = {
   room: [0.2, 0.15, 0.1],
   roomFull: 0.6,
   roomOut: 0.9,
+  // Yards more of that on an RPO, where men who sit on a quick route used
+  // to drive through the receiver onto the ball, and where a passer who
+  // reads the lane no longer throws through the man who bit.
+  rpoRoom: 0.1,
   bands: [10, 20],
   bandOver: 4,
   // For contestRoom: yards added to `room` close in and farther out, by depth.
@@ -83,10 +87,12 @@ function byDepth(V, air) {
   const a = lerp(V[0], V[1], clamp((air - B.bands[0] + h) / B.bandOver, 0, 1));
   return lerp(a, V[2], clamp((air - B.bands[1] + h) / B.bandOver, 0, 1));
 }
-const oddsAt = (air) => {
+// The odds a ball coming down `air` yards past the line is played at.
+export function catchOdds(air, state) {
   const B = CATCH_BODY;
-  return { edge: byDepth(B.edge, air), room: byDepth(B.room, air), roomFull: B.roomFull, roomOut: B.roomOut, near: null };
-};
+  const more = state && state.rpoRun && state.rpoRun.fam === "rpo" ? B.rpoRoom : 0;
+  return { edge: byDepth(B.edge, air), room: byDepth(B.room, air) + more, roomFull: B.roomFull, roomOut: B.roomOut, near: null };
+}
 
 // For reading a throw beforehand: the yards off the ball at which the old
 // contest (ball-read.js lateFor) costs what the contest costs now, given
@@ -727,7 +733,7 @@ function plan(state, n, dt) {
   V.t = state.t;
   V.receivers = others(state, r, R, left);
   V.defense = ghosts;
-  const odds = oddsAt(P.y - state.los);
+  const odds = catchOdds(P.y - state.los, state);
   const res = resolveCatch(V, replay(M.rolls), odds);
   clearView();
   if (res.rec && res.rec.id !== r.id) return M;
@@ -1066,7 +1072,7 @@ export function arriveCatch(state, rng) {
     for (const q of own) if (covering(q)) w = Math.min(w, len(q.x - b.aim.x, q.y - b.aim.y));
     state.catchWindow = w;
   }
-  const odds = oddsAt(b.target.y - state.los);
+  const odds = catchOdds(b.target.y - state.los, state);
   const was = resolveCatch(own ? view(state, state.receivers, own) : state, G, odds);
   if (kept) for (let i = G.i; i > 0; i--) rng.next();
   if (own) clearView();
