@@ -4395,7 +4395,7 @@ export function readSnapshot(state, only = null, thrown = null) {
     // the picture about a fifth of a second.
     if (c && c.risk !== undefined) {
       const look = OPEN_AT_HEAT + OPEN_PER_S * c.late;
-      out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open: throughLane(look, c.risk), near: near ? near.id : null, contest: c.by, risk: c.risk, look: clamp(look, 0, 1.4) });
+      out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open: throughLane(look, c.risk, c.pick), near: near ? near.id : null, contest: c.by, risk: c.risk, look: clamp(look, 0, 1.4) });
       continue;
     }
     const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? (state.physics === 2 ? READ.lane : LANE_COST) : 0), 0, 1.4) : 0;
