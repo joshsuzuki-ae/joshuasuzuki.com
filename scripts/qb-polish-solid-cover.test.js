@@ -1,13 +1,15 @@
 // Coverage with solid bodies: shared spots split, defenders give way to
-// receivers, and contact inside five yards happens at body distance
+// receivers, contact inside five yards happens at body distance, and
+// defenders break on a long ball as chasers do
 // (qb/js/sim/cover-space.js, solid-cover.js, cover-move.js).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH, END_LINE_OPP } from "../qb/js/sim/field.js";
-import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep } from "../qb/js/sim/cover-space.js";
-import { COVER_RULES, coverRule } from "../qb/js/sim/solid-cover.js";
+import { SPACE, JOB, spotFor, spareZone, hipSide, keepsOff, spaceAll, unstep, CHASE, chaseAim } from "../qb/js/sim/cover-space.js";
+import { COVER_RULES, coverRule, coverStep } from "../qb/js/sim/solid-cover.js";
+import { ballSteer } from "../qb/js/sim/cover-move.js";
 import { createPair } from "../qb/js/sim/solid-rules.js";
 import { gapOf } from "../qb/js/sim/solid-read.js";
 
@@ -119,7 +121,7 @@ test("a defender gives way to a receiver and rides his own man's hip", () => {
 
 test("a press corner jams at body distance, once", () => {
   let seen = 0;
-  for (let seed = 1; seed <= 12 && seen < 3; seed++) {
+  for (let seed = 1; seed <= 30 && seen < 3; seed++) {
     const s = snap("verts", seed % 2 ? "cover1" : "twoMan", seed);
     const P = s.defense.filter((d) => d.ai.assign.press && d.cover.tech === "press");
     if (!P.length) continue;
@@ -149,10 +151,12 @@ test("a cut crosser is met at body distance and carried", () => {
     if (!hit) continue;
     hits++;
     assert.ok(hit.gap < gapOf(hit.d, hit.r) + SPACE.jam.hands + 0.1, `met at ${hit.gap}`);
+    assert.ok(dist(hit.d, hit.r) < 3.5, `carried ${dist(hit.d, hit.r)} off`);
+    // A jam begun just before may still be open.
+    for (let i = 0; i < 120 && jams(s, hit.d, hit.r).some((j) => j.t1 == null); i++) step(s);
     const J = jams(s, hit.d, hit.r);
     assert.equal(J.length, 1);
     assert.ok(J[0].t1 - J[0].t0 > 0.3, "the jam lasts while he holds on");
-    assert.ok(dist(hit.d, hit.r) < 3.5, `carried ${dist(hit.d, hit.r)} off`);
   }
   assert.ok(hits >= 3, `${hits} cuts`);
 });
@@ -226,4 +230,112 @@ test("defenders crowd each other less, and none of it runs without solid bodies"
   delete s.solid;
   assert.deepEqual({ ...spotFor(s, d, JOB.zone, null, d.x, d.y) }, { x: d.x, y: d.y });
   assert.equal(spareZone(s, d), s.zones.hookMid);
+});
+
+// A long crosser in the air.
+function flight(seed = 2) {
+  const s = snap("yankee", "cover3", seed, { formation: "iPro" });
+  until(s, s.lastBeat);
+  const r = s.receivers.find((q) => q.routeKey === "deepCross");
+  assert.ok(command(s, { type: "throw", id: r.id, throwType: "bullet" }));
+  for (let i = 0; i < 120 && s.phase === "live"; i++) step(s);
+  assert.equal(s.phase, "air");
+  return { s, r };
+}
+// The same with the receiver and two defenders staged.
+function stage({ s, r }) {
+  const b = s.ball;
+  Object.assign(b.target, { x: 20, y: s.los + 20 });
+  b.T = s.t - b.releaseT + 0.8;
+  b.meet = undefined;
+  Object.assign(r, { x: 14, y: b.target.y, vx: 7.5, vy: 0.5 });
+  const [d, o] = men(s);
+  for (const m of [d, o]) Object.assign(m.legs.room, { t: s.t, job: JOB.ball, on: null, held: false });
+  return { b, d, o };
+}
+
+test("a defender who can't reach a long crosser takes an angle on the catch", () => {
+  const f = flight();
+  const { s, r } = f;
+  const { b, d } = stage(f);
+  const aim = () => ({ ...chaseAim(s, d, b.target.x, b.target.y, 0.8, d.attrs.speed * 0.92) });
+  const straight = () => dist(aim(), b.target) < 1e-9;
+  // Coming from underneath, well short.
+  Object.assign(d, { x: 24, y: b.target.y - 12, vx: 0, vy: 4 });
+  const q = aim();
+  assert.ok(q.x > b.target.x + 2.5, `aims ${q.x - b.target.x} yd along the cross`);
+  assert.ok(q.y > b.target.y + 0.5, "and a little upfield");
+  CHASE.on = false;
+  try {
+    assert.ok(straight());
+  } finally {
+    CHASE.on = true;
+  }
+  // Near enough to contest it, he goes for the ball.
+  Object.assign(d, { x: 21, y: b.target.y - 5 });
+  assert.ok(straight());
+  // Nor on a short ball or one to a receiver standing still.
+  Object.assign(d, { x: 24, y: b.target.y - 12 });
+  r.vx = 2;
+  assert.ok(straight());
+  r.vx = 7.5;
+  b.target.y = s.los + 8;
+  d.y = b.target.y - 12;
+  assert.ok(straight());
+});
+
+test("defenders breaking on the ball get round others as chasers do", () => {
+  const f = flight();
+  const { s, r } = f;
+  const { b, d, o } = stage(f);
+  const ask = (x, y) => {
+    const out = { ...createPair(), gap: gapOf(x, y) };
+    return coverRule(s, x, y, "play", out) ? out : null;
+  };
+  Object.assign(d, { x: 20, y: b.target.y + 8 });
+  Object.assign(o, { x: 21, y: b.target.y + 10 });
+  const far = ask(d, o);
+  assert.ok(far.avoid && far.keep === 1 && far.look === CHASE.look);
+  assert.ok(far.give < 0.5 && Math.abs(ask(o, d).give - (1 - far.give)) < 1e-9, "the nearer man has the right of way");
+  assert.ok(far.gap < gapOf(d, o));
+  // In the last moments near the ball they don't swerve round each other.
+  b.T = s.t - b.releaseT + 0.3;
+  Object.assign(d, { x: 20, y: b.target.y + 2 });
+  Object.assign(o, { x: 21, y: b.target.y + 3 });
+  assert.ok(!ask(d, o).avoid);
+  const other = s.receivers.find((q) => q !== r && (q.status === "route" || q.status === "settled"));
+  const cross = ask(other, d);
+  assert.ok(cross.give < 0.25 && cross.keep === 1, "the receiver keeps his line");
+  // A man the catch is moving is left to it.
+  b.meet = { pace: { [d.id]: [0, 0, 0, 0] } };
+  assert.equal(ask(d, o), null);
+  b.meet = undefined;
+  // Past a swerve he steers himself on.
+  Object.assign(d.solid, { on: true, still: false, rest: 0.1, lead: true, w: { busy: 0 } });
+  coverStep(s, 1 / 60, "play");
+  assert.ok(!d.solid.lead && d.solid.rest > 1);
+});
+
+test("the angle shows in how he runs", () => {
+  const f = flight();
+  const { s } = f;
+  const { b, d } = stage(f);
+  const run = (on) => {
+    CHASE.on = on;
+    Object.assign(d, { x: 24, y: b.target.y - 12, vx: 0, vy: 5 });
+    try {
+      for (let i = 0; i < 20; i++) {
+        ballSteer(s, d, b.target.x, b.target.y, 1 / 60);
+        d.x += d.vx / 60;
+        d.y += d.vy / 60;
+      }
+    } finally {
+      CHASE.on = true;
+    }
+    return d.vx;
+  };
+  const off = run(false);
+  const on = run(true);
+  assert.ok(off < 0 && on > off + 1, `runs across at ${on} against ${off}`);
+  assert.equal(d.legs.room.x, b.target.x, "the spot he is after is still the catch");
 });

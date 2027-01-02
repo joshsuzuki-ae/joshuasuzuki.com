@@ -4,9 +4,12 @@
 // A man defender rides his own receiver's hip, shoulder to shoulder. Inside
 // the five yards where contact is legal, a press and a cut crosser meet at
 // body distance and go on record as a "jam".
+//
+// A defender breaking on a ball in the air gets round others the way a
+// chaser does after the catch: late, close and at full pace.
 
 import { clamp } from "./geom.js";
-import { spaceAll, atCatch, mateShare, handsOn, keepsOff } from "./cover-space.js";
+import { spaceAll, atCatch, mateShare, handsOn, keepsOff, onBall, pacedTo, CHASE, JOB } from "./cover-space.js";
 
 export const COVER_RULES = {
   on: true,
@@ -94,11 +97,26 @@ function jams(state, d, R, J) {
   return true;
 }
 
+// Past the man he swerved round, a defender breaking on the ball steers
+// himself on to it. Being led back to the line he swerved off fights that.
+function letHome(state, C) {
+  const M = C.men;
+  for (let k = 0; k < M.length; k++) {
+    const d = M[k];
+    const s = d.solid;
+    if (s && s.on && !s.still && !s.rail && s.w !== null && s.w.busy === 0 && onBall(state, d)) {
+      s.lead = false;
+      s.rest = 9;
+    }
+  }
+}
+
 // Once a step, before any pair is looked at.
 export function coverStep(state, dt, how) {
   const C = state.spacing;
   if (C === undefined) return;
   spaceAll(state, dt);
+  if (CHASE.on && C.air && !C.off && active(state, how)) letHome(state, C);
   const H = C.hands;
   if (H.length === 0) return;
   if (C.off) {
@@ -129,6 +147,28 @@ export function coverStep(state, dt, how) {
   }
 }
 
+const tied = (state, p) => !!p.solid && (p.solid.tie !== null || p.blockedUntil > state.t);
+
+// Whether a pair with the ball in the air goes by how chasers meet. Men
+// catch-body.js moves to the ball are left to it.
+function chasing(state, a, A, b, B) {
+  const ball = state.ball;
+  if (!((A && A.job === JOB.ball) || (B && B.job === JOB.ball))) return false;
+  if (!CHASE.on || !ball.target || !ball.targetId || ball.throwaway) return false;
+  return !pacedTo(state, a) && !pacedTo(state, b) && !tied(state, a) && !tied(state, b) && !(a.down > 0) && !(b.down > 0);
+}
+
+function chaseStyle(out, room) {
+  const K = CHASE;
+  out.look = K.look;
+  out.room = room;
+  out.long = K.long;
+  out.soft = K.soft;
+  out.keep = K.keep;
+  out.slip = true;
+  return true;
+}
+
 // Adjusts `out` for the pair a, b. True when this settles the pair.
 export function coverRule(state, a, b, how, out) {
   const A = a.side === "D" ? covering(state, a) : null;
@@ -136,8 +176,28 @@ export function coverRule(state, a, b, how, out) {
   if ((!A && !B) || !active(state, how)) return false;
   const K = COVER_RULES;
   const air = state.ball.state === "air";
-  if (air && (atCatch(state, a) || atCatch(state, b))) return false;
-  if (A && B) {
+  if (air && chasing(state, a, A, b, B)) {
+    const P = state.ball.target;
+    if (A && B) {
+      out.gap *= CHASE.gap;
+      const ga = (a.x - P.x) * (a.x - P.x) + (a.y - P.y) * (a.y - P.y);
+      const gb = (b.x - P.x) * (b.x - P.x) + (b.y - P.y) * (b.y - P.y);
+      if (A.job === B.job) out.give = ga <= gb ? CHASE.give : 1 - CHASE.give;
+      else out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
+      const near = CHASE.near * CHASE.near;
+      if (ga < near || gb < near) out.avoid = false;
+      return chaseStyle(out, 0);
+    }
+    const r = A ? b : a;
+    if (r.side === "O" && running(r) && r.id !== state.ball.targetId && !(r.solid && r.solid.role === 5)) {
+      const R = A || B;
+      const give = R.on === r.id ? K.giveHip : K.give;
+      if (R.on === r.id && keepsOff(state, A ? a : b, r)) out.avoid = false;
+      out.give = A ? give : 1 - give;
+      return chaseStyle(out, CHASE.room);
+    }
+  }
+  if (air && (atCatch(state, a) || atCatch(state, b))) return false;  if (A && B) {
     out.give = clamp(mateShare(state, a, b), 0.2, 0.8);
     return true;
   }

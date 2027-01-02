@@ -7,16 +7,20 @@
 //          man the ball is thrown to, and two defenders going the same way
 //          spread out. Crossings between any other two are left to solid.js;
 //   jam    press and cut-crosser contact inside five yards (cover-move.js);
+//   chase  a defender breaking on a ball in the air goes round others as a
+//          chaser does, and one who can't get there in time takes an angle
+//          on where the catch will go (cover-move.js, solid-cover.js);
 //   hips   a defender going faster than a shuffle or a pedal carries turns
 //          his chest toward the way he is going. Only the way his body
 //          faces changes: his path and what he watches stay put.
 // Spots and room are for snaps with solid bodies (state.solid). Receivers
-// keep their lines. The last moments at the catch are left alone.
+// keep their lines. Men the catch itself moves are left alone.
 
 import { clamp, lerp, angleDiff } from "./geom.js";
-import { FIELD_WIDTH as FIELD_W, END_LINE_OPP } from "./field.js";
+import { FIELD_WIDTH as FIELD_W, END_LINE_OPP, GOAL_OPP } from "./field.js";
 import { hypot, atan2 } from "./math.js";
 import { gapOf } from "./solid-read.js";
+import { closeTime } from "./players.js";
 
 // What a defender is doing this step. Of two men sent to one spot, the one
 // with the lower number gives way.
@@ -107,6 +111,31 @@ export const SPACE = {
     leanSlow: 1.4, // the same under `faster`
     least: 0.35, // the least he leaves
   },
+};
+
+// Defenders breaking on a ball in the air. Bodies in the way cost them a
+// step on long balls taken in stride, and this wins most of it back.
+export const CHASE = {
+  on: true,
+  // Going round others, as chasers do after the catch (solid-rules.js).
+  gap: 0.9, // share of the free gap two of them keep
+  give: 0.25, // share of a correction the one nearer the ball takes
+  near: 4, // yards from the catch point inside which two don't steer round each other
+  look: 0.45, // seconds ahead they see each other coming
+  room: 0.02, // yards of daylight aimed for past a receiver
+  long: 0.6, // seconds a detour lasts at most
+  soft: 0.3,
+  keep: 1, // share of his pace kept while bending round
+  // The angle taken by a man who will be short of the ball.
+  from: 12, // yards downfield from which he takes one
+  deep: 4, // and yards more over which it comes in full
+  stride: 4, // yd/s the receiver has to be going
+  strideOver: 2, // and yd/s more over which it comes in full
+  out: 3, // yards short from which he gives up on the ball itself (past any contest)
+  over: 2, // and yards more over which he takes the whole angle
+  lead: 0.8, // share of the full lead he takes
+  most: 1.5, // seconds past the catch he looks ahead at most
+  up: 0.5, // how much he expects the catcher to turn upfield (contact.js CONTACT.foresee)
 };
 
 const live = (state, d) => d.legs && d.cover && d.attrs.body === 2 && !(d.down > 0) && !state.drop.run && !state.screen && !state.scramble && !state.qbRunner && !state.tucked;
@@ -1099,4 +1128,83 @@ export function spaceAll(state, dt) {
       B.pop();
     }
   }
+}
+
+// ------------------------------------------------------------ chase
+
+// Whether d broke on the ball in the air this step.
+export function onBall(state, d) {
+  const R = d.legs ? d.legs.room : null;
+  return !!R && R.job === JOB.ball && R.t === state.t && !d.rush && !(d.down > 0);
+}
+
+// Whether catch-body.js is moving d to the ball.
+export const pacedTo = (state, d) => {
+  const M = state.ball.meet;
+  return !!M && !!M.pace && !!M.pace[d.id];
+};
+
+// Seconds until a man at the origin going `s` meets one at (rx, ry) going
+// (vx, vy), or -1.
+function meetIn(rx, ry, vx, vy, s) {
+  const a = vx * vx + vy * vy - s * s;
+  const b = 2 * (rx * vx + ry * vy);
+  const c = rx * rx + ry * ry;
+  if (a > -1e-6 && a < 1e-6) return b < 0 ? -c / b : -1;
+  const q2 = b * b - 4 * a * c;
+  if (q2 < 0) return -1;
+  const q = Math.sqrt(q2);
+  const t1 = (-b - q) / (2 * a);
+  const t2 = (-b + q) / (2 * a);
+  const lo = t1 < t2 ? t1 : t2;
+  const hi = t1 < t2 ? t2 : t1;
+  return lo > 0 ? lo : hi > 0 ? hi : -1;
+}
+
+// Where d runs while a ball is in the air, given (x, y) where it comes
+// down, `remain` seconds off, and `top`, the pace he breaks at. A man who
+// can get there in time goes for the ball. One who will be well short of a
+// long ball taken in stride runs at where he can meet the catcher, as he
+// would once it is caught. The answer is good until the next call.
+export function chaseAim(state, d, x, y, remain, top) {
+  OUT.x = x;
+  OUT.y = y;
+  const K = CHASE;
+  if (!K.on || !d.legs.room) return OUT;
+  const D = state.drop;
+  if (!D || D.run || D.rpo || D.option || D.shovel || state.rpoRun) return OUT;
+  const b = state.ball;
+  const px = b.target.x;
+  const py = b.target.y;
+  const deep = (py - state.los - K.from) / K.deep;
+  if (deep <= 0 || py > GOAL_OPP - 1 || !b.targetId || b.throwaway) return OUT;
+  const dx = px - d.x;
+  const dy = py - d.y;
+  const g = len(dx, dy);
+  if (g <= K.out) return OUT;
+  const r = state.byId[b.targetId];
+  if (!r) return OUT;
+  const rv = len(r.vx, r.vy);
+  let w = clamp(deep, 0, 1) * clamp((rv - K.stride) / K.strideOver, 0, 1);
+  if (w <= 0) return OUT;
+  const v = (d.vx * dx + d.vy * dy) / g;
+  const late = closeTime(d, g, v, top) - remain;
+  if (late <= 0) return OUT;
+  const short = Math.min(g, late * top * 0.9);
+  w *= clamp((short - K.out) / K.over, 0, 1);
+  if (w <= 0) return OUT;
+  // Where the catcher is going.
+  const turn = K.up * clamp((short - 2) / 8, 0, 1);
+  const up = clamp(rv, 3.5, 6.5);
+  const cx = r.vx * (1 - turn);
+  const cy = lerp(r.vy, Math.max(r.vy, up * 0.8), turn);
+  const eff = lerp(Math.max(3, v), top, 0.75);
+  // From about where he will be when it is caught.
+  const left = Math.max(0, g - eff * remain) / g;
+  let ti = meetIn(dx * left, dy * left, cx, cy, eff);
+  if (ti < 0 || ti > K.most) ti = K.most;
+  const ahead = ti * K.lead * w;
+  OUT.x = clamp(x + cx * ahead, 0.8, FIELD_W - 0.8);
+  OUT.y = Math.min(y + cy * ahead, GOAL_OPP + 1);
+  return OUT;
 }
