@@ -677,11 +677,13 @@ function stretch(D, m, want, S, H, lv) {
 function carryOn(D, m, i, from, lv) {
   const sg = i ? -1 : 1, inv = qi(lv);
   const go = qv(inv, norm(dirLocal(m.frame, D.exit || D.vel), [0, 0, -1]));
-  let to = D.one < 0 ? [sg * 0.45, 0.85, 0.4] : [sg * 0.62, 0.8, 0.12];
-  to = norm(mad(to, [go[0], 0, Math.max(-0.5, go[2])], 0.3));
-  to = armWay(to, sg, 0.6);
+  // Two hands part a little and go on up; one sweeps up and out.
+  const two = D.one < 0, out = two ? 0.12 : 0.38;
+  let to = two ? [sg * 0.18, 0.92, 0.36] : [sg * 0.62, 0.8, 0.12];
+  to = norm(mad(to, [go[0], 0, Math.max(-0.5, go[2])], two ? 0.2 : 0.3));
+  to = armWay(to, sg, 0.6, out);
   // Never still: a hand already there goes on out to the side.
-  return armWay(mad(to, [sg, 0, 0], 0.4 * smooth(0.85, 1, dot(to, from))), sg, 0.5);
+  return armWay(mad(to, [sg, 0, 0], (two ? 0.15 : 0.4) * smooth(0.85, 1, dot(to, from))), sg, 0.5, out);
 }
 
 // Lays the reach over the finished pose.
