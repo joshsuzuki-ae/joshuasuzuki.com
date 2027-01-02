@@ -325,6 +325,8 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0, lef
   return out;
 }
 
+const GLANCE = { glance: true };
+
 export function analyzeSnap(setup, opts = {}) {
   newKey();
   const variants = opts.variants ?? 5;
@@ -357,7 +359,7 @@ export function analyzeSnap(setup, opts = {}) {
     }
     if (trace && scan.t >= traceFrom) traceLead(trace, scan);
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind)) {
-      for (const s of readSnapshot(scan, wanted)) {
+      for (const s of readSnapshot(scan, wanted, GLANCE)) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
@@ -432,7 +434,7 @@ export function analyzeSnap(setup, opts = {}) {
     const beat = study(setup, rd.id, rd.idealT, variants, snapAt, 0, left);
     if (left && left.release !== undefined) lefts.set(rd.id, left);
     const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
-    const later = hitch && (hitch.value > beat.value || clearAnswer(beat, [hitch], false) === hitch);
+    const later = hitch && (hitch.value > beat.value ? clearAnswer(hitch, [beat]) === hitch : clearAnswer(beat, [hitch]) === hitch);
     const take = later ? hitch : beat;
     const leave = later ? beat : hitch;
     if (leave) rd.other = { t: later ? rd.idealT : rd.hitch.t, open: later ? rd.openAtIdeal : rd.hitch.open, ...leave, beat: later ? "rhythm" : "hitch" };
@@ -444,8 +446,7 @@ export function analyzeSnap(setup, opts = {}) {
   // setup.noPickOnRightRead: the answer is never a read that was picked in
   // any of its sampled throws (the game won't let the right read be picked,
   // so it mustn't be one that would be). The answer leads the list.
-  let best = setup.noPickOnRightRead ? reads.find((rd) => rd.int === 0) : reads[0];
-  if (best && best.touched) best = clearAnswer(best, setup.noPickOnRightRead ? reads.filter((rd) => rd.int === 0) : reads, true);
+  const best = setup.noPickOnRightRead ? reads.find((rd) => rd.int === 0) : reads[0];
   if (best) reads.unshift(...reads.splice(reads.indexOf(best), 1));
   // The answer is the best of several reads on a few throws each (and on a
   // Daily one none of whose throws was picked), so its own throws flatter it,
