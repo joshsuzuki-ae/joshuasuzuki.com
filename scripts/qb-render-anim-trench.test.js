@@ -89,7 +89,7 @@ test("shaping lowers the pads, keeps the feet and fades to nothing", () => {
 
 test("free linemen carry lower pads on their own spots, and let go after the whistle", () => {
   const on = core(), off = core(["loco"]), play = snap(), s = play.state;
-  let now = 0, n = 0, drop = 0, more = 0, worst = 0, last = new Map();
+  let now = 0, n = 0, drop = 0, more = 0, upright = 0, carried = 0, worst = 0, last = new Map();
   const frame = (cut = false) => ({ state: s, theme: env.theme, now, lead: 0, cut });
   for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
     play.tick(); if (s.phase !== "dead") play.tick();
@@ -105,13 +105,20 @@ test("free linemen carry lower pads on their own spots, and let go after the whi
       if (p.side === "D") assert.ok(s.phase !== "yac" && !s.carrier, `${m.id} chasing`);
       assert.equal(m.frame.x, m.it.x); assert.equal(m.frame.y, m.it.y);
       const o = was.get(m.id);
-      if (p.pos === "OL" && m.wL === 1 && o.wL === 1) { n++; drop += pads(o) - h; more += lean(m) - lean(o); }
+      if (p.pos === "OL" && m.wL === 1 && o.wL === 1) {
+        n++; drop += pads(o) - h; carried += lean(m);
+        // The layer leans him to a set angle, so it adds only what his
+        // stride lacks: a man standing in a crouch may have it already.
+        if (lean(o) < 0.45) { upright++; more += lean(m) - lean(o); }
+      }
     }
     if (i % 30 === 0) sane(on, d);
   }
   assert.ok(n > 20, `${n} lineman frames`);
   assert.ok(drop / n > 0.05, `pads ${drop / n} lower`);
-  assert.ok(more / n > 0.08, `lean ${more / n} more`);
+  assert.ok(upright > 20, `${upright} upright lineman frames`);
+  assert.ok(more / upright > 0.08, `lean ${more / upright} more`);
+  assert.ok(carried / n > 0.4, `lean ${carried / n}`);
   assert.ok(worst < 0.2, `pads jump ${worst}`);
   let d;
   for (let i = 0; i < 24; i++) { now += 2 * DT; d = on.update(frame()); }

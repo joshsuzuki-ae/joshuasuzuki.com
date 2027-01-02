@@ -82,8 +82,8 @@ test("today's art block and the overlay lay down the same shapes", () => {
   const { scene, turf, motion, engine, vision, field } = mods;
   const env = { clipDepth: turf.clipDepth, readColor: scene.readColor, eyeWedgeShown: scene.eyeWedgeShown, pocketClockShown: scene.pocketClockShown,
     seen: vision.seen, predictRoute: engine.predictRoute, aheadX: motion.aheadX, aheadY: motion.aheadY, FIELD_WIDTH: field.FIELD_WIDTH,
-    // Rings under drawn bodies are placed apart (drawnSpots); here both use the simulated spots.
-    qbBody: null, under: [0, 0], coneTurn: { sample: (k, t, a) => a } };
+    // Rings under drawn bodies, sway included, are placed apart (drawnSpots); here both use the simulated spots.
+    sway: { x: (p, x) => x, y: (p, y) => y }, qbBody: null, under: [0, 0], coneTurn: { sample: (k, t, a) => a } };
   const names = [...Object.keys(env), "art", "s", "view", "frame", "atm", "vis", "lead", "figScale", "presnap", "aids", "flowing", "cut"];
   const run = new Function(...names, theirs());
   let total = 0;

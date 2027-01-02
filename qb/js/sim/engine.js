@@ -4603,14 +4603,16 @@ function presnapStep(state, dt) {
       if (m.clear) layClear(p, m, dt);
       const wp = m.path[m.idx];
       const last = m.idx === m.path.length - 1;
-      const dEnd = hypot(wp.x - p.x, wp.y - p.y);
-      const pSp = speedOf(p);
+      // Going round a teammate he keeps facing the way the motion runs.
+      const way = m.clear || p;
+      const dEnd = hypot(wp.x - way.x, wp.y - way.y);
+      const pSp = speedOf(way);
       const pArriving = last && dEnd < 0.95 && pSp < 3.8;
       let pWant;
       if (pArriving) pWant = Math.PI / 2;
       else if (pSp > 0.6) {
-        pWant = atan2(p.vy, p.vx);
-        if (m.type !== "orbit" && p.vy < 0 && Math.abs(pWant + Math.PI / 2) < 0.85) {
+        pWant = atan2(way.vy, way.vx);
+        if (m.type !== "orbit" && way.vy < 0 && Math.abs(pWant + Math.PI / 2) < 0.85) {
           pWant = m.dir >= 0 ? -Math.PI / 2 + 0.85 : -Math.PI / 2 - 0.85;
         }
       } else if (m.type === "return" && m.idx >= 1) pWant = Math.PI / 2;

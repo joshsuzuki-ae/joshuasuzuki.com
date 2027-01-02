@@ -245,6 +245,34 @@ test("a defender held off the ball by the receiver's body can still pick it", ()
   for (const kind of ["int", "pbu", "complete"]) assert.equal(share(B.roomOut + 0.05, odds, kind), share(B.roomOut + 0.05, null, kind), kind);
 });
 
+test("a deep ball gets a smaller allowance for picks than a short one", () => {
+  const B = CATCH_BODY;
+  const s = contest();
+  const M = s.ball.meet;
+  const r = s.byId[M.rec];
+  const d = s.byId[M.def];
+  assert.equal(catchOdds(15, s).room, B.room[1]);
+  assert.equal(catchOdds(30, s).room, B.room[2]);
+  assert.ok(B.room[2] > 0 && B.room[2] <= B.room[0] / 2, "a little, and well under the short one");
+  const P = { x: FIELD_WIDTH / 2, y: s.los + 30 };
+  const ball = { ...s.ball, from: { x: P.x, y: s.los - 5 }, target: P, aim: { ...P }, short: null, guess: 0, releaseDef: null, T: 2 };
+  const at = (p, dx, dy) => ({ ...p, x: P.x + dx, y: P.y + dy, vx: 0, vy: 0, facing: -Math.PI / 2, rush: null });
+  // The receiver a yard off it, the defender between him and the passer.
+  const v = { ...s, ball, receivers: [at(r, 0, 1)], defense: [at(d, 0, -0.5)] };
+  const picks = (room) => {
+    let n = 0;
+    for (let i = 0; i < 1000; i++) {
+      const next = () => (i + 0.5) / 1000;
+      if (resolveCatch(v, { next, chance: (q) => next() < q }, { ...catchOdds(30, s), room }).kind === "int") n++;
+    }
+    return n / 1000;
+  };
+  const none = picks(0);
+  const now = picks(catchOdds(30, s).room);
+  assert.ok(now > none, "some picks won back");
+  assert.ok(now - none <= 0.015, `only a point or so (${now - none})`);
+});
+
 test("on an RPO a defender sitting on the route picks a little more, and only there", () => {
   const B = CATCH_BODY;
   const rpo = (i, concept = "rpoSlants") => {

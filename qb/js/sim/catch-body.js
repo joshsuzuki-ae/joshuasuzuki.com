@@ -60,7 +60,9 @@ export const CATCH_BODY = {
   // keep him about that far off a ball the receiver is on, where the odds
   // were fitted to men standing in it. All of it inside `roomFull` yards
   // off the ball, none past `roomOut`, so only the tightest throws gain.
-  room: [0.2, 0.15, 0.1],
+  // Deep balls need the least: there picks keep to the tightest contests
+  // (`CATCH.deepPickAt`), and bodies cost fewer of them.
+  room: [0.2, 0.15, 0.05],
   roomFull: 0.6,
   roomOut: 0.9,
   // Yards more of that on an RPO, where men who sit on a quick route used
