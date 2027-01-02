@@ -7,6 +7,8 @@ import { clamp, smooth, length, sub, mix, along, unit, turn, cross, square, pose
 import { flightPose } from "../../../football/spiral.js";
 import { restHeight } from "../../../football/loose.js";
 import { LENGTH, UP, hasArc, arcOf, seedFor, styleFor, game } from "../../../football/stage.js";
+import { heldLength, broadcastBall } from "../../../football/ball-size.js";
+import { outsideFlight, eyesFlight, catchOver, eyesLoose } from "../../../football/ball-size-ease.js";
 import { isSolid } from "../../solid-read.js";
 import { looseTouch, looseRun, lateOf, waitOf, keepsTime, timedPath, shownAt, lagOf } from "../../../../js/gameday/solid-loose.js";
 import { DEFLECT, deflects, laneTouch, touchAhead, drawnZ, throwVel, hitReach, meeting, strikes } from "./read.js";
@@ -48,6 +50,7 @@ export function deflectCatch(inner) {
   };
   W.size = (c, shot, F, over, at) => {
     const size = inner.size(c, shot, F, over, at), A = shot.lane;
+    if (!shot.old) return laneSize(c, shot, F, at, size);
     if (!A || !A.D) return size;
     // Down toward held size where a hand meets it.
     const h = c.info.get(A.id), held = h && h.ballSize ? h.ballSize : size;
@@ -71,13 +74,13 @@ export function deflectCatch(inner) {
     const take = { over: 0.22, wait: 0.05 + clamp(-late, 0, 0.15), keep: 1 };
     if (L && late < -0.002 && late > -0.15) {
       // Taken a moment before it is drawn there: on along its line.
-      coming = { L, meet, t: L.since, who: c.who, fix: sub(last.at, L.path(L.since)), end: L.path(meet) };
+      coming = { L, meet, t: L.since, who: c.who, fix: sub(last.at, L.path(L.since)), end: L.path(meet), old: shot.old };
       return { take, entry: null };
     }
     const ago = clamp(late, 0, dt);
     const from = L && late >= -0.002 && meet >= L.since - 0.02 ? L.path(meet) : last.at;
     const gap = length(sub(from, along(out.at, hv, -ago)));
-    return { take, entry: { over: clamp(0.06 + gap * 0.15, 0.06, 0.2), sizeOver: 0.25, vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
+    return { take, entry: { over: clamp(0.06 + gap * 0.15, 0.06, 0.2), sizeOver: sizeOver(shot && shot.old, last.size, out.size), vel: sub(last.vel || [0, 0, 0], hv), give: 0.05 * c.scale, place: gap < 3.5, hv, from, ago } };
   };
   W.after = (c, h) => {
     inner.after(c, h);
@@ -95,10 +98,34 @@ export function deflectCatch(inner) {
     }
     coming = null;
     const gap = length(sub(c.last.at, h.out.at));
-    h.entry = { again: true, over: clamp(0.05 + gap * 0.1, 0.05, 0.15), sizeOver: 0.25, vel: sub(L.vel || [0, 0, 0], h.hv), give: 0.05 * c.scale, place: gap < 3.5 };
+    h.entry = { again: true, over: clamp(0.05 + gap * 0.1, 0.05, 0.15), sizeOver: sizeOver(A.old, c.last.size, h.out.size), vel: sub(L.vel || [0, 0, 0], h.hv), give: 0.05 * c.scale, place: gap < 3.5 };
   };
   return W;
 }
+
+// A true-size ball met in the lane is sized as if its flight ended there.
+// The meeting is often known late, so the change comes in at a gentle pace
+// (log size a second) and the hands or the fall take up what is left.
+const PACE = 1.2;
+function laneSize(c, shot, F, at, size) {
+  const A = shot.lane, was = shot.laneSize || 0;
+  let want = 0;
+  if (A && A.D && !A.gone && F.since < A.show + 0.1) {
+    const span = Math.max(0.05, A.show - shot.lag), tt = Math.min(F.tt, span);
+    const G = { ...F, tt, span, left: span - tt, end: A.D.at }, s1 = heldLength(c.scale, c.scale);
+    // (What that finds for this shorter flight stays out of the whole one.)
+    const there = (shot.inside && c.eyesId !== null ? eyesFlight : outsideFlight)(c, Object.create(shot), G, at, s1, 1);
+    want = Math.min(0, Math.log(there / size));
+  }
+  // Never faster, all told, than the flight's own curve or that pace.
+  const own = shot.laneWas ? Math.log(size / shot.laneWas) : 0, most = PACE * c.dt;
+  shot.laneWas = size;
+  shot.laneSize = c.fresh ? want : was + clamp(want - was, Math.min(0, -most - own), Math.max(0, most - own));
+  return size * Math.exp(shot.laneSize);
+}
+
+// Seconds a ball taken in the lane takes to come to held size.
+const sizeOver = (old, from, to) => (old ? 0.25 : catchOver(from, to, 0.3));
 
 const share = (A, tt) => (tt <= A.show ? smooth((tt - A.from) / Math.max(1e-3, A.show - A.from)) : 1 - smooth((tt - A.show) / PAST));
 const M0 = {}, B0 = {};
@@ -316,7 +343,8 @@ export function deflectLoose(inner) {
       const from = live && late >= 0 ? last.pose : flightPose(st, arc.vel(hit), Math.max(0, hit - lag), src.T - lag, phase);
       const lands = Math.max(0.05, run.segs[0].dur);
       fall = { key, run, late, p0, gap: null, size, s0: live ? last.size : size, lands, tumble: tumbleOf(run, endToward(from, arc.vel(hit))), q: {}, live, L, show, arc, st, lag, phase, hit, way: null };
-      fall.ease = live && last.size < size ? 0.7 : 0.3;
+      fall.eased = mine && mine.old !== undefined ? !mine.old : !broadcastBall(ballK, scale);
+      fall.ease = fall.eased || (live && last.size < size) ? 0.7 : 0.3;
       if (live && late < 0) {
         // Met right in front of the passer: the rest of the way there.
         const t0 = L ? L.since : show + sinceOf(c, k, late) + late - c.dt;
@@ -350,7 +378,7 @@ export function deflectLoose(inner) {
     }
     const at = runAt(fall, u, [0, 0, 0]), q = fall.q, v = Math.max(0, 1 - u / fall.lands);
     if (fall.swerve) swerve(fall.swerve, fall.from, at, u);
-    let size = c.readable(fall.size, at, eyesId !== null);
+    let size = c.readable(fall.eased && eyesId !== null ? eyesLoose(scale, c.away(at)) : fall.size, at, eyesId !== null);
     if (fall.live) size = fall.s0 + (size - fall.s0) * smooth(u / fall.ease);
     const pose = fall.tumble(q, u);
     at[2] = Math.max(at[2], restHeight(pose.nose, size));

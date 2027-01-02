@@ -8,6 +8,7 @@ import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth, keepsWorthFree } from "./read-ladder.js";
+import { trackCheck } from "./check-track.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OWN, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs, takeBody, showTop, keepLegs, oldLegs, oldSteer, oldMoveDir, oldBrake, lendLegs, returnLegs, closeTime } from "./players.js";
@@ -29,7 +30,7 @@ import { alignFront, narrow } from "./front.js";
 import { planMesh, meshStep, meshDone } from "./mesh.js";
 import { setBack, nameBack } from "./mesh.js";
 import { planRun, fitStep, dropFit } from "./run-block.js";
-import { lineKeeps, lineCaught, lineAfter, planQuick, keepApart } from "./line-engine.js";
+import { lineKeeps, lineCaught, lineAfter, lineDown, planQuick, keepApart } from "./line-engine.js";
 import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from "./line-late.js";
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { drillSpot } from "./route-free.js";
@@ -4492,6 +4493,7 @@ export function step(state, dt = DT) {
   if (state.solid) solidStep(state, dt, state.struggle ? "struggle" : "play");
   for (const p of state.offense) integrate(p, dt);
   for (const p of state.defense) integrate(p, dt);
+  if ((state.analysis || state.checkTrack) && state.phase === "live" && !state.throwQueue && !state.struggle && state.ball.state === "held") trackCheck(state, readSnapshot);
   // (Kept up each step, so the cue and a press read the same plan.)
   if (state.screen && state.screen.men && state.phase === "live" && !state.throwQueue && !state.qbRunner && state.ball.state === "held" && t > state.screen.rules.turnAt) state.screen.plan = latePlan(state, state.screen.rules.id);
   if (state.phase === "live" && t > 9 && !state.struggle) {
@@ -6211,6 +6213,7 @@ function yacStep(state, dt) {
   for (const d of chasers) {
     if (d.id === c.id) continue;
     if (d.down > 0) {
+      if (offenseBall && state.rpoRun && state.rpoRun.front) lineDown(state, d);
       if (body) downStep(state, d, dt);
       else d.down -= dt;
       continue;
