@@ -9,6 +9,7 @@ import { createRng } from "./rng.js";
 import { integrate, timeToCover } from "./players.js";
 import { startTackle, struggleStep, missed } from "./contact.js";
 import { TRACKS, along, carryOutStep } from "./mesh.js";
+import { heldPairs } from "./line-engine.js";
 import { fitRun, resumeFit, moveFit, endFit, shakeOff, release, foeOf, manOf, ease, runTo } from "./run-block.js";
 
 export const CARRY = {
@@ -484,8 +485,9 @@ export function createCarry(state, run) {
   if (!state.blocks) state.blocks = [];
   if (state.runFit) resumeFit(state);
   else {
+    const kept = state.rpoRun && state.rpoRun.line ? heldPairs(state) : null;
     for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
-    fitRun(state, runType, side);
+    fitRun(state, runType, side, kept);
     for (const r of state.offense) {
       if (r.breaks) for (const b of r.breaks) if (b.off == null && b.doneT > state.t) b.off = state.t;
       if (r.screenBlock) r.screenBlock.engaged = null;
