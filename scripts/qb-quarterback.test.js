@@ -174,7 +174,7 @@ test("from his own eyes the quarterback keeps his own carry", async () => {
 test("an oversized ball is drawn a little smaller in the quarterback's hands and grows once thrown", async () => {
   const w = await world();
   assert.ok(w.B.heldShare(1.7 * 1.14) < 0.72 && w.B.heldShare(1.7 * 1.14) * 1.7 > 1);
-  assert.equal(w.B.heldShare(1), 0.72, "a ball that is not oversized keeps its size");
+  assert.equal(w.B.heldShare(1), 1, "a ball that is not oversized keeps its true size");
   assert.equal(w.B.heldShare(1.9, true), 0.72, "a runner's ball keeps its size");
   const state = snapOf(w, { auto: false });
   const ball = w.B.createBall((o) => new w.three.MeshStandardMaterial(o));

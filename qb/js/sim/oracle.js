@@ -1,4 +1,4 @@
-import { newKey, watchSeed, studySnap, sameSack, scanOnly } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanSnap, scanStep, scanDone, scannedSack, scanOnly } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -180,8 +180,9 @@ function tellMoments(setup) {
 }
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
-function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
-  const s = freshSnap(setup, {}, snapAt, true, lag, tick);
+function sackTime(setup, snapAt, horizon, lag = 0, tick = 0, seen = null) {
+  const s = sackSnap(horizon, () => freshSnap(setup, {}, snapAt, true, lag, tick));
+  if (seen) seen.inMotion = jetSnapped(s);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
   return sameSack(s, horizon, () => {
     while (s.phase !== "dead" && !s.tackle && s.t < horizon) step(s);
@@ -332,7 +333,7 @@ export function analyzeSnap(setup, opts = {}) {
   // the first the game allows).
   const snapAt = opts.snapAt === undefined ? SNAP_AT_CLOCK : opts.snapAt;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = freshSnap(setup, {}, snapAt, true);
+  const scan = scanSnap(() => freshSnap(setup, {}, snapAt, true), opts.sackT === undefined, variants > 1 ? setup : null, snapAt, freshSnap);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -354,7 +355,7 @@ export function analyzeSnap(setup, opts = {}) {
   const trace = leadTrace(scan);
   const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
-    step(scan);
+    scanStep(scan);
     if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
@@ -371,9 +372,13 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
+  scanDone(scan);
+  // (The first of these snaps also answers snapsInMotion.)
+  const seen = { inMotion: null };
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
-    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
+    scannedSack(scan, horizon, sackT);
+    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon, 0, 0, at === null ? seen : null));
     // A press lands on any frame: the first chance and the early count a frame
     // or two either side too (a blitz can get home on one and not the next).
     for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
@@ -571,11 +576,11 @@ export function analyzeSnap(setup, opts = {}) {
   // Snapped the moment the game first allows, a man still in jet motion runs
   // the flat (engine.js snap): that snap has its own key, which the engine
   // takes when the ball is snapped that way (engine.js keyAtSnap).
-  if (!opts.inMotion && snapsInMotion(setup)) key.inMotion = analyzeSnap(setup, { ...opts, snapAt: null, inMotion: true, sackT });
+  if (!opts.inMotion && (seen.inMotion ?? snapsInMotion(setup))) key.inMotion = analyzeSnap(setup, { ...opts, snapAt: null, inMotion: true, sackT });
   return key;
 }
 
 function snapsInMotion(setup) {
-  const s = freshSnap(setup, {}, null, true);
-  return s.offense.some((p) => p.jetSnap);
+  return jetSnapped(freshSnap(setup, {}, null, true));
 }
+const jetSnapped = (s) => s.offense.some((p) => p.jetSnap);

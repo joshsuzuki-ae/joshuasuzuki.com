@@ -4,6 +4,8 @@ import { clamp, smooth, length, sub, mix, along, unit, angleAbout, angleBetween,
 import { seedOf, flightPose, rateAt } from "./spiral.js";
 import { looseRun, restHeight, isKnock, melt } from "./loose.js";
 import { GRAVITY, LENGTH, UP, FLAT, BOUNDS, TINTS, hasArc, arcOf, seedFor, styleFor, game } from "./stage.js";
+import { eyesLength, broadcastBall } from "./ball-size.js";
+import { eyesLoose } from "./ball-size-ease.js";
 
 const deadBall = (s, since) => game.deadBall(s, since), releaseLag = (b) => game.releaseLag(b), isFlip = (s) => game.isFlip(s);
 
@@ -34,10 +36,11 @@ export function createLoose() {
             if (arc.lift) start[2] += arc.lift.at(hit);
             const ref = deadBall({ ball: src, result: { why }, t: missT }, 6);
             const size = LENGTH * (eyesId !== null ? scale * 1.25 : ballK);
+            const eased = !broadcastBall(ballK, scale);
             const p0 = flightPose(st, v, Math.max(0, hit - lag), src.T - lag, phase);
             const knock = isKnock(why);
             const run = looseRun({ at: start, vel: v, why, from: p0, rate: rateAt(st, 1), size, seed: key ^ 0x51ed, g: GRAVITY, toward: [ref.x, ref.y], slack: knock ? 2 : 2.5, bounds: BOUNDS, hang: 0.9 });
-            fall = { key, run, st, arc, hit, lag, span: src.T - lag, phase, size, gap: null, knock, why, s0: size };
+            fall = { key, run, st, arc, hit, lag, span: src.T - lag, phase, size, gap: null, knock, why, s0: size, eased };
             if (last && !fresh && last.stage === "fly") {
               // Carry on from where it was drawn. Untouched, it keeps its
               // pace and its spin through the whistle.
@@ -47,7 +50,7 @@ export function createLoose() {
               if (length(gap) < 3) {
                 fall.gap = gap; fall.s0 = last.size; fall.t0 = t0;
                 // Growing back after a drop is spread out so it does not pulse.
-                fall.ease = knock && last.size < size ? 0.7 : 0.3;
+                fall.ease = eased ? 0.7 : knock && last.size < size ? 0.7 : 0.3;
                 if (!knock) {
                   const q = flightPose(st, arc.vel(hit + since), Math.max(0, hit - lag) + since, src.T - lag, phase);
                   const p = endToward(last.pose, q.nose), spin = (p === last.pose ? 1 : -1) * last.rate * dt;
@@ -64,7 +67,7 @@ export function createLoose() {
             pose = flightPose(fall.st, fall.arc.vel(fall.hit + since), Math.max(0, fall.hit - fall.lag) + since, fall.span, fall.phase);
             o.rate = rateAt(fall.st, 1);
           }
-          let size = readable(fall.size, at, eyesId !== null);
+          let size = readable(fall.eased && eyesId !== null ? eyesLoose(scale, c.away(at)) : fall.size, at, eyesId !== null);
           if (fall.gap) {
             at = along(at, melt(fall.gap, age, fall.knock ? 0.5 : 0.6), 1);
             size = fall.s0 + (size - fall.s0) * smooth(age / fall.ease);
@@ -117,7 +120,7 @@ export function createLoose() {
             const seen = last && !fresh;
             const from = seen ? last.at : eyesId !== null ? along(along(along(view.at, view.f, 0.55), view.u, -0.3), view.r, 0.25) : [b.x, b.y, Math.max(1.2, b.z || 0)];
             const k0 = clamp((1.25 - (b.z ?? 1.25)) / 1.11);
-            spike = { t0: (s.t || 0) - k0 * 0.16, from, pose: seen ? last.pose : poseOf([0, 0.3, -1], UP), s0: seen ? last.size : LENGTH * 0.6 * c.eyesBall, size: LENGTH * scale, to: [s.ballX + 0.3, qb.y + 0.92, 0.14], run: null };
+            spike = { t0: (s.t || 0) - k0 * 0.16, from, pose: seen ? last.pose : poseOf([0, 0.3, -1], UP), s0: seen ? last.size : eyesLength(1, c.eyesBall), size: LENGTH * scale, to: [s.ballX + 0.3, qb.y + 0.92, 0.14], run: null };
           }
           const k = clamp(((s.t || 0) + lead - spike.t0) / 0.16);
           const at = mix(spike.from, spike.to, k);
