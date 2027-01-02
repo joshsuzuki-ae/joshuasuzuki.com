@@ -96,6 +96,22 @@ export const ROOM = {
     aside: 0.35, // seconds a route runner there first steps aside
     hold: 5, // yards along his route he holds that line
   },
+  // The shovel's flip goes straight up the field just as the faking back
+  // crosses in front of the quarterback. He takes the mesh where he did, so
+  // the end being read stays in view, comes to it a little quicker and
+  // drives on across until the ball is by behind him. The flip and the man
+  // it goes to wait `wait` seconds for that.
+  flip: {
+    on: true,
+    wait: 0.1, // seconds later the flip leaves and its man starts
+    speed: 4.5, // yd/s the back arrives at
+    vary: 0.15, // yd/s either way
+    drive: 0.35, // seconds past the mesh he drives on across
+    push: 1.2, // yd/s more he drives for
+    up: 0.5, // share of his upfield heading he keeps while he does
+    acc: 9, // yd/s per second he drives with
+    sell: 1, // yards further he sells the run
+  },
   // A man snapped in jet motion on one of those under center: the
   // quarterback lets him cross behind him before going back to the mesh.
   jet: {

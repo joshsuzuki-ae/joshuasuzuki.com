@@ -26,6 +26,7 @@
 //               was pressed, or null), turn { at, done } (when his eyes go
 //               to a throw that waited for the ride), settle { t0, t1, dy },
 //               ran (when the box read him running a kept shovel), ... }.
+//               `back.drive`: until when a shovel's back drives on across.
 
 import { solidLanes, bendLane, fitDepth } from "./solid-scramble.js";
 import { clamp, lerp } from "./geom.js";
@@ -228,9 +229,11 @@ export function planRpo(state) {
   }
   if (fam === "shovel") {
     const S = RPO.shovel;
+    const wait = state.rpoRun.back && state.rpoRun.back.drive ? ROOM.flip.wait : 0;
+    if (wait) state.drop = { ...state.drop, shovel: r3(d.shovel + wait) };
     for (const r of state.receivers) {
       if (!r.route || r.route.key !== "shovel") continue;
-      r.route.delay = (r.route.delay || 0) + S.delay;
+      r.route.delay = (r.route.delay || 0) + S.delay + wait;
       state.rpoRun.flip = r.id;
       state.rpoRun.flipSide = -Math.sign(r.x - state.ballX) || 1;
       // Every flip leaves alike.
@@ -247,7 +250,7 @@ export function planRpo(state) {
       const roll = h.next();
       if (m.rush || m.pos !== "LB" || m.id === state.conflictId || !m.ai || !m.ai.assign || m.ai.assign.t !== "zone" || roll >= (state.rpoBite ? S.fitBit : S.fit)) continue;
       const off = narrow(m.x, state.ballX) - state.ballX;
-      m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: d.shovel + 0.4 };
+      m.ai.rpoFlow = { x: boxX(state, state.rpoRun.flipSide * S.fitX + off * 0.4), y: Math.min(m.y, state.los + S.fitY), until: state.drop.shovel + 0.4 };
     }
   }
   if (fam === "option" && ROOM.rpo.on && roomy(state)) leaveEnd(state);
@@ -375,7 +378,9 @@ function planBack(state, rb, g) {
   const hl = hypot(G.hx, G.hy);
   const hx = (side * G.hx) / hl;
   const hy = G.hy / hl;
-  let v = (kind === "under" ? RPO.speed.center : kind === "same" ? RPO.speed.same : RPO.speed[P.fam]) + g.range(-RPO.vary, RPO.vary);
+  // Flipped to a man coming from the run's side, the ball goes by behind him.
+  const F = reads && P.fam === "shovel" && ROOM.flip.on && roomy(state) && state.receivers.some((r) => r.route && r.route.key === "shovel" && (r.x - state.ballX) * side > 0) ? ROOM.flip : null;
+  let v = F ? F.speed + g.range(-F.vary, F.vary) : (kind === "under" ? RPO.speed.center : kind === "same" ? RPO.speed.same : RPO.speed[P.fam]) + g.range(-RPO.vary, RPO.vary);
   const chord = hypot(mx - rb.x, my - rb.y);
   // He bends round the quarterback onto his heading at the mesh.
   const sl = hypot(G.sx, G.sy);
@@ -410,16 +415,22 @@ function planBack(state, rb, g) {
     k = Math.max(1.2, (v * span) / L);
   }
   const hole = (RUN_TYPES[P.runType] || {}).gap ?? 1.5;
-  let ax = state.ballX + side * Math.min(hole, 4.5) - mx;
-  let ay = state.los - 1.2 - my;
+  // Where he has driven on to before he turns for the hole.
+  const on = F ? (v + F.push / 2) * F.drive : 0;
+  const ox = mx + hx * on;
+  const oy = my + hy * on;
+  const sell = F ? F.sell : RPO.sell;
+  let ax = state.ballX + side * Math.min(hole, 4.5) - ox;
+  let ay = state.los - 1.2 - oy;
   const al = hypot(ax, ay) || 1;
   const turn = G.turn ?? 0.6;
   ax = lerp(hx, ax / al, turn);
   ay = lerp(hy, ay / al, turn);
   const bl = hypot(ax, ay) || 1;
   P.rb = rb.id;
-  P.back = { kind, xs, ys, ls, L, t0: d.mesh - span, span, k, v, hx, hy, sx: mx + (ax / bl) * RPO.sell, sy: my + (ay / bl) * RPO.sell };
+  P.back = { kind, xs, ys, ls, L, t0: d.mesh - span, span, k, v, hx, hy, sx: ox + (ax / bl) * sell, sy: oy + (ay / bl) * sell };
   if (reads) P.back.reads = true;
+  if (F) P.back.drive = d.mesh + F.drive;
   if (rb.status === "blocking") P.back.kept = true;
   const shape = kind !== "under" ? "gun" : state.clock && state.clock.kind === "center" ? "center" : "pistol";
   state.mesh = {
@@ -497,6 +508,12 @@ export function rpoBackStep(state, r, dt) {
     return true;
   }
   if (state.optionKeep && !rpoSells(state, r)) return false;
+  if (B.drive && state.t < B.drive) {
+    const F = ROOM.flip;
+    const k = (B.v + F.push) / hypot(B.hx, B.hy * F.up);
+    ease(r, B.hx * k, B.hy * F.up * k, F.acc, dt);
+    return true;
+  }
   const left = hypot(B.sx - r.x, B.sy - r.y);
   if ((P.fam !== "option" || (state.optionKeep && fitted(state))) && (state.phase === "air" || (P.decided !== null && !(B.kept && r.block && r.block.rusherId))) && roomStep(state, r, B, left, dt)) return true;
   if (left < 0.3 || state.t > m.at + RPO.sellFor * 1.8) {
