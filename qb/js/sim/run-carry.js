@@ -4,7 +4,7 @@
 
 import { solidStep } from "./solid.js";
 import { liftFights, endFights } from "./line-fight.js";
-import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay } from "./carry-lanes.js";
+import { LANES, readFront, startWay, wayStep, wayAt, wayWent, wayPart, wayRoom, wayAfter, wayMove, endWay, lanesOn, inTheWay, takeOver, waitPace, anyTaker } from "./carry-lanes.js";
 import { endSolid } from "./solid.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, sin, cos, atan2 } from "./math.js";
@@ -582,6 +582,7 @@ export function createCarry(state, run) {
     // A man well short of the spot has to run him down: the quickest do.
     if (depth > 8 && ahead < -3) w += 2 + Math.max(0, 10.2 - q.attrs.speed) * 4;
     w += read(d);
+    if (lanesOn(state) && depth < 12) w += inTheWay(state, q, c.x, c.y) * LANES.traffic;
     if (d.meets) w += 2;
     else if (d.role === "spill") w += 1.5;
     return w + g.range(0, 0.5);
@@ -822,6 +823,18 @@ export function createCarry(state, run) {
     };
   };
   if (hunter) view.hunt = down ? runDown(0.6) : approach(meet, tEnd, from.x, from.y, g.range(CARRY.closing[0], CARRY.closing[1]), 0.6, true);
+  // His man is caught up in traffic: a nearer one comes instead.
+  const handOn = (q) => {
+    const o = takeOver(state, W, rb, q, meet, tEnd - clock);
+    if (!o) return q;
+    if (q.gathering != null) q.gathering = null;
+    shakeOff(state, o.id);
+    view.tackler = film.tackler = fit.tackler = W.tackler = o.id;
+    const d = dist(o, meet) || 1;
+    from = { x: (o.x - meet.x) / d, y: (o.y - meet.y) / d };
+    view.hunt = approach(meet, tEnd, from.x, from.y, CARRY.closing[1], 0.6, true);
+    return o;
+  };
   let missWay = 1; // +1 when the man who misses is on his left
   let moved = null;
   let beaten = null;
@@ -1056,7 +1069,8 @@ export function createCarry(state, run) {
     }
 
     // The carrier keeps to his timetable, gathering if his man is late.
-    const q = hunter ? state.byId[view.tackler] : null;
+    let q = hunter ? state.byId[view.tackler] : null;
+    if (W && q) q = handOn(q);
     let slowTo = easy;
     if (q && tEnd - clock < 1 && held < 1.5) {
       const can = Math.max(0, tEnd - clock) * 7.5 + 1.3;
@@ -1070,7 +1084,7 @@ export function createCarry(state, run) {
     if (was >= tEnd - 1e-6 && !td) {
       // Still nobody on him: he works on, slower and slower.
       held += dt;
-      pace = Math.max(0, Math.min(pace - 5 * dt, (R.P.len - creep) * 2.5));
+      pace = W && !R.back ? waitPace(W, pace, R.P.len - creep, dt) : Math.max(0, Math.min(pace - 5 * dt, (R.P.len - creep) * 2.5));
       creep += pace * dt;
     } else {
       const next = td ? sAt(clock) : Math.min(R.P.len, sAt(clock) + Math.max(0, was + dt * go - tEnd) * K.vMeet);
@@ -1123,7 +1137,10 @@ export function createCarry(state, run) {
     const gap = dist(q, rb);
     const over = clock >= tEnd - 1e-6;
     if ((over && gap < CARRY.reach) || (tEnd - clock < (yards <= 0 ? 0.25 : 0.1) && gap < (yards <= 0 ? 0.95 : 0.8))) tackle(q);
-    else if (over) {
+    else if (over && W && !R.back) {
+      const by = anyTaker(state, W, rb, q);
+      if (by) tackle(by);
+    } else if (over) {
       // Someone else is there first.
       let by = null;
       let bd = 1.2;
