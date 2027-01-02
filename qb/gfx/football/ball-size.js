@@ -24,3 +24,7 @@ export const heldLength = (ballK = 1, scale = 1) => TRUE_LENGTH * Math.max(scale
 
 // The same in the hands of the man whose eyes the view is from.
 export const eyesLength = (ballK = 1, eyesBall = EYES_BALL) => TRUE_LENGTH * ballK * eyesBall;
+
+// Whether the ball is asked for enlarged all the time, as QB1's live
+// broadcast view does. Its changes of size stay as they always were.
+export const broadcastBall = (ballK = 1, scale = 1) => ballK > 1.6 * scale;

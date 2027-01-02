@@ -6,6 +6,8 @@ import { ballHeightAt } from "../sim/ball.js";
 import { isFlip, deadBall, releaseLag, catchEased, catchBent, ballHolder } from "./motion.js";
 import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, flipped, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
 
+import { HELD } from "../../gfx/football/ball-size.js";
+
 // The football in the Gameday world. This file reads the play (where the
 // ball is, whose hands have it, how it was thrown) and hands that to the
 // self-contained football in gfx/football/, which owns its look, its
@@ -113,11 +115,16 @@ const FARTHEST = 2.5;
 const FOLLOW = 16;
 const FLIP = { ...SPIRALS.lob, spin: 2.2, drift: 0, lag: 0, cone: 0.08 };
 const UP = [0, 0, 1];
-// The share of its flying size a held ball is drawn at from outside. An
-// oversized ball comes down nearer the size of the quarterback's hands.
-export function heldShare(scale, carried = false) {
+// The share of its flying size an oversized ball is drawn at in the hands,
+// nearer the size of the quarterback's hands.
+function cutShare(scale, carried) {
   if (carried) return 0.72;
   return 0.72 - 0.07 * clamp((scale - 1.2) / 0.5, 0, 1);
+}
+// The share of its flying size a held ball is drawn at from outside: never
+// below its true size beside the players.
+export function heldShare(scale, carried = false) {
+  return Math.max(cutShare(scale, carried), HELD / scale);
 }
 
 // `path` moved over by `by` [x, y] as it reaches its end.
@@ -348,7 +355,7 @@ export function createBall(material) {
           } else if (!shot || shot.id !== b.releaseT) {
             const arc = arcOf(b);
             const seen = !fresh && last.state === "held" && since < lag + 0.1;
-            shot = { id: b.releaseT, arc, lag, style: flip ? FLIP : SPIRALS[b.type] || SPIRALS.bullet, from: seen ? last.pose : null, t0: seen ? since : 0, phase: 0, path: null, s0: seen ? last.size : LENGTH * scale * heldK, grip: since - dt, gripAt: seen ? last.at : null };
+            shot = { id: b.releaseT, arc, lag, style: flip ? FLIP : SPIRALS[b.type] || SPIRALS.bullet, from: seen ? last.pose : null, t0: seen ? since : 0, phase: 0, path: null, s0: seen ? last.size : !inEyes && heldK > cutShare(scale, false) ? LENGTH * HELD : LENGTH * scale * heldK, grip: since - dt, gripAt: seen ? last.at : null };
             shot.seen = seen;
             if (seen) {
               const n = unit(arc.vel(0));
@@ -402,8 +409,9 @@ export function createBall(material) {
             if (!shot.wind || shot.hold) entry = { over: Math.min(TURN, 0.6 * span), place: lag <= 0 };
           }
           const s0 = shot.s0;
-          // (An oversized ball starts smaller and takes longer over it.)
-          const more = fromEyes ? 1 : (1 - heldK) / 0.28;
+          // (An oversized ball starts smaller and takes longer over it. A
+          // true-size one follows the size the game asks for as it flies.)
+          const more = fromEyes ? 1 : (1 - cutShare(scale, false)) / 0.28;
           size = path ? s0 + (LENGTH * scale - s0) * ease(t / Math.min(GROW, 0.6 * span * more)) : s0;
           if ((eyesThrow || shot.hold) && hand && !flip && heldSize > 0) {
             // Near true size leaving his hand, growing as it gets away from him.

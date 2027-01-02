@@ -5,7 +5,7 @@ import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, carry,
 import { createAim, glide } from "./handling.js";
 import { HIDDEN_SNAP, STAGED_SNAP, layOut, snapAt, inView, fromView } from "./snap-eyes.js";
 import { UP, SET, gapOf, midOf } from "./stage.js";
-import { heldLength } from "./ball-size.js";
+import { heldLength, broadcastBall } from "./ball-size.js";
 
 // Seconds after the hidden snap has gone in which a body coming back
 // with its hands in view still brings the ball up into them.
@@ -157,7 +157,7 @@ export function createCenterSnap() {
         const pose = blendPose(snap.pose, snap.flip ? flipped(want) : want, smooth((k - 0.2) / 0.75));
         const vel = velOn(path, k, T);
         o.vel = snap.sv && k > 0.5 ? along(vel, snap.sv, k) : vel;
-        return { stage: "snap", out: { at: path(k), pose, size: snap.size * Math.pow(held / snap.size, smooth(k / 0.8)) } };
+        return { stage: "snap", out: { at: path(k), pose, size: snap.size * Math.pow(held / snap.size, broadcastBall(c.ballK, c.scale) ? smooth(k / 0.8) : 0.5 * k + 0.5 * smooth(k)) } };
       }
       const to = along(anchor, aim.step(sub(target, anchor), k, dt, true), 1);
       const at = centerPoint(snap.from, to, k);

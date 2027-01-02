@@ -14,20 +14,20 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 let M;
 async function mods() {
   if (M) return M;
-  const [f, h, B, E, game] = await Promise.all(["gfx/football/flight.js", "gfx/football/handling.js", "gfx/anim/ball.js", "gfx/football/snap-eyes.js", "js/gameday/ball.js"].map(load));
-  return (M = { f, h, B, E, game });
+  const [f, h, B, E, game, Z] = await Promise.all(["gfx/football/flight.js", "gfx/football/handling.js", "gfx/anim/ball.js", "gfx/football/snap-eyes.js", "js/gameday/ball.js", "gfx/football/ball-size.js"].map(load));
+  return (M = { f, h, B, E, game, Z });
 }
 
 function rig({ eyes = true, hide = true, yaw = 0, pitch = -0.15, fov = 78, layer = null, scale = 1, ballScale = 1, staged = false } = {}) {
   const { f, h, B } = M;
   const qb = { id: "o_QB", side: "O", x: 26, y: 29.1, vx: 0, vy: 0, facing: Math.PI / 2 };
   const s = { phase: "presnap", t: 0, los: 30, ballX: 26, formation: "iPro", qb, offense: [qb], defense: [], byId: { o_QB: qb }, ball: { state: "held", x: 26, y: 30, z: 0.1 }, carrier: null, result: null, throwInfo: null };
-  const motion = B.createBallMotion({ eyesBall: 0.78 });
+  const motion = B.createBallMotion();
   const half = Math.tan((fov * Math.PI) / 360);
   const at = eyes ? [26, 28.15, 1.72] : [20, 27, 2];
   const fwd = eyes ? [-Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)] : f.unit(f.sub([26, 29.5, 1], at));
   const view = { at, ...h.viewFrame(fwd), half, perYard: 720 / (2 * half), pxH: 720 };
-  const size = eyes ? 0.31 * 0.6 * 0.78 : 0.31 * ballScale * 0.72;
+  const size = eyes ? M.Z.eyesLength() : M.Z.heldLength(ballScale, scale);
   const R = { s, qb, view, size, hide, cut: true, tape: null };
   R.hand = () => (eyes ? [26.1, 28.7, 1.35] : [qb.x + 0.1, qb.y + 0.1, 0.8 * scale]);
   R.step = (dt = DT, o = {}) => {

@@ -1,0 +1,155 @@
+// How the football's drawn size moves between the hands and the air.
+// Close up it stays one object of one size. Only a ball that looks small
+// in the picture grows in flight, and slowly enough to go unnoticed.
+// Every size comes in from the caller; none is assumed here.
+import { clamp, smooth } from "./flight.js";
+import { TRUE_LENGTH, heldLength } from "./ball-size.js";
+
+// From `a` to `b` at an even rate of growth.
+export const between = (a, b, k) => (k <= 0 ? a : k >= 1 ? b : a * Math.pow(b / a, k));
+// An ease that spends most of its time at a steady pace.
+const even = (t) => { const u = clamp(t); return 0.4 * u + 0.6 * u * u * (3 - 2 * u); };
+
+// ------------------------------------------------------------------- snap
+
+// Size of a long snap coming at the eye, `k` (0..1) of the way from the
+// center to the hands. The change is spread evenly over the whole flight,
+// so on screen the ball grows steadily all the way in.
+export function snapSize(from, held, k) {
+  const u = clamp(k);
+  return between(from, held, even(u));
+}
+
+// ---------------------------------------------------------------- handoff
+
+// Seconds over which a ball passed from hand to hand takes up the size
+// its new holder has for it.
+export function passOver(from, to, least) {
+  const by = Math.abs(Math.log(to / from));
+  return by < 1e-3 ? least : Math.max(least, clamp(0.25 + 1.6 * by, 0.35, 0.7));
+}
+// The same for a caught ball, which the hands close on sooner.
+export const catchOver = (from, to, least) => Math.max(least, Math.min(0.45, 0.25 + 0.6 * Math.abs(Math.log(to / from))));
+
+// ----------------------------------------------------------------- flight
+
+// What First Person asks for at the top of a flight (flightScale in
+// fp/js/view.js), and its ramp `since` seconds into a throw of `T`.
+const ASKED = 1.5;
+function askedAt(since, T) {
+  const ramp = Math.min(0.25, T / 3);
+  return 1 + (ASKED - 1) * smooth(since / ramp) * smooth((T - since) / ramp);
+}
+
+// The most this throw asks to be enlarged by. A caller that ramps its
+// request up and down is read for the top of that ramp. Until the ramp
+// has risen far enough to tell, it is taken for First Person's.
+function peakOf(c, shot, since) {
+  if (shot.peak !== undefined) return shot.peak;
+  const k = c.ballK / c.scale, want = askedAt(since, c.b.T);
+  if (Math.abs(k - want) > 0.03) return (shot.peak = Math.max(1, k));
+  if (want > 1.04) return (shot.peak = ASKED);
+  return ASKED;
+}
+
+const reachOf = (shot) => {
+  if (shot.reach === undefined) { const a = shot.arc.at(0), b = shot.arc.at(shot.arc.T); shot.reach = Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  return shot.reach;
+};
+
+// A short throw gets little or none of the help.
+const longEnough = (span, far) => smooth((span - 0.3) / 0.35) * smooth((far - 6) / 8);
+
+// Share of the picture's height a ball `size` long fills `away` yards off.
+const shareOf = (view, size, away) => (view.perYard > 0 && view.pxH > 0 ? (size * view.perYard) / Math.max(away, 0.5) / view.pxH : 1);
+
+// How much a flying ball seen from outside is helped, 0..1, by how large
+// its true size looks. Below FAR of the picture's height it gets all the
+// help; above NEAR none.
+const FAR = 0.02, NEAR = 0.06;
+export const helpFor = (share) => 1 - smooth((share - FAR) / (NEAR - FAR));
+
+// Seconds a thrown ball keeps its held size out of the hand, the pace at
+// which it grows and shrinks (log size a second), and the longest either
+// takes.
+const CLEAR = 0.04, PACE = 1.1, LONGEST = 0.5;
+
+// Log growth of a ball `t` seconds into a flight of `span` that would
+// like to grow by `by` and give `back` (0..1) of that up again before it
+// arrives. A flight too short for all of it gets what fits at that pace.
+export function flightGrowth(t, span, by, back = 1) {
+  const room = span - CLEAR;
+  if (room <= 0 || by <= 1e-6) return 0;
+  const both = 1 + back, most = (PACE * room) / both, g = Math.min(by, most);
+  const up = Math.min(Math.max(0.3, g / PACE), LONGEST, room / both), down = Math.min(Math.max(0.3 * back, (g * back) / PACE), LONGEST, room - up);
+  const rise = even((t - CLEAR) / up), fall = down > 1e-4 ? even((span - t) / down) : 1;
+  return g * rise * (1 - back * (1 - fall));
+}
+
+// Drawn length in flight seen from outside. `s1`: its size in the hands
+// that wait for it. `taken`: 0..1, whether anyone is there to take it.
+export function outsideFlight(c, shot, F, at, s1, taken) {
+  const { scale, view, away, readable } = c, { since, tt, span, flip, end } = F;
+  const base = between(shot.s0, s1, even(tt / span)), peak = peakOf(c, shot, since);
+  if (flip) return base;
+  const long = longEnough(span, reachOf(shot) / scale);
+  if (long <= 0) return base;
+  const d = away(at), truth = heldLength(scale, scale), share = shareOf(view, truth, d);
+  const help = helpFor(share);
+  if (help <= 0) return base;
+  // Far off, even a ball asked for at true size gets some help.
+  const ask = Math.max(peak, 1.3);
+  const top = readable(Math.max(base, truth * (1 + (ask - 1) * help)), at, false);
+  const by = Math.log(Math.max(1, top / base)) * long;
+  // Seen small where it arrives, it keeps some of its help into the hands.
+  const keep = 0.5 * (1 - smooth((shareOf(view, truth, away(end)) - 0.012) / 0.012));
+  return base * Math.exp(flightGrowth(tt, span, by, taken * (1 - keep)));
+}
+
+// Yards from the eye at which a thrown ball starts to grow, and how fast
+// it grows with distance after that: at 0.4 it shrinks on screen at three
+// fifths of the true rate.
+const LEAVE = 1.5, RATE = 0.4;
+// And the fastest it grows in time, in log size a second.
+const EYES_PACE = 1.7;
+
+// Log growth allowed `away` yards from the eye, easing in.
+function recede(away) {
+  const x = RATE * Math.log(Math.max(away, LEAVE) / LEAVE), e = 0.08;
+  return x < 2 * e ? (x * x) / (4 * e) : x - e;
+}
+// The lesser of two growths, rounded where they meet.
+function lesser(a, b, k = 0.1) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.max(0, Math.min(a, b) - h * h * k * 0.25);
+}
+
+// Drawn length in flight of a ball thrown from the viewer's own hand.
+export function eyesFlight(c, shot, F, at, s1, taken) {
+  const { scale, away, readable } = c, { since, tt, span, left, flip, end } = F;
+  // On a very short throw part of the change is left for the catch.
+  const base = between(shot.s0, s1, even(tt / Math.max(span, 0.4))), peak = Math.max(ASKED, peakOf(c, shot, since));
+  if (flip) return base;
+  const long = longEnough(span, reachOf(shot) / scale);
+  if (long <= 0) return base;
+  const d = away(at), full = TRUE_LENGTH * scale * peak;
+  const by = Math.log(Math.max(1, full / base)) * long;
+  // Past that it grows only as far as staying readable asks.
+  const more = Math.log(readable(full, at, true) / full) * long;
+  // Counted from when it passed LEAVE, worked out from the path so that a
+  // throw joined partway agrees.
+  if (shot.left0 === undefined) {
+    shot.left0 = Math.min(span, 0.6);
+    for (let i = 0; i <= 24; i++) { const t = (Math.min(span, 0.6) * i) / 24; if (away(F.base(F.since - F.t + t)) / scale > LEAVE) { shot.left0 = t; break; } }
+  }
+  const most = EYES_PACE * (tt - shot.left0);
+  const g = lesser(lesser(recede(d / scale), most), by) + more * even(tt / 0.4);
+  // Far off it stays readable; the catch takes up the rest.
+  const keep = 0.75 * clamp((away(end) / scale - 5) / 15);
+  const back = taken * (1 - keep);
+  return base * Math.exp(g * (1 - back * (1 - even(left / Math.min(0.4, span * 0.5)))));
+}
+
+// Drawn length of a missed ball seen from the eye: true size close by,
+// a little larger far off.
+export const eyesLoose = (scale, away) => TRUE_LENGTH * scale * (1 + 0.25 * smooth((away / scale - 4) / 10));

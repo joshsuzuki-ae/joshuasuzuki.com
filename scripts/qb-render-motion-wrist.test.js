@@ -21,7 +21,7 @@ test.before(async () => {
   const files = {
     core: "gfx/anim/core.js", cap: "js/gameday/captured.js", gltf: "gfx/anim/gltf.js", themes: "js/render/teams.js",
     lib: "gfx/anim/locomotion/library.js", plays: "../scripts/gfx-preview/plays.js",
-    Sk: "gfx/anim/skeleton.js", V: "gfx/anim/vec.js",
+    Sk: "gfx/anim/skeleton.js", V: "gfx/anim/vec.js", Z: "gfx/football/ball-size.js",
     body: "gfx/anim/layers/stance/body.js", roles: "gfx/anim/layers/stance/roles.js", getoff: "gfx/anim/layers/stance/getoff.js",
     poser: "gfx/anim/layers/react/poser.js", moves: "gfx/anim/layers/react/moves.js", cast: "gfx/anim/layers/react/cast.js",
   };
@@ -79,7 +79,7 @@ function reacted(name, u, t, ball = false) {
   B.w = 1; B.stand = 1;
   if (ball) B.freeArm[1] = 0;
   poser.poseBody(B, S, sk, pose, fk, F, 0, true);
-  if (ball) { poser.ballHand.a[0].set(S.a[0]); poser.carryBall(B, sk, pose, fk, F, 0, 1, 0.22, true); }
+  if (ball) { poser.ballHand.a[0].set(S.a[0]); poser.carryBall(B, sk, pose, fk, F, 0, 1, M.Z.heldLength(), true); }
   return { pose, fk, S };
 }
 let base = null;

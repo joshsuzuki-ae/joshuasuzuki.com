@@ -1,6 +1,8 @@
 // Handing the ball off and shovelling it on. `c` is described in stage.js.
 import { clamp } from "./flight.js";
 import { gapOf } from "./stage.js";
+import { broadcastBall } from "./ball-size.js";
+import { passOver } from "./ball-size-ease.js";
 
 export function createExchange() {
   return {
@@ -15,7 +17,11 @@ export function createExchange() {
 
     // Every held frame, before it is settled.
     // h: { stage, out, entry, taking, hv, changed }. May adjust them or c.o.
-    held(c, h) { if (c.seenGrip && c.seenGrip.pass) c.seenGrip.pass(c, h); },
+    held(c, h) {
+      if (c.seenGrip && c.seenGrip.pass) c.seenGrip.pass(c, h);
+      // Out of his own hands into another's, any change of size is spread out.
+      if (h.changed && h.entry && c.last && c.last.inEyes !== c.inEyes && c.last.stage.startsWith("hold") && !broadcastBall(c.ballK, c.scale)) h.entry = { ...h.entry, sizeOver: passOver(c.last.size, h.out.size, h.entry.over) };
+    },
 
     // A shovel pass (isFlip). Same calls as hands.js. begin() returns true
     // when it has done hands.begin()'s work; release() returns undefined

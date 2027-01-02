@@ -4,7 +4,8 @@
 import { clamp, smooth, sub, mix, along } from "./flight.js";
 import { growShare, eyesSize, reachBend, contestShare, bendShare } from "./handling.js";
 import { LENGTH, gapOf, midOf } from "./stage.js";
-import { heldLength } from "./ball-size.js";
+import { heldLength, broadcastBall } from "./ball-size.js";
+import { outsideFlight, eyesFlight, catchOver } from "./ball-size-ease.js";
 
 export function createCatch() {
   return {
@@ -61,8 +62,14 @@ export function createCatch() {
     size(c, shot, F, over, at) {
       const { d, qb, scale, ballK, full, view, dt, away, readable } = c;
       const { tt, span, left, eyesThrow, tid, thrownAway, rh, end } = F;
-      const s1 = rh && rh.ballSize ? rh.ballSize : heldLength(eyesThrow ? scale : ballK, scale);
-      if (left < over + 0.1) {
+      if (shot.old === undefined) shot.old = broadcastBall(ballK, scale);
+      // From the eye it stays sized that way however far the camera follows.
+      if (shot.inside === undefined) shot.inside = eyesThrow;
+      const inside = !shot.old && shot.inside && c.eyesId !== null;
+      let s1 = rh && rh.ballSize ? rh.ballSize : heldLength(eyesThrow ? scale : ballK, scale);
+      // The hands waiting for it were sized while it was enlarged in flight.
+      if (!shot.old && tid !== c.eyesId) s1 = Math.min(s1, heldLength(scale, scale));
+      if (left < (shot.old ? over + 0.1 : Math.max(over + 0.1, 0.7))) {
         let near = 9;
         for (const it of d.list) {
           if (it.p === qb || !Number.isFinite(it.x)) continue;
@@ -70,9 +77,11 @@ export function createCatch() {
           near = Math.min(near, Math.hypot(it.x + w[0] * left - end[0], it.y + w[1] * left - end[1]));
         }
         const want = tid && !thrownAway ? 1 - smooth((near / scale - 1.6) / 0.8) : 0;
-        shot.taken = shot.taken === undefined ? want : shot.taken + (want - shot.taken) * (1 - Math.exp(-dt * 20));
+        if (!shot.old && shot.taken === undefined && !c.fresh && left < span - 0.05) shot.taken = 1;
+        shot.taken = shot.taken === undefined ? want : shot.taken + (want - shot.taken) * (1 - Math.exp(-dt * (shot.old ? 20 : 8)));
       }
       const taken = shot.taken === undefined ? 1 : shot.taken;
+      if (!shot.old) return inside ? eyesFlight(c, shot, F, at, s1, taken) : outsideFlight(c, shot, F, at, s1, taken);
       if (eyesThrow) {
         const top = Math.max(shot.s0, LENGTH * Math.max(ballK, 1.5 * scale));
         const d0 = away(at);
@@ -106,6 +115,7 @@ export function createCatch() {
       const met = shot && shot.end && shot.left <= dt + 0.02 && gapOf(last.at, shot.end) < 1.5;
       const from = met ? shot.end : last.at, gap = gapOf(from, out.at);
       const entry = { over: clamp(0.1 + gap * 0.12, 0.11, 0.2), sizeOver: 0.3, vel: sub(last.vel || [0, 0, 0], hv), give: 0.08 * scale, place: gap < 3.5, hv };
+      if (shot && shot.old === false) entry.sizeOver = catchOver(last.size, out.size, 0.3);
       if (met) { entry.from = from; entry.ago = clamp(dt - shot.left, 0, dt); }
       return { take: { over: 0.22, wait: 0.05, keep: inEyes ? 0.6 : 1 }, entry };
     },

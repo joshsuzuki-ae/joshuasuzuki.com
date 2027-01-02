@@ -5,7 +5,8 @@
 import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing, carry, angleAbout, pose as poseOf, flipped, spinSign } from "./flight.js";
 import { viewFrame } from "./handling.js";
 import { LENGTH } from "./stage.js";
-import { EYES_BALL } from "./ball-size.js";
+import { EYES_BALL, eyesLength, broadcastBall } from "./ball-size.js";
+import { between } from "./ball-size-ease.js";
 
 // Seconds until the ball has left the picture, and on a staged snap.
 export const HIDDEN_SNAP = 0.38;
@@ -50,9 +51,11 @@ export function layOut(start, view, { staged = false, kneel = false, ballK = 1, 
   const half = view.half, tall = tallOf(half), F = handsFrame(view, start.from), E = view.at, from = start.from;
   const reach = Math.hypot(from[0] - E[0], from[1] - E[1]);
   const D = clamp(reach * 0.45, 0.55, 0.74), narrow = 1 - 0.6 * tall;
-  // Its length in the hands as a share of the picture's height.
+  // Its length in the hands: the size they hold it at. An oversized ball
+  // is fitted to a share of the picture's height.
+  const eased = !broadcastBall(ballK);
   const share = 0.175 * (1 - 0.3 * tall) * clamp((eyesBall / EYES_BALL) * Math.sqrt(ballK), 0.8, 1.3);
-  const held = clamp(share * 2 * half * D, (LENGTH * 0.468 * eyesBall) / EYES_BALL, Math.max(start.size, LENGTH * ballK) * 1.05);
+  const held = eased ? eyesLength(ballK, eyesBall) : clamp(share * 2 * half * D, (LENGTH * 0.468 * eyesBall) / EYES_BALL, Math.max(start.size, LENGTH * ballK) * 1.05);
   const caught = fromView(F, E, half, 0.04 * narrow, -0.6 + 0.1 * tall, D);
   const flat = unit([from[0] - E[0], from[1] - E[1], 0], [0, 1, 0]);
   const clear = along(from, flat, -Math.min(0.62, reach * 0.38));
@@ -68,7 +71,7 @@ export function layOut(start, view, { staged = false, kneel = false, ballK = 1, 
   // Nose up and a little in, the laces to the eye.
   const hold = poseOf(dir(-0.38, 0.55, 0.75), along(along(times(F.f, -1), F.u, 0.7), F.r, 0.15));
   return {
-    F, held, caught, clear, end, hold, push, start, pace: !staged ? 1 : (kneel ? HIDDEN_SNAP : HIT + 0.03) / STAGED_SNAP, tuck: dir(-0.6, 0.62, 0.5),
+    F, held, eased, caught, clear, end, hold, push, start, pace: !staged ? 1 : (kneel ? HIDDEN_SNAP : HIT + 0.03) / STAGED_SNAP, tuck: dir(-0.6, 0.62, 0.5),
     p0: dot(start.pose.nose, hold.nose) < -0.3 ? flipped(start.pose) : start.pose,
     v0: times([a[0], a[1], a[2] * 0.2], 1.2), v1: times(vm, CLEAR), v2: times(vm, HIT - CLEAR), v3: times(push, lb * 0.8),
   };
@@ -103,6 +106,6 @@ export function snapAt(L, el) {
   const l0 = carry(L.p0.lace, L.p0.nose, nose), l1 = carry(L.hold.lace, L.hold.nose, nose);
   const roll = angleAbout(l0, l1, nose) * w + spinSign() * 1.3 * left * left * smooth(k / 0.35);
   const pose = { nose, lace: square(nose, turn(l0, nose, roll)) };
-  const size = L.start.size + (L.held - L.start.size) * smooth(k / 0.45);
+  const size = L.eased ? between(L.start.size, L.held, 0.5 * k + 0.5 * smooth(k)) : L.start.size + (L.held - L.start.size) * smooth(k / 0.45);
   return { at, vel, pose, size, k };
 }

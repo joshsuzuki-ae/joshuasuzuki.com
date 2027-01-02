@@ -5,7 +5,8 @@ import { clamp, smooth, dot, length, sub, mix, along, unit, turn, square, swing,
 import { rollAt, rateAt } from "./spiral.js";
 import { createWindup, createAim, snapPoint, snapVel, eyesSnapPoint, eyesSnapVel, eyesSize } from "./handling.js";
 import { GRAVITY, SET, gapOf, midOf, plainPose } from "./stage.js";
-import { heldLength, eyesLength } from "./ball-size.js";
+import { heldLength, eyesLength, broadcastBall } from "./ball-size.js";
+import { snapSize } from "./ball-size-ease.js";
 import { turningTake, createTurnAim, createRound, roundAngle, roundSnap, clearOfEye } from "./snap-turn.js";
 
 export function createHands() {
@@ -68,8 +69,8 @@ export function createHands() {
         pose = { nose, lace: square(nose, carry(pose.lace, pose.nose, nose)) };
       }
       const held = hi.ballSize || heldLength(c.ballK, c.scale);
-      // Coming at the eye it keeps its size until it is close.
-      const size = own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
+      // Coming at the eye it takes up its held size over the whole way.
+      const size = own && !broadcastBall(c.ballK, c.scale) ? snapSize(snap.size, held, k) : own ? held + (eyesSize(held, snap.size, away(at), clamp(away(to), 0.35, 0.9), 0.95) - held) * (1 - smooth((k - 0.9) / 0.1)) : snap.size * Math.pow(held / snap.size, 0.5 * k + 0.5 * smooth(k));
       o.snapping = true; o.vel = round ? sub(bent(Math.min(1, k + 0.02)), bent(Math.max(0, k - 0.02))).map((x) => x / (0.04 * T)) : own ? eyesSnapVel(snap.from, chest, to, k, T, GRAVITY) : vel; o.grip = smooth((k - 0.85) / 0.15); o.eyes = inEyes ? smooth((k - 0.5) / 0.5) : 0;
       return { stage: "snap", out: { at, pose, size } };
     },
@@ -139,7 +140,8 @@ export function createHands() {
     // { since, passer, flip }
     begin(c, shot, { since }) {
       const { last } = c;
-      shot.s0 = shot.seen ? last.size : shot.eyes ? eyesLength(1, c.eyesBall) * (c.seenGrip ? c.seenGrip.grow : 1) : heldLength(c.ballK, c.scale);
+      shot.old = broadcastBall(c.ballK, c.scale);
+      shot.s0 = shot.seen ? last.size : shot.eyes ? eyesLength(1, c.eyesBall) * (c.seenGrip ? c.seenGrip.grow : 1) : heldLength(shot.old ? c.ballK : c.scale, c.scale);
       shot.locked = !!(shot.seen && shot.eyes && c.seenGrip && c.seenGrip.locked);
       shot.grip = since - c.dt;
       shot.gripAt = shot.seen ? last.at : null;

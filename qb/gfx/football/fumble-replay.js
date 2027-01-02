@@ -103,7 +103,8 @@ function laySeen(c, { from, pose0, size0, to, me, other, lost, seed }) {
   const sgn = (Math.abs(lean) > 0.1 ? Math.sign(lean) : seed % 2 ? 1 : -1) * (lost ? 1 : -1);
   // A point `d` ahead, x and y in half-heights of the picture.
   const seen = (d, x, y) => along(along(along(cam, f, d), r, x * sgn * d * half), up, y * d * half);
-  const big = c.full * 0.62;
+  // It keeps the size it had in his hands.
+  const big = size0;
   const across = unit(cross(level(f), UP), [1, 0, 0]);
   const guard = (at, free) => {
     const v = sub(at, cam);

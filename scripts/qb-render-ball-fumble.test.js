@@ -14,8 +14,8 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 let M;
 async function mods() {
   if (M) return M;
-  const [f, h, B, motion, R] = await Promise.all(["gfx/football/flight.js", "gfx/football/handling.js", "gfx/anim/ball.js", "js/gameday/motion.js", "gfx/football/fumble-replay.js"].map(load));
-  return (M = { f, h, B, motion, R });
+  const [f, h, B, motion, R, Z] = await Promise.all(["gfx/football/flight.js", "gfx/football/handling.js", "gfx/anim/ball.js", "js/gameday/motion.js", "gfx/football/fumble-replay.js", "gfx/football/ball-size.js"].map(load));
+  return (M = { f, h, B, motion, R, Z });
 }
 
 // A quarterback and the rusher who strips him, with the frames the game
@@ -35,7 +35,7 @@ function rig({ lost = true, scale = 1 } = {}) {
     const info = new Map();
     for (const p of [qb, de]) {
       const c = R.hand(p.id), holds = d.holder === p;
-      info.set(p.id, { ball: c, chest: [p.x, p.y, 1.4 * scale], head: [p.x, p.y, 1.9 * scale], hands: [[c[0] + 0.1, c[1], c[2]], c], ballPose: holds ? f.pose([0.3, 0.5, 0.8], [0, -1, 0.5]) : null, ballSize: (R.eyes && p === qb ? 0.145 : 0.223) * scale, kind: "stand" });
+      info.set(p.id, { ball: c, chest: [p.x, p.y, 1.4 * scale], head: [p.x, p.y, 1.9 * scale], hands: [[c[0] + 0.1, c[1], c[2]], c], ballPose: holds ? f.pose([0.3, 0.5, 0.8], [0, -1, 0.5]) : null, ballSize: R.eyes && p === qb ? M.Z.eyesLength(scale) : M.Z.heldLength(scale, scale), kind: "stand" });
     }
     R.now += DT;
     const out = ball.step({ now: R.now, scale, ballScale: scale, eyes: R.eyes ? qb.id : undefined, ...frame }, { info, lead: 0, wall: DT, cut: R.cut, rewound: false, shift: 0, list: [qb, de].map((p) => ({ p, x: p.x, y: p.y })), men: [], ...d }, viewOf(R.eyes));
