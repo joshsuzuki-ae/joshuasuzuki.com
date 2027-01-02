@@ -2,6 +2,7 @@ import { liftFights, endFights } from "./line-fight.js";
 import { startSolid, solidStep } from "./solid.js";
 import { feelPush, markStep } from "./route-run.js";
 import { catchBodyStep, arriveCatch, savedPick } from "./catch-body.js";
+import { endSolid } from "./solid.js";
 import { fakeEyes } from "./play-action.js";
 import { holdFakeRoute, planPlayAction, fakeStep, sellsFake, fakeAhead, biteStep } from "./play-action.js";
 import { createRng } from "./rng.js";
@@ -6266,6 +6267,7 @@ function endPlay(state, result) {
   if (state.phase === "dead") return;
   if (state.screen && state.screen.rules) result = enforceScreen(state, result);
   state.phase = "dead";
+  if (state.solid) endSolid(state);
   if (state.blocks) for (const b of state.blocks) if (b.t1 === null) b.t1 = state.t;
   if (state.fightSim) endFights(state);
   // Every result carries a real number of yards.
