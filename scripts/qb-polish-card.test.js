@@ -1,7 +1,7 @@
 "use strict";
 
 // The result card, the breakdown and the throw tag say what happened in
-// plain, matching terms.
+// plain, matching terms, and a late low-risk checkdown is no danger play.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -12,10 +12,10 @@ const load = (file) => import(pathToFileURL(path.join(__dirname, "..", file)).hr
 let kit;
 async function setup() {
   if (kit) return kit;
-  const [M, T, C, snaps, E, G, K, SP, O, Q] = await Promise.all(["qb/fp/js/hud/result-model.js", "qb/fp/js/hud/tags-model.js", "qb/fp/js/hud/screen-cue-times.js", "scripts/qb-sim/hud-snaps.mjs", "qb/js/sim/engine.js", "qb/js/sim/game.js", "qb/js/sim/knobs.js", "qb/fp/js/screen-practice.js", "qb/fp/js/options.js", "qb/fp/js/hud/screen-cue-model.js"].map(load));
+  const [M, T, C, snaps, E, G, K, SP, O, Q, Gr, L] = await Promise.all(["qb/fp/js/hud/result-model.js", "qb/fp/js/hud/tags-model.js", "qb/fp/js/hud/screen-cue-times.js", "scripts/qb-sim/hud-snaps.mjs", "qb/js/sim/engine.js", "qb/js/sim/game.js", "qb/js/sim/knobs.js", "qb/fp/js/screen-practice.js", "qb/fp/js/options.js", "qb/fp/js/hud/screen-cue-model.js", "qb/js/sim/grading.js", "qb/js/sim/read-ladder.js"].map(load));
   const played = snaps.playedSnaps(24);
   const base = played.find((p) => p.entry.result.kind === "complete" && p.state.throwInfo && !p.state.scramble && !p.entry.twoPt);
-  kit = { M, T, C, snaps, E, G, K, SP, O, Q, played, base };
+  kit = { M, T, C, snaps, E, G, K, SP, O, Q, Gr, L, played, base };
   return kit;
 }
 
@@ -120,4 +120,66 @@ test("the RPO drill's hint gives the time flags start", async () => {
   const s = drill("rpo");
   const later = { ...s, drop: { ...s.drop, mesh: s.drop.mesh + 1 } };
   assert.ok(C.bubbleTurn(later) > C.bubbleTurn(s));
+});
+
+// A finished throw to a back, with a key made up around it.
+let back;
+function backThrow() {
+  if (back) return back;
+  const { snaps, E } = kit;
+  for (const snap of snaps.shippedSnaps(40)) {
+    const s = snaps.snapBall(snaps.atLine(snap));
+    const p = s.offense.find((m) => m.pos === "RB" && m.route && m.route.key === "checkdown" && m.status !== "blocking");
+    const a = s.reads.map((r) => s.byId[r.id]).find((m) => m !== p && m.route);
+    if (!p || !a) continue;
+    let done = false;
+    for (let k = 0; k < 2400 && s.phase !== "dead"; k++) {
+      if (!done && s.phase === "live" && s.t >= s.drop.setTime + 0.3) done = E.command(s, { type: "throw", id: p.id, throwType: "bullet" });
+      E.step(s);
+    }
+    if (s.throwInfo && s.throwInfo.readSnapshot && !s.scramble) return (back = { s, p, a });
+  }
+  throw new Error("no checkdown to throw");
+}
+
+function graded({ late = 1.2, read = {}, open = 1.2, result = null, answer = false, physics = 2, route = null } = {}) {
+  const { s, p, a } = backThrow();
+  const t = s.throwInfo.commandT;
+  const mine = { id: p.id, route: route || p.route.key, idealT: t - s.knobs.rhythmWidth - late, value: 0.3, comp: 0.875, succ: 0.5, conv: 0.5, int: 0, ypa: 5, air: 2, window: 6, grade: answer ? "B" : "C", type: "bullet", ...read };
+  const best = { id: a.id, route: a.route.key, idealT: t, value: 1, comp: 0.875, succ: 0.875, conv: 0.875, int: 0, ypa: 14, air: 12, window: 5, grade: "B", type: "bullet" };
+  const analysis = answer ? { bestId: p.id, reads: [mine], clear: true } : { bestId: a.id, reads: [best, mine], clear: true };
+  const readSnapshot = s.throwInfo.readSnapshot.map((x) => (x.id === p.id ? { ...x, open, depth: 2 } : x));
+  return kit.Gr.gradeSnap({ ...s, physics, analysis, result: result || s.result, throwInfo: { ...s.throwInfo, readSnapshot } });
+}
+
+test("a late low-risk checkdown costs half a point at most", async () => {
+  await setup();
+  const caught = { kind: "complete", catcher: backThrow().p.id, yards: 6, t: 6 };
+  const picked = { kind: "int", yards: 0, t: 6 };
+  for (const o of [{}, { answer: true }, { read: { grade: "A", value: 0.9 } }]) {
+    for (const result of [caught, picked, { kind: "incomplete", why: "broken up", yards: 0, t: 6 }]) {
+      const g = graded({ ...o, result });
+      assert.equal(g.play, -0.5, g.why);
+      assert.match(g.why, /^Late\./);
+      assert.doesNotMatch(g.why, /danger/);
+    }
+    // Never above the same read on time, and never above the answer.
+    assert.ok(graded({ ...o, late: -0.2 }).play >= graded(o).play);
+    assert.ok(graded(o).play <= graded(o).ceiling);
+  }
+});
+
+test("a risky late checkdown is still a danger play", async () => {
+  await setup();
+  const t = backThrow().s.throwInfo.commandT;
+  assert.equal(graded({ open: 0.1 }).play, -1.5);
+  assert.equal(graded({ open: 0.1, answer: true }).play, -1);
+  assert.equal(graded({ read: { int: 0.25 } }).play, -1.5);
+  assert.equal(graded({ read: { comp: 0.25 } }).play, -1.5);
+  assert.equal(graded({ read: { int: 0.5 } }).play, -2);
+  assert.equal(graded({ read: { air: 12 } }).play, -1.5);
+  assert.equal(graded({ read: { other: { t: t - 1, value: 0, int: 0.5, comp: 0.25 } } }).play, -1.5);
+  assert.equal(graded({ physics: 1 }).play, -1.5);
+  const { s, a } = backThrow();
+  assert.equal(kit.L.safeCheckdown(s, { id: a.id, route: a.route.key, comp: 1, int: 0, air: 2 }), false);
 });

@@ -26,7 +26,7 @@ function timingOf(c) {
   const k = c.checks;
   if (!c.throw || !k.timing) return null;
   if (c.moving) return ["On the move", ""];
-  if (k.verdict === "late") return k.keeps || k.lateBy <= LATE ? ["A hair late", ""] : ["Late", k.lateBy > 0.8 ? "bad" : "warn"];
+  if (k.verdict === "late") return k.keeps || k.lateBy <= LATE ? ["A hair late", ""] : ["Late", k.lateBy > 0.8 && !(c.play > -1) ? "bad" : "warn"];
   if (TIMING[k.verdict]) return TIMING[k.verdict];
   if (k.timing === "late") return k.lateBy > LATE ? ["Late", "warn"] : ["On time", "good"];
   // A throw with no key is charged for lateness alone; the grade calls the rest on time.

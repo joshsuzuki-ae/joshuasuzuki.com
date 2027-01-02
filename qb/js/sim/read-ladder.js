@@ -219,3 +219,27 @@ export function keepsWorth(state, an, rd, t) {
 export function keepsWorthFree(state, an, rd, t, off) {
   return !off && keepsWorth(state, an, rd, t);
 }
+
+// A low-risk checkdown: a short throw to a back that the key's own throws
+// found safe. Its moment often comes well before the answer's, so a
+// quarterback who works through his reads reaches it late. Late, it costs
+// half a point at most (grading.js throwGrade); a risky one keeps the full
+// charge. Read by the grade alone: keepsWorth and the keys don't use it.
+export const SAFE_CHECK = {
+  routes: new Set(["checkdown", "swing", "flat", "angle", "shallow", "arrow"]),
+  air: 8, // air yards under which it is a short throw
+  int: 0.1, // the key's throws at his moment and after it are picked less than this
+  comp: 0.5, // and caught at least this often
+};
+const picks = (o) => (o.int || 0) + (o.saved || 0);
+export function safeCheckdown(state, rd) {
+  if (state.physics !== 2 || !rd) return false;
+  const p = state.byId && state.byId[rd.id];
+  if (!p || (p.pos !== "RB" && p.pos !== "FB")) return false;
+  const route = (p.route && p.route.key) || p.routeKey;
+  if (!SAFE_CHECK.routes.has(route) || (rd.route && rd.route !== route)) return false;
+  if (!((rd.air ?? 0) < SAFE_CHECK.air)) return false;
+  const safe = (o) => picks(o) < SAFE_CHECK.int && o.comp >= SAFE_CHECK.comp;
+  const after = rd.other && rd.other.t > rd.idealT ? rd.other : rd.later;
+  return safe(rd) && (!after || safe(after));
+}
