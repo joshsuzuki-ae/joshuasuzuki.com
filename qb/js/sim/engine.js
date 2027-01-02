@@ -34,6 +34,7 @@ import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { needsClockStop } from "./series.js";
 import { studiedUntil } from "./unseen.js";
+import { unwatched } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
@@ -3882,7 +3883,7 @@ function throwTo(state, cmd) {
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.physics === 2 ? cmd.commandT ?? state.t : state.t),
-    readSnapshot: studiedUntil(state) === undefined ? readSnapshot(state, null, chose && chose.type === typeKey ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
+    readSnapshot: studiedUntil(state) === undefined && !(state.solid && unwatched(state)) ? readSnapshot(state, null, chose && chose.type === typeKey ? { id: cmd.id, type: typeKey } : null) : null, // (only the grade reads it)
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
     targetClock,
