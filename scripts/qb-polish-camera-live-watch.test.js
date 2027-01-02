@@ -56,7 +56,7 @@ test("a short catch is seen from his eyes and a middling one from higher when bl
   assert.ok(early < 0.1, `no quick rise (${early})`);
   assert.ok(top <= OVER.most + 1e-6, `rises ${top}`);
   assert.ok(flown <= LEAN.reach + 0.01, `leans ${flown} in flight`);
-  // (After the catch the lean is chosen for the tackle ahead.)
+  // (After the catch the view may lean further, round whoever hides the runner.)
   assert.ok(off <= CLEARING.lean + 0.01, `leans ${off}`);
 });
 
@@ -102,7 +102,7 @@ test("at the whistle the head pulls up without swinging back", () => {
 
 test("a completion is followed calmly and comes to rest on the man", () => {
   for (const aspect of [16 / 9, 390 / 844]) {
-    const s = snap("2026-12-28", "shanahan");
+    const s = snap("2027-02-01", "mccarthy");
     const c = camera("helmet", { aspect });
     let n = 0, turn = 0, was = null, up = 0, down = 0;
     play(s, [c], {
@@ -119,8 +119,7 @@ test("a completion is followed calmly and comes to rest on the man", () => {
       },
     });
     assert.ok(n > 0, "the ball was caught");
-    // (A lean for the tackle ahead may begin at the catch, which shows sooner on an upright screen.)
-    assert.ok(turn < (aspect < 1 ? 0.45 : 0.35), `turns at ${turn} rad/s after the catch`);
+    assert.ok(turn < 0.35, `turns at ${turn} rad/s after the catch`);
     assert.ok(Math.min(up, down) < 0.005, `no swing back (${Math.min(up, down)})`);
     const man = s.byId[s.carrier];
     const p = onScreen(c.cam, aspect, man.x, man.y, 1.15);
