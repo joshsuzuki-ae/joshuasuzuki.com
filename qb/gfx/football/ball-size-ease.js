@@ -61,9 +61,10 @@ const longEnough = (span, far) => smooth((span - 0.3) / 0.35) * smooth((far - 6)
 const shareOf = (view, size, away) => (view.perYard > 0 && view.pxH > 0 ? (size * view.perYard) / Math.max(away, 0.5) / view.pxH : 1);
 
 // How much a flying ball seen from outside is helped, 0..1, by how large
-// its true size looks. Below FAR of the picture's height it gets all the
-// help; above NEAR none.
-const FAR = 0.025, NEAR = 0.07;
+// its true size looks. Below FAR of the picture's height, as in the wide
+// All-22 view, it gets all the help. Above NEAR, where a player fills a
+// fifth of the picture, it gets none.
+const FAR = 0.019, NEAR = 0.032;
 export const helpFor = (share) => 1 - smooth((share - FAR) / (NEAR - FAR));
 
 // Seconds a thrown ball keeps its held size out of the hand, the pace at
@@ -91,15 +92,17 @@ export function outsideFlight(c, shot, F, at, s1, taken) {
   if (flip) return base;
   const long = longEnough(span, reachOf(shot) / scale);
   if (long <= 0) return base;
-  const d = away(at), truth = heldLength(scale, scale), share = shareOf(view, truth, d);
-  const help = helpFor(share);
+  const truth = heldLength(scale, scale), there = shareOf(view, truth, away(end));
+  // Judged by the nearer of the ball and the place it comes down, so a
+  // shot framed on the receiver shows a true-size ball all the way in.
+  const help = helpFor(Math.max(shareOf(view, truth, away(at)), there));
   if (help <= 0) return base;
   // Far off, even a ball asked for at true size gets some help.
   const ask = Math.max(peak, 1.3);
   const top = readable(Math.max(base, truth * (1 + (ask - 1) * help)), at, false);
   const by = Math.log(Math.max(1, top / base)) * long;
   // Seen small where it arrives, it keeps some of its help into the hands.
-  const keep = 0.5 * (1 - smooth((shareOf(view, truth, away(end)) - 0.012) / 0.012));
+  const keep = 0.5 * (1 - smooth((there - 0.012) / 0.012));
   return base * Math.exp(flightGrowth(tt, span, by, taken * (1 - keep)));
 }
 
@@ -107,8 +110,9 @@ export function outsideFlight(c, shot, F, at, s1, taken) {
 // it may grow with distance after that: at 0.7 it shrinks on screen at
 // no less than three tenths of the true rate.
 const LEAVE = 0.8, RATE = 0.7;
-// Seconds over which it takes up its flying size, however fast it leaves.
-const EYES_RISE = 0.3;
+// Seconds it keeps its held size out of the hand, and over which it then
+// takes up its flying size, however fast it leaves.
+const EYES_CLEAR = 0.03, EYES_RISE = 0.33;
 // From the eyes a throw is ordinary sooner than seen from outside.
 const eyesLong = (span, far) => smooth((span - 0.3) / 0.25) * smooth((far - 7) / 6);
 
@@ -123,17 +127,30 @@ function lesser(a, b, k = 0.1) {
   return Math.max(0, Math.min(a, b) - h * h * k * 0.25);
 }
 
+// How far (0..1) a ball thrown from the eye has gone from its held size
+// to the size in the hands that wait for it. A long throw waits until it
+// is clear of the hand. A shovel or short throw spends most of the change
+// early, in step with how fast it recedes, which softens how abruptly it
+// shrinks on screen, and is done by the catch.
+function settleShare(tt, span, grows, long) {
+  const over = Math.max(span, 0.25), late = even((tt - EYES_CLEAR) / over);
+  if (long >= 1) return late;
+  const u = clamp(tt / over);
+  // The share of its shrinking on screen a ball has done `u` of the way
+  // out to three and a half times its distance at release.
+  const early = grows ? Math.log(1 + 2.5 * u) / Math.log(3.5) : even(u);
+  return early + (late - early) * long;
+}
+
 // Drawn length in flight of a ball thrown from the viewer's own hand.
 export function eyesFlight(c, shot, F, at, s1, taken) {
   const { scale, away, readable } = c, { since, tt, span, left, flip, end } = F;
-  // On a very short throw part of the change is left for the catch.
-  const base = between(shot.s0, s1, even(tt / Math.max(span, 0.4))), peak = Math.max(ASKED, peakOf(c, shot, since));
-  if (flip) return base;
-  const long = eyesLong(span, reachOf(shot) / scale);
+  const peak = Math.max(ASKED, peakOf(c, shot, since)), long = flip ? 0 : eyesLong(span, reachOf(shot) / scale);
+  const base = between(shot.s0, s1, settleShare(tt, span, s1 > shot.s0, long));
   if (long <= 0) return base;
   const full = TRUE_LENGTH * scale * peak, by = Math.log(Math.max(1, full / base)) * long;
-  // Sets off promptly and levels out.
-  const u = clamp(tt / Math.min(EYES_RISE, Math.max(0.27, span * 0.6))), rise = 0.5 * u + 0.2 * (1 - (1 - u) * (1 - u)) + 0.3 * smooth(u);
+  // Eases in, so nothing is added while it is still large on screen.
+  const u = clamp((tt - EYES_CLEAR) / Math.min(EYES_RISE, Math.max(0.28, span * 0.6))), rise = 0.25 * u + 0.75 * smooth(u);
   // Past that it grows only as far as staying readable asks.
   const more = Math.log(readable(full, at, true) / full) * long * rise;
   const g = lesser(recede(away(at) / scale), by) * rise + more;
