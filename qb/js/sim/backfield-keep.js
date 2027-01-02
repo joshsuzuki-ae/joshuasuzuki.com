@@ -98,9 +98,13 @@ export function keepStep(state, B, dt) {
         let sx = -wy / w;
         let sy = wx / w;
         let side = B.side[o.id];
-        if (!side || state.t - side.t > 0.5) {
+        const by = o.block && o.block.by;
+        if (by && (!side || side.by !== by)) {
+          // The side pocket.js has already taken him to.
+          side = B.side[o.id] = { s: (ny * sx - nx * sy) * by >= 0 ? 1 : -1, by, t: 0 };
+        } else if (!side || state.t - side.t > 0.5) {
           const lean = cx * sx + cy * sy;
-          side = B.side[o.id] = { s: Math.abs(lean) > 0.1 ? Math.sign(lean) : o.x < state.ballX ? -Math.sign(sx || 1) : Math.sign(sx || 1), t: 0 };
+          side = B.side[o.id] = { s: Math.abs(lean) > 0.1 ? Math.sign(lean) : o.x < state.ballX ? -Math.sign(sx || 1) : Math.sign(sx || 1), by: 0, t: 0 };
         }
         side.t = state.t;
         sx *= side.s;
@@ -119,5 +123,11 @@ export function keepStep(state, B, dt) {
     }
     o.vx += ex;
     o.vy += ey;
+    // pocket.js carries a man going by on from where it left him.
+    const k = o.block;
+    if (k && k.by) {
+      k.byX = o.vx;
+      k.byY = o.vy;
+    }
   }
 }

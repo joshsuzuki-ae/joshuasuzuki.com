@@ -40,7 +40,7 @@ import { COVER } from "./cover-move.js";
 import { dropAt } from "./play-clock.js";
 import { widen, narrow } from "./front.js";
 import { planLine, lineFoe, lineMan } from "./line-engine.js";
-import { ROOM, carried, solidNow } from "./backfield-room.js";
+import { ROOM, solidNow } from "./backfield-room.js";
 
 export const RPO = {
   // The back's way to the mesh.
@@ -352,7 +352,6 @@ function backAt(B, t) {
   return AT;
 }
 
-const backWas = (B, t, out) => Object.assign(out, backAt(B, t));
 const fitted = (state) => ROOM.rpo.on && solidNow(state);
 
 const SELL = { speed: 0, brake: 0.6, turn: 1, free: true, planned: true };
@@ -385,7 +384,6 @@ export function rpoBackStep(state, r, dt) {
   if (state.t <= m.at + 1e-6) {
     // (His place now is where the last step left him.)
     const p = backAt(B, state.t);
-    if (state.backfield && carried(state, r, p.x, p.y, dt, backWas, B, state.t, m.at)) return true;
     const vx = (p.x - r.x) / dt;
     const vy = (p.y - r.y) / dt;
     if (hypot(vx - r.vx, vy - r.vy) > 1 || hypot(vx, vy) > 8) {

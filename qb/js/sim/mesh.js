@@ -17,7 +17,6 @@ import { moveDir, brake } from "./players.js";
 import { createRng } from "./rng.js";
 import { runCall } from "./run-game.js";
 import { END_LINE_OWN, FIELD_WIDTH } from "./field.js";
-import { carried } from "./backfield-room.js";
 
 export const MESH = {
   start: 0.15, // seconds after the snap the back leaves
@@ -441,8 +440,6 @@ function qbAt(m, state, t) {
   return along(Q, Q.len * (u <= 1 ? qbShare(u, Q.r, Q.e) : 1 + (u - 1) * Q.e), AT);
 }
 
-const qbWas = (state, t, out) => Object.assign(out, qbAt(state.mesh, state, t));
-
 function follow(p, x, y, dt, most = 11) {
   let vx = (x - p.x) / dt;
   let vy = (y - p.y) / dt;
@@ -487,11 +484,11 @@ export function meshStep(state, rb, dt) {
     if (m.kind === "handoff") {
       const qb = state.qb;
       const q = qbAt(m, state, t);
-      if (!(state.backfield && carried(state, qb, q.x, q.y, dt, qbWas, state, t, m.at))) follow(qb, q.x, q.y, dt);
+      follow(qb, q.x, q.y, dt);
       qb.faceTarget = qbLook(state, m, rb, t);
     }
     const b = backAt(m, t);
-    if (!(state.backfield && carried(state, rb, b.x, b.y, dt, backAt, m, t, m.at))) follow(rb, b.x, b.y, dt);
+    follow(rb, b.x, b.y, dt);
     // In the jab and before he leaves he keeps his eyes on the front.
     if (t <= m.go) rb.faceTarget = { x: rb.x + m.side * 0.6, y: rb.y + 3 };
     return;
