@@ -1,0 +1,166 @@
+// Hands that stay on the other man. Each grip is a place on the surface of
+// his upper body (pass-shell.js) and fights by sliding, pressing and
+// twisting along it. Only a short strike lifts a hand off.
+import { SIDES, handFrame } from "../../rig.js";
+import { setArm } from "../../poser.js";
+import * as T from "../../scratch.js";
+import { dot, len, norm, clamp, lerp, sat, smooth, wrap, qm, slerp } from "../../math.js";
+import { onShell, AZ_LO, AZ_HI, EL_LO, EL_HI } from "./pass-shell.js";
+
+const DT = 1 / 60, UP = [0, 0, 1];
+const fol = (x = 0) => ({ x, v: 0 });
+const to = (o, g, w, z = 1) => { for (let i = 0; i < 2; i++) { o.v += ((g - o.x) * w * w - 2 * z * w * o.v) * (DT / 2); o.x += o.v * (DT / 2); } return o.x; };
+
+// Strikes: [off the surface, up, out] at their height.
+const STRIKES = { chop: [0.13, 0.16, 0.08], swipe: [0.12, 0.04, 0.16], rip: [0.13, -0.16, 0.06], jab: [0.16, -0.08, 0.05], swim: [0.1, 0.3, 0.12] };
+
+export const createGrip = (S) => ({
+  S, az: fol(0.3), el: fol(-0.2), arm: fol(), flare: fol(0.6), twist: fol(), off: fol(), pull: fol(), mate: fol(),
+  gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 22,
+  u: 1, dur: 0.2, hit: STRIKES.jab, amp: 1,
+  arcW: fol(), gArc: 0, arcA: 0, away: fol(), up: fol(), gAway: 0, gUp: 0,
+  sp: null, pole: null, q: null, tw: null, rel: null, mAz: 0.4, mEl: 0.1, mSg: 1, mAt: [0, 0, 0], mN: [0, 0, 1], hasM: false,
+});
+
+export function strike(h, kind, dur = 0.2, amp = 1) { h.u = 0; h.dur = dur; h.hit = STRIKES[kind] || STRIKES.jab; h.amp = amp; }
+
+const P0 = T.v3(), N0 = T.v3(), P1 = T.v3(), N1 = T.v3(), C0 = T.v3(), CQ = T.v4(), D0 = T.v3();
+const CEN = [[0.14, 0.237, 0.056], [-0.14, 0.237, 0.056]];
+const LIFT = 0.02;
+
+// The grip on O's side `sg` nearest (az, el) that a shoulder at `so` reaches.
+// Returns how far short it still falls.
+function reachFor(O, sg, az, el, so, most, least, h) {
+  onShell(P0, N0, O, sg, az, el, LIFT);
+  let d = len(T.subTo(D0, P0, so)), want = 0;
+  if (d > most || h.pull.x > 0.01) {
+    // Toward where the shoulder is, seen from under the pad.
+    T.atTo(C0, O.p[4], O.q[4], CEN[sg > 0 ? 0 : 1], O.k);
+    T.qrotTo(D0, T.qiTo(CQ, O.q[4]), T.subTo(D0, so, C0));
+    const l = len(D0) || 1;
+    const ta = clamp(Math.atan2(D0[0] * sg, D0[2]), AZ_LO, 2.4), te = clamp(Math.asin(clamp(D0[1] / l, -1, 1)), -0.7, 0.9);
+    if (d > most) {
+      // First guess from the overshoot, then one refinement.
+      const span = Math.max(0.15, Math.hypot(ta - az, te - el) * 0.26 * O.k);
+      want = sat((d - most) / span * 1.1);
+      onShell(P1, N1, O, sg, lerp(az, ta, want), lerp(el, te, want), LIFT);
+      const d1 = len(T.subTo(D0, P1, so));
+      if (d1 > most && d - d1 > 1e-3) want = sat(want * (d - most) / (d - d1));
+      else if (d1 > most) want = 1;
+    }
+    const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 30 : 10)) : (h.pull.x = want);
+    if (k > 0.001) { onShell(P0, N0, O, sg, lerp(az, ta, k), lerp(el, te, k), LIFT); d = len(T.subTo(D0, P0, so)); }
+  }
+  if (d < least) {
+    // Crowded: the hand gives way outward and down along the body.
+    const k = sat((least - d) / (0.2 * O.k));
+    onShell(P1, N1, O, sg, clamp(az + 0.5 * k, AZ_LO, AZ_HI), clamp(el - 0.5 * k, EL_LO, EL_HI), LIFT);
+    T.mixTo(P0, P0, P1, k); T.normTo(N0, T.mixTo(N0, N0, N1, k));
+    d = len(T.subTo(D0, P0, so));
+  }
+  return d - most;
+}
+
+// Where on a helper's body the hand from `so` takes hold.
+function onMate(h, M, so, most, slide) {
+  T.qrotTo(D0, T.qiTo(CQ, M.q[4]), T.subTo(D0, so, M.p[4]));
+  const sg = h.hasM && Math.abs(D0[0]) < 0.12 * M.k ? h.mSg : D0[0] >= 0 ? 1 : -1;
+  T.atTo(C0, M.p[4], M.q[4], CEN[sg > 0 ? 0 : 1], M.k);
+  T.qrotTo(D0, CQ, T.subTo(D0, so, C0));
+  const l = len(D0) || 1;
+  const ta = clamp(Math.atan2(D0[0] * sg, D0[2]) + 0.25 + slide * 0.3, -0.3, 1.9), te = clamp(Math.asin(clamp(D0[1] / l, -1, 1)) * 0.5 + 0.25 + slide * 0.3, -0.4, 0.9);
+  if (!h.hasM || sg !== h.mSg) { h.mAz = ta; h.mEl = te; } else { h.mAz += (ta - h.mAz) * 0.25; h.mEl += (te - h.mEl) * 0.25; }
+  h.mSg = sg; h.hasM = true;
+  onShell(h.mAt, h.mN, M, sg, h.mAz, h.mEl, LIFT);
+  return len(T.subTo(D0, h.mAt, so)) - most;
+}
+// How far short of the helper a hand from `so` would fall.
+export function mateShort(h, M, so, most) { return onMate(h, M, so, most, 0); }
+
+const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
+
+// Places grip `h` of man `m` on man `o`. `fw` points at him and `lat` out
+// on this hand's side. `rest` is where a hand let go goes. `M` is a
+// helper's pose this hand may take instead.
+export function placeGrip(m, o, h, fw, lat, rest, M) {
+  T.rewind();
+  const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
+  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.98 + 0.07 * k, most = full * 0.9 + 0.06 * k;
+  if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
+  const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
+  const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));
+  const away = to(h.away, h.gAway, 26), up = to(h.up, h.gUp, 26);
+  if (h.u < 1) h.u = Math.min(1, h.u + DT / h.dur);
+  let at, n, f, pole, curl = 0.6;
+  if (off < 0.995) {
+    reachFor(O, os.sg, az, el, so, most, 0.3 * k, h);
+    at = T.vec(P0[0], P0[1], P0[2]); n = T.mul(N0, -1);
+    if (arm > 0.01) {
+      // Clamped round the outside of his upper arm.
+      const sh = O.p[os.arm.a], elb = o.elbow[os.i] ? T.add(sh, o.elbow[os.i]) : T.madd(T.madd(sh, UP, -0.25 * O.k), fw, -0.1 * O.k);
+      const ax = T.norm(T.sub(elb, sh)), u = clamp(0.45 - el * 0.5, 0.2, 0.85);
+      const out = T.norm(T.reject(T.madd(T.madd(lat, UP, 0.35), fw, -0.5), ax), lat);
+      const q = T.madd(T.mix(sh, elb, u), out, o.ru * 0.95 + 0.02 * k);
+      at = T.mix(at, q, arm); n = T.norm(T.mix(n, T.mul(out, -1), arm), n);
+    }
+    const mw = sat(to(h.mate, M ? h.gMate : 0, 12));
+    if (M) onMate(h, M, so, most, twist);
+    if (mw > 0.01 && h.hasM) { at = T.madd(T.mix(at, h.mAt, mw), UP, 0.06 * Math.sin(Math.PI * mw)); n = T.norm(T.mix(n, T.mul(h.mN, -1), mw), n); }
+    // Fingers run on from the forearm, up the chest or over the pad.
+    const line = T.norm(T.sub(at, so), fw);
+    f = T.norm(T.reject(T.madd(T.madd(line, UP, 0.7 - 0.5 * sat(el)), lat, -0.25 + twist * 0.9), n), T.norm(T.reject(UP, n), fw));
+    if (twist) f = T.qrot(T.qa(n, twist * 0.5 * S.sg), f);
+    // Elbows work out and down; a high grip carries the elbow higher.
+    const high = sat((el + 0.1) / 1.0);
+    pole = T.norm(T.madd(T.madd(T.mul(lat, 0.3 + flare), UP, lerp(-1.0, -0.35, sat(high * 0.5 + (flare - 0.7))) - 0.4 * (h.low || 0)), fw, -0.3));
+    if (h.u < 1) {
+      // Off quickly and home hard.
+      const s = Math.sin(Math.PI * Math.pow(h.u, 0.8)) * k * h.amp, H = h.hit;
+      at = T.madd(T.madd(T.madd(T.madd(at, n, -H[0] * s), fw, -0.04 * s), UP, H[1] * s), lat, H[2] * s);
+      pole = T.norm(T.madd(T.madd(pole, lat, 0.5 * s), UP, H[1] * 3 * s));
+      curl -= 0.35 * s;
+    }
+    if (away || up) at = T.madd(T.madd(at, fw, -away), UP, up);
+    const aw = sat(to(h.arcW, h.gArc, 22));
+    if (aw > 0.01) {
+      const d = T.norm(T.madd(T.madd(T.mul(fw, Math.cos(h.arcA)), UP, Math.sin(h.arcA)), lat, 0.4));
+      at = T.mix(at, T.madd(so, d, reach * 0.82), aw);
+      f = T.norm(T.mix(f, d, aw)); n = T.norm(T.madd(T.mix(n, T.mul(lat, -1), aw), UP, -0.8 * aw));
+      pole = T.norm(T.mix(pole, T.norm(T.madd(T.madd(lat, UP, 0.5), fw, -0.5)), aw));
+      curl = lerp(curl, 0.3, aw);
+    }
+    at = T.add(so, T.clampLen(T.sub(at, so), reach));
+    if (off > 0.005) {
+      at = T.madd(T.mix(at, rest.at, off), lat, 0.05 * Math.sin(Math.PI * off));
+      n = T.norm(T.mix(n, rest.n, off), rest.n); f = T.norm(T.mix(f, rest.f, off), rest.f); pole = T.norm(T.mix(pole, rest.p, off), rest.p);
+      curl = lerp(curl, 0.45, off);
+    }
+  } else { h.arcW.x = h.arcW.v = 0; to(h.mate, 0, 12); at = rest.at; n = rest.n; f = rest.f; pole = rest.p; curl = 0.45; }
+
+  const near = T.sub(at, so), nl = len(near), least = 0.24 * k;
+  if (nl < least) at = T.madd(so, T.norm(T.madd(T.madd(near, fw, 0.3 * (least - nl) / k), lat, 0.5 * (least - nl) / k)), least);
+  const q = handFrame(S, T.norm(T.reject(f, n), UP), n);
+  const ax = T.norm(T.sub(at, so));
+  let pl = T.reject(pole, ax);
+  if (h.pole) { const was = T.reject(h.pole, ax); pl = norm(T.add(was, T.clampLen(T.sub(T.norm(T.madd(pl, was, 0.3)), was), 0.1)), pole); }
+  else pl = norm(pl, pole);
+  h.pole = pl;
+  h.q = h.q ? slerp(h.q, q, 0.35) : q;
+  // Only the sharpest corners are taken off, so the palm keeps to the body.
+  const rel = T.qrot(T.qi(P.q[4]), T.sub(at, P.p[4]));
+  if (!h.sp) h.sp = [fol(rel[0]), fol(rel[1]), fol(rel[2])];
+  const w = off > 0.01 && off < 0.99 ? 40 : 60;
+  const goal = [0, 0, 0];
+  T.addTo(goal, P.p[4], T.qrot(P.q[4], T.vec(to(h.sp[0], rel[0], w), to(h.sp[1], rel[1], w), to(h.sp[2], rel[2], w))));
+  ARM.at = goal; ARM.q = h.q; ARM.pole = h.pole;
+  setArm(P, S, ARM);
+  const ax2 = T.norm(T.sub(P.p[S.hand], P.p[S.arm.b])), r0 = T.reject(T.qrot(P.q[S.arm.b], S.arm.H), ax2), r1 = T.reject(T.qrot(P.q[S.arm.a], S.arm.H), ax2);
+  const raw = Math.atan2(dot(T.cross(r1, r0), ax2), dot(r1, r0));
+  if (!h.tw) h.tw = fol(raw);
+  const aim = Math.abs(wrap(raw - h.tw.x)) > 1.6 ? h.tw.x : raw;
+  P.q[S.arm.b] = qm(T.qa(ax2, to(h.tw, clamp(aim, -1.1, 1.1), 18) - raw), P.q[S.arm.b]);
+  P.curl[S.i] = curl; P.grip[S.i] = goal;
+  T.subTo(h.rel || (h.rel = [0, 0, 0]), goal, P.p[4]);
+  const e = m.elbow[S.i] || (m.elbow[S.i] = [0, 0, 0]);
+  T.subTo(e, P.p[S.arm.b], so);
+}
