@@ -182,6 +182,32 @@ test("a miss still shows the attempt", () => {
   assert.ok(o.up > 0.8, `hands up ${o.up}`);
 });
 
+test("a reach told at the last moment starts from where he is", () => {
+  let told = null, was = null, first = null, hand = 0, body = 0;
+  const o = watch({ sure: -1, off: 1.1, len: 30, z: 2, stay: true, turn: 2 }, { after: 0.2, each({ d, m, frame }) {
+    const s = frame.state, b = s.ball, p = m.it.p, h = d.info.get(m.id).hands;
+    const now = { h: h.map((v) => v.slice()), pel: Array.from(M.sk.P(m.fk, 1)) };
+    if (!told) {
+      s.reaches.length = 0;
+      if (s.t - b.releaseT > 12 / 28 - 0.07) {
+        told = { id: m.id, t0: s.t, t: s.t + 0.054, t1: s.t + 0.354, kind: "lane", x: b.from.x, y: p.y, z: 2.4, hand: "right", hit: false, held: false };
+        s.reaches.push(told);
+      }
+    } else if (m.deflect && m.deflect.on) {
+      if (first === null) first = m.deflect.hands;
+      if (s.t < told.t1) {
+        hand = Math.max(hand, dist(now.h[0], was.h[0]), dist(now.h[1], was.h[1]));
+        body = Math.max(body, dist(now.pel, was.pel));
+      }
+    }
+    was = now;
+  } });
+  const what = JSON.stringify({ first, hand, body, up: o.up });
+  assert.ok(first !== null && first < 0.1, what);
+  assert.ok(o.up > 0.8, what);
+  assert.ok(hand < 0.35 && body < 0.08, what);
+});
+
 test("a ball picked in the lane is caught where it was met", () => {
   const o = watch({ pick: 5, off: 0.1, z: 1.1 }, { after: 0.8 });
   const k = o.S.s.ballTouch;
