@@ -19,7 +19,7 @@ export const DEFLECT = {
   hop: 0.5, // highest jump, rig units
   step: 0.4, // most he shifts toward a ball he meets, rig units
   bend: 1.1, // most the drawn ball leaves the touch point to meet him
-  shrink: 0.6, // share of the way to held size the ball comes at a hand
+  shrink: 0.6, // share of the way to held size QB1's enlarged ball comes at a hand
   clear: true, // keep the drawn ball out of bodies it does not touch
 };
 
