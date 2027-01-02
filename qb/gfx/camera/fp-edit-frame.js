@@ -203,6 +203,16 @@ export function operate(F, view, o) {
   }
   const sg = o.sigma / du;
   const SY = blur(Y, sg), SP = blur(P, sg);
+  if (o.centre) {
+    // Smoothing a long swing in leaves the man off to one side as the ball
+    // arrives. Ease him back toward the middle over that stretch.
+    const m = M[ki], hx = Math.atan(Math.exp(L[ki]) * view.w) / CS[ki];
+    const shift = clamp(within(0, m.l, m.r, hx) - (SY[ki] - ref[ki]), -hx, hx) * o.centre;
+    for (let i = 0; i < n; i++) {
+      const dt = F[i].t - tKey;
+      SY[i] += shift * (dt < 0 ? smooth(1 + dt / 0.9) : 1 - smooth(dt / 1.0));
+    }
+  }
 
   // Bring back in whatever smoothing let slip.
   for (let pass = 0; pass < 2; pass++) {
@@ -264,23 +274,43 @@ export function operate(F, view, o) {
 // The corners of a standing man.
 export const bodyOf = (p, pad = 0) => (pad ? [[p.x, p.y, 0.05], [p.x, p.y, BODY], [p.x + pad, p.y, 1], [p.x - pad, p.y, 1], [p.x, p.y + pad, 1], [p.x, p.y - pad, 1]] : [[p.x, p.y, 0.05], [p.x, p.y, BODY]]);
 
+// The passer, whole, for a shot that holds him through his throw. After
+// `C.passer` he is let go toward the ball.
+function passerAt(C, tape, A, t, to) {
+  const q = tape.P(A.qb, t), k = t > C.passer ? smooth((t - C.passer) / 0.3) : 0;
+  if (k >= 1) return [];
+  const r = tape.P(C.subject, t), dx = q.x - r.x, dy = q.y - r.y, d = Math.hypot(dx, dy) || 1, m = 1.2 + d * 0.08;
+  const pts = [[q.x, q.y, 0], [q.x, q.y, BODY + 0.5], [q.x + (dx / d) * m, q.y + (dy / d) * m, 1]];
+  return k > 0 ? pts.map((p) => [lerp(p[0], to[0], k), lerp(p[1], to[1], k), lerp(p[2], to[2], k)]) : pts;
+}
+
 // The points of the ball a carrying shot holds at t, or null.
 export function ballAt(C, tape, A, t) {
   if (t >= C.key) return null;
   if (t < A.airT) {
     if (!C.before) return null;
-    const q = tape.P(A.qb, t);
-    return [[q.x, q.y, 1.6]];
+    const q = tape.P(A.qb, t), at = [q.x, q.y, 1.6];
+    return C.passer ? [at, ...passerAt(C, tape, A, t, at)] : [at];
   }
   const b = aloft(tape, A, t), d = aloft(tape, A, drawnAt(A, t));
-  return [[b.x, b.y, b.z], [d.x, d.y, d.z]];
+  const pts = [[b.x, b.y, b.z], [d.x, d.y, d.z]];
+  return C.passer ? pts.concat(passerAt(C, tape, A, t, pts[0])) : pts;
 }
 
 // Samples for operate(). `man(i, t)` gives { man, aim }.
 export function samples(C, tape, A, T, eye, man, nom, balls = null) {
   const F = [];
   for (let i = 0; i < T.length; i++) {
-    const t = T[i], { man: m, aim } = man(i, t), ball = balls ? balls[i] : ballAt(C, tape, A, t);
+    const t = T[i], ball = balls ? balls[i] : ballAt(C, tape, A, t);
+    let { man: m, aim } = man(i, t);
+    // What else is held once the ball is down, as a tipped ball is.
+    if (C.after && t >= C.key) ({ man: m, aim } = C.after(t, m, aim));
+    if (C.passer && t < C.passer + 0.3) {
+      // And as much room beyond the man as beyond the passer.
+      const q = tape.P(A.qb, t), r = tape.P(C.subject, t), dx = r.x - q.x, dy = r.y - q.y, d = Math.hypot(dx, dy) || 1;
+      const w = (1.6 + d * 0.12) * (1 - smooth((t - C.passer) / 0.3));
+      m = [...m, [r.x + (dx / d) * w, r.y + (dy / d) * w, 1]];
+    }
     const f = { t, e: eye(i), man: m, aim, ball, nom: nom(i) };
     if (ball && C.under) f.under = [ball[0][0], ball[0][1], Math.max(0.3, ball[0][2] - C.under)];
     F.push(f);
