@@ -280,6 +280,10 @@ export function createDouble(P, seed) {
         let rx = px - C.cx, ry = py - C.cy;
         const rl = hypot2(rx, ry) || 1, least = (0.55 + Math.sin(TUNE.lean) * 0.47 * k) * size;
         if (rl < least) { const push = Math.min(least - rl, 3.5 * DT); rx /= rl; ry /= rl; px += rx * push; py += ry * push; }
+        // Come round behind him, his hips stay off the rusher's.
+        let hx2 = px - C.O.p[1][0], hy2 = py - C.O.p[1][1];
+        const hl2 = hypot2(hx2, hy2) || 1, apart = 0.8 * size;
+        if (hl2 < apart) { const push = Math.min(apart - hl2, 3 * DT); px += (hx2 / hl2) * push; py += (hy2 / hl2) * push; }
       }
       if (has) {
         const lx = px - I.x, ly = py - I.y, ll = hypot2(lx, ly), over = ll - job.far - 0.15;
