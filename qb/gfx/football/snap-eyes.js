@@ -47,13 +47,13 @@ function handsFrame(view, from) {
 }
 
 // Lays the snap out for this view. start: { from, pose, size }.
-export function layOut(start, view, { staged = false, kneel = false, ballK = 1, eyesBall = EYES_BALL } = {}) {
+export function layOut(start, view, { staged = false, kneel = false, ballK = 1, scale = 1, eyesBall = EYES_BALL } = {}) {
   const half = view.half, tall = tallOf(half), F = handsFrame(view, start.from), E = view.at, from = start.from;
   const reach = Math.hypot(from[0] - E[0], from[1] - E[1]);
   const D = clamp(reach * 0.45, 0.55, 0.74), narrow = 1 - 0.6 * tall;
   // Its length in the hands: the size they hold it at. An oversized ball
   // is fitted to a share of the picture's height.
-  const eased = !broadcastBall(ballK);
+  const eased = !broadcastBall(ballK, scale);
   const share = 0.175 * (1 - 0.3 * tall) * clamp((eyesBall / EYES_BALL) * Math.sqrt(ballK), 0.8, 1.3);
   const held = eased ? eyesLength(ballK, eyesBall) : clamp(share * 2 * half * D, (LENGTH * 0.468 * eyesBall) / EYES_BALL, Math.max(start.size, LENGTH * ballK) * 1.05);
   const caught = fromView(F, E, half, 0.04 * narrow, -0.6 + 0.1 * tall, D);

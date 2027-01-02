@@ -108,7 +108,7 @@ export function createCenterSnap() {
       }
       // A staged kneel lowers its ball from the start; a spike holds it.
       const kneel = staged && b.z < 1.25;
-      const L = layOut(snap, view, { staged, kneel, ballK, eyesBall });
+      const L = layOut(snap, view, { staged, kneel, ballK, scale: c.scale, eyesBall });
       snap.pose = L.p0;
       const q = snapAt(L, el);
       snap.end = q.pose;

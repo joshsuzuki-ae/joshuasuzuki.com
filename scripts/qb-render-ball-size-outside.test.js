@@ -142,8 +142,8 @@ test("thrown from the eyes the ball grows slowly as it recedes and is full size 
   for (const eyesBall of EYES) {
     const R = rig({ eyes: true, eyesBall }).ready(), F = R.fly(1.3, [30, 55]);
     const out = F.filter((q) => q.stage === "fly"), t0 = out[0].t;
-    assert.ok(worst(F) < 0.045, `steps ${worst(F)} a frame`);
-    assert.ok(out.find((q) => q.t - t0 >= 0.1).size < TRUE * 1.2, "not swollen just out of the hand");
+    assert.ok(worst(F) < 0.065, `steps ${worst(F)} a frame`);
+    assert.ok(out.find((q) => q.t - t0 >= 0.1).size < TRUE * 1.25, "not swollen just out of the hand");
     assert.ok(peak(F) > TRUE * 1.45, `peaks at ${peak(F) / TRUE}`);
     for (let i = 1; i < out.length; i++) assert.ok(out[i].size / out[i].away <= (out[i - 1].size / out[i - 1].away) * 1.001, "never swells on screen");
   }

@@ -5,7 +5,7 @@ import { clamp, smooth, dot, sub, mix, along, unit, turn, cross, flipped, blendP
 import { floorSize } from "./handling.js";
 import { restHeight } from "./loose.js";
 import { GRAVITY, UP, plainPose } from "./stage.js";
-import { heldLength } from "./ball-size.js";
+import { heldLength, broadcastBall } from "./ball-size.js";
 
 // Seconds after the whistle: first bounce, second bounce, gathered in.
 // The bounces fall where the sound of a strip sack puts them.
@@ -104,7 +104,7 @@ function laySeen(c, { from, pose0, size0, to, me, other, lost, seed }) {
   // A point `d` ahead, x and y in half-heights of the picture.
   const seen = (d, x, y) => along(along(along(cam, f, d), r, x * sgn * d * half), up, y * d * half);
   // It keeps the size it had in his hands.
-  const big = size0;
+  const big = broadcastBall(c.ballK, c.scale) ? c.full * 0.62 : size0;
   const across = unit(cross(level(f), UP), [1, 0, 0]);
   const guard = (at, free) => {
     const v = sub(at, cam);

@@ -5,7 +5,6 @@ import { SNAP, onNewClock } from "../sim/play-clock.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { isFlip, deadBall, releaseLag, catchEased, catchBent, ballHolder } from "./motion.js";
 import { FOOTBALL_LENGTH as LENGTH, SPIRALS, createFootball, createHandover, ballistic, drawnPath, spiralPose, spiralNose, spun, spinRate, spinSign, smearFor, pose as poseOf, blendPose, endToward, flipped, braked, angleAbout, angleBetween, carry, restLace, turn, unit, sub, mix, length } from "../../gfx/football/index.js";
-
 import { HELD } from "../../gfx/football/ball-size.js";
 
 // The football in the Gameday world. This file reads the play (where the
@@ -220,7 +219,7 @@ export function createBall(material) {
       // A flip (the shovel) is pushed from the hip, not thrown: a lazy turn
       // and no trail behind it.
       const flip = b.state === "air" && isFlip(state);
-      // (In a hand it is drawn smaller than in the air.)
+      // (In a hand an oversized ball is drawn smaller than in the air.)
       const heldK = inEyes ? 0.6 : heldShare(scale, b.state === "carried");
       const who = !sn && b.state !== "dead" && b.state !== "air" ? (state.byId ? ballHolder(state) : null) : null;
       const whoId = who ? who.id : null;
