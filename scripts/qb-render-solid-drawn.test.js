@@ -172,11 +172,16 @@ test("after an incompletion two men closing on one spot stay apart", () => {
   assert.ok(least > 0.5, `apart (${least})`);
 });
 
-test("a man snapped in jet motion under center bends behind the quarterback, however the moment is reached", () => {
-  const s = M.engine.createSnap({ seed: 11, knobs: M.knobs.KNOBS, auto: true, ballX: M.field.CENTER_X, formation: "ucDoubles", dir: 1, concept: "verts", kill: "verts", coverage: "cover3", los: 35, down: 1, togo: 10, motion: { type: "jet" }, snapCount: 1 });
+function jetSnap(formation, concept) {
+  const s = M.engine.createSnap({ seed: 11, knobs: M.knobs.KNOBS, auto: true, ballX: M.field.CENTER_X, formation, dir: 1, concept, kill: "verts", coverage: "cover3", los: 35, down: 1, togo: 10, motion: { type: "jet" }, snapCount: 1 });
   M.engine.command(s, { type: "set" });
   for (let i = 0; i < 500 && !M.engine.readyToSnap(s); i++) M.engine.step(s, DT);
   M.engine.command(s, { type: "snap" });
+  return s;
+}
+
+test("a man snapped in jet motion under center bends behind the quarterback, however the moment is reached", () => {
+  const s = jetSnap("ucDoubles", "verts");
   const id = M.jet.jetMan(s), scale = 1.75, c = make();
   assert.ok(id);
   const hips = (d, who) => { const m = d.men.find((o) => o.id === who); return M.sk.toWorld(m.frame, M.sk.P(m.fk, M.sk.B.pelvis)); };
@@ -197,6 +202,10 @@ test("a man snapped in jet motion under center bends behind the quarterback, how
   assert.ok(most > 0.3 && least > 0.5 * scale, `passes ${least} from him`);
   assert.equal(M.jet.jetBend(s, s.byId[id], s.t, 0, scale), null, "and is back on his line");
   assert.deepEqual(c.layerErrors, []);
+  for (const concept of ["rpo", "zoneRead"]) {
+    const r = jetSnap("iPro", concept);
+    assert.ok(r.mesh && M.jet.jetMan(r) === r.motion.id, `and bends on ${concept} out of the I`);
+  }
 });
 
 test("a whole snap draws without errors and leaves the simulation alone", () => {

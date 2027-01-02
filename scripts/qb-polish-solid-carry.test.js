@@ -134,6 +134,9 @@ function staged(i = 0) {
     const c = s.byId[s.carrier];
     Object.assign(c, { x: 26, y: 50, vx: 0, vy: 6, carry: null });
     for (const b of s.blocks) if (b.t1 === null) b.t1 = s.t;
+    // Moves made at the real catch don't belong to the staged carry.
+    s.moves.length = 0;
+    s.misses.length = 0;
     startCarry(s, c);
     s.defense.forEach((d, n) => Object.assign(d, { x: 6 + n * 4, y: 15, vx: 0, vy: 0, blockedUntil: 0, down: 0 }));
     s.offense.forEach((p, n) => p !== c && Object.assign(p, { x: 6 + n * 4, y: 25, vx: 0, vy: 0 }));
@@ -156,6 +159,41 @@ test("after the catch the carrier goes round a blocked pair in his way", () => {
   assert.ok(c.y > 57, "he gets past");
   assert.ok(near > 0.7, `came within ${near}`);
   assert.ok(s.carryLanes.some((l) => l.id === c.id));
+});
+
+test("on a shovel a pair making way turns back when he is going to cross beyond it", () => {
+  let s = null;
+  let pair = null;
+  for (let i = 0; i < 20 && !pair; i++) {
+    s = createSnap({ ...base, los: 35, seed: 900 + i * 71, formation: "gunTrey", concept: "shovel", kill: "shovel", motion: null, runCredibility: 0.9 });
+    command(s, { type: "snap" });
+    const r = s.byId[s.rpoRun.flip];
+    let thrown = false;
+    for (let n = 0; n < 600 && s.phase !== "dead" && s.phase !== "yac"; n++) {
+      if (!thrown && s.phase === "live" && s.t >= 0.8) thrown = command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+      step(s);
+    }
+    if (s.phase !== "yac" || s.carrier !== r.id || s.struggle || s.tackle) continue;
+    pair = s.rpoRun.front.foes.find((f) => !f.two && s.byId[f.id].rush.phase === "engaged" && s.byId[f.id].rush.keepTo > s.t);
+  }
+  assert.ok(pair, "a pair is held at the catch");
+  const c = s.byId[s.carrier];
+  const d = s.byId[pair.id];
+  const b = s.byId[pair.by];
+  [...s.offense, ...s.defense].forEach((p, n) => ![c, d, b].includes(p) && Object.assign(p, { x: 4 + n * 2, y: 12, vx: 0, vy: 0 }));
+  d.rush.keepTo = s.t + 2;
+  pair.way = 1;
+  pair.turned = false;
+  const run = (x, vx) => {
+    Object.assign(c, { x, y: 33, vx, vy: 3 });
+    Object.assign(b, { x: 26, y: 35, vx: 0, vy: 0 });
+    Object.assign(d, { x: 26, y: 35.8, vx: 0, vy: 0 });
+    for (let n = 0; n < TRAFFIC.every; n++) step(s);
+  };
+  run(25.5, 0);
+  assert.equal(pair.way, 1, "it keeps its side while he is short of it");
+  run(25.5, 6);
+  assert.equal(pair.way, -1);
 });
 
 test("pursuers running together spread apart and still reach the carrier", () => {
@@ -189,7 +227,7 @@ test("a move begins before the miss and the beaten man goes by beside the carrie
       const m = s.misses[0];
       if (!m) continue;
       misses++;
-      const v = s.moves.find((q) => q.id === c.id && q.kind === m.kind && q.t0 <= m.t0);
+      const v = s.moves.filter((q) => q.id === c.id && q.kind === m.kind && q.t0 <= m.t0).pop();
       assert.ok(v && m.t0 - v.t0 > 0.2, "the move leads");
       assert.ok(v.on === d.id && v.at > v.t0);
       assert.ok(near > 0.7, `passed ${near} away`);
