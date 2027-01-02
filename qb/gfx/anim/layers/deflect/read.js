@@ -19,7 +19,7 @@ export const DEFLECT = {
   hop: 0.5, // highest jump, rig units
   step: 0.4, // most he shifts toward a ball he meets, rig units
   bend: 1.1, // most the drawn ball leaves the touch point to meet him
-  shrink: 0.6, // share of the way to held size the ball comes at a hand
+  shrink: 0.6, // share of the way to held size QB1's enlarged ball comes at a hand
   clear: true, // keep the drawn ball out of bodies it does not touch
 };
 
@@ -195,31 +195,20 @@ const M1 = {}, STEP = 1 / 60;
 // Whether he gets his hands in front of a ball coming at his body, as
 // the simulation settled at release. A man with his back turned may look
 // round for it near the catch. (A tape knows the touch itself.)
-function guards(b, p, rush, e, len) {
+function guards(b, p, rush, e, len, t) {
   const F = FLIGHT_BODY, men = b.lane && b.lane.men;
   if (!men || (rush && p.rush.phase === "engaged")) return false;
+  // Too soon for a free rusher to get his hands up. (The simulation
+  // judges that by when the ball would pass his middle.)
+  if (rush && Math.max(e, t) < F.guardRushFrom) return false;
   for (let i = 0; i < men.length; i++) {
     const m = men[i];
     if (m.id !== p.id) continue;
-    if (m.guards && m.looks) return e >= F.lookFrom - 0.02 && len * (1 - e / b.T) <= F.lookNear + 0.5;
+    if (m.guards && m.looks) return e >= F.lookFrom - 0.02 && len * (1 - e / b.T) <= F.lookNear + F.lookMore + 0.1;
     return !!m.guards;
   }
   return false;
 }
-// Whether reach `r` is, or may yet turn out to be, one in which a man
-// with his back turned looks round for the ball. (`look` can come onto a
-// reach already begun as late as the touch.)
-export function looksRound(s, r) {
-  if (!r || r.kind !== "lane") return false;
-  if (r.look) return true;
-  const b = s.ball, men = b && b.lane && b.lane.men, F = FLIGHT_BODY;
-  if (!men || !thrown(s) || r.hand === "both") return false;
-  const e = r.t - b.releaseT, len = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y);
-  if (e < F.lookFrom || len * (1 - e / b.T) > F.lookNear + 0.5) return false;
-  for (let i = 0; i < men.length; i++) if (men[i].id === r.id) return !!men[i].looks;
-  return false;
-}
-
 // Whether the ball is about to strike the body of `p`, who stands at
 // (x, y) moving at (vx, vy) `now` seconds into the flight. Fills o with
 // { e, part } and returns true when it will within `ahead` seconds.
@@ -279,7 +268,7 @@ export function strikes(s, p, x, y, vx, vy, now, ahead, o) {
   }
   if (!part) return false;
   if (e > end) return false;
-  if (!mate && e >= F.guardFrom - 0.02 && guards(b, p, rush, e, len)) return false;
+  if (!mate && e >= F.guardFrom - 0.02 && guards(b, p, rush, e, len, t)) return false;
   o.e = Math.max(F.first, e); o.part = part;
   return true;
 }
