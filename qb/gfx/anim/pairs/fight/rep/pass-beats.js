@@ -116,7 +116,7 @@ const NEXT = {
 // `onBeat(beat, name)` is called as each beat begins.
 export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
   const x = new Float64Array(N), v = new Float64Array(N), g = new Float64Array(N);
-  let name = rush, list = null, i = 0, left = start, gain = 1, rate = 1, count = 0, last = "";
+  let name = rush, list = null, i = 0, left = start, gain = 1, rate = 1, count = 0, last = "", fresh = false;
   const api = { x, name, count: 0, by: 1, step, open(n) { if (!list) name = n; } };
   function next() {
     if (count) {
@@ -126,8 +126,9 @@ export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
       if (pick === last) pick = pool[(pool.indexOf(pick) + 1) % pool.length];
       name = pick;
     }
-    list = EXCHANGES[name] || EXCHANGES.power; last = name; i = -1; count++; api.count = count; api.name = name;
-    gain = 0.9 + R() * 0.25; rate = (0.9 + R() * 0.2) * tempo;
+    // The first attack comes straight off the hit.
+    list = EXCHANGES[name] || EXCHANGES.power; last = name; i = !count && list.length > 2 && list[0].hold < 0.2 ? 0 : -1; count++; fresh = true; api.count = count; api.name = name;
+    gain = (count <= 2 ? 1.1 : 0.9) + R() * 0.2; rate = (0.9 + R() * 0.2) * tempo;
   }
   // `amp` sizes the whole fight.
   function step(amp) {
@@ -139,7 +140,7 @@ export function createBeats(R, rush, start, onBeat, others, tempo = 1) {
       left += B.hold * rate;
       for (let c = 0; c < N; c++) g[c] = B.v[c] * gain;
       api.by = B.by;
-      onBeat(B, name, i === 0);
+      onBeat(B, name, fresh); fresh = false;
     }
         for (let c = 0; c < N; c++) {
       const w = STIFF[c], goal = g[c] * amp;

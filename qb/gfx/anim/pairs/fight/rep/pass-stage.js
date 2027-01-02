@@ -3,6 +3,7 @@
 import { replayed, tackleAt } from "../../../sim-read.js";
 import { sat } from "../../math.js";
 
+const shows = new WeakMap();
 const stateOf = (spec) => (spec.sim && spec.sim.state ? spec.sim.state() : null);
 
 export function createStage(spec) {
@@ -10,25 +11,40 @@ export function createStage(spec) {
   const rush = () => (b && b.rush) || null;
   const s0 = a && b ? stateOf(spec) : null;
   const S = s0 && s0.screen && typeof s0.screen === "object" && !s0.screen.option ? s0.screen : null;
-    return {
-    // How crowded each side of the pair is by the blocker's teammates,
-    // looking along (fx, fy): [left, right] in `o`. A free lineman about
-    // to help counts for more. Defenders are left out, as above.
+    const mine = { x: 0, y: 0, t: 0 };
+  return {
+    // How crowded the picture is on each side of the pair by the blocker's
+    // teammates, looking along (fx, fy): [left, right] in `o`. A free
+    // lineman about to help counts for more, and so does a rusher another
+    // rep already shows in that gap. Defenders are not read.
     crowd(fx, fy, o) {
       o[0] = o[1] = 0;
       const s = stateOf(spec);
       if (!s || !a || !b || !Array.isArray(s.offense)) return o;
-      const live = !replayed(s), r = rush();
+      const live = !replayed(s), r = rush(), shown = shows.get(s);
       for (const p of s.offense) {
         if (!p || p === a || p === s.qb || !Number.isFinite(p.x) || !Number.isFinite(p.y) || p.down > 0) continue;
         const dx = (p.x - a.x) / scale, dy = (p.y - a.y) / scale, al = dx * fx + dy * fy, ac = -dx * fy + dy * fx, d = Math.abs(ac);
-        if (d > 4 || al < -2.5 || al > 3) continue;
-        const k = live && p.block, free = !!k && !k.engaged && !k.rusherId && (p.pos === "OL" || !!k.help);
-        let w = sat((3.6 - d) / 2.6) * (p.pos === "OL" || k ? 1 : 0.4);
-        if (free) w = w * 1.6 + (r && r.dbl === p.id ? 1.5 : 0.3);
+        if (d > 4.5 || al < -3 || al > 3) continue;
+        const k = live && p.block, liner = p.pos === "OL" || !!k;
+        const free = !!k && !k.engaged && !k.rusherId && (p.pos === "OL" || !!k.help);
+        let w = sat((3.2 - d) / 2.4) * (liner ? 0.6 : 0.3);
+        if (free) w = w * 1.5 + (r && r.dbl === p.id ? 2 : 0.2);
+        const other = shown && shown.get(p.id);
+        // His rusher shows toward this pair.
+        if (other && s.t - other.t < 0.5 && other.x * -ac * -fy + other.y * -ac * fx > 0) w += 1.2 * sat((4.5 - d) / 2);
         o[ac > 0 ? 0 : 1] += w;
       }
       return o;
+    },
+    // Tells other reps which way across the picture this rusher is shown.
+    tell(x, y) {
+      const s = stateOf(spec);
+      if (!s || !a) return;
+      let shown = shows.get(s);
+      if (!shown) shows.set(s, (shown = new Map()));
+      mine.x = x; mine.y = y; mine.t = s.t;
+      shown.set(a.id, mine);
     },
     // How far the blocker stands off the middle of the quarterback's view,
     // in radians, + to the left.

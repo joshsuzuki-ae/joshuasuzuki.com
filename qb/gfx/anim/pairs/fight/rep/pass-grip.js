@@ -15,7 +15,7 @@ const to = (o, g, w, z = 1) => { for (let i = 0; i < 2; i++) { o.v += ((g - o.x)
 const STRIKES = { chop: [0.13, 0.16, 0.08], swipe: [0.12, 0.04, 0.16], rip: [0.13, -0.16, 0.06], jab: [0.16, -0.08, 0.05], swim: [0.1, 0.3, 0.12] };
 
 export const createGrip = (S) => ({
-  S, az: fol(0.3), el: fol(-0.2), arm: fol(), flare: fol(0.6), twist: fol(), off: fol(), pull: fol(), mate: fol(),
+  S, az: fol(0.3), el: fol(-0.2), arm: fol(), flare: fol(0.6), twist: fol(), off: fol(), pull: fol(), give: fol(), ta: 0.3, te: 0.2, mate: fol(),
   gAz: 0.3, gEl: -0.2, gArm: 0, gFlare: 0.6, gTwist: 0, gOff: 0, gMate: 0, stiff: 22,
   u: 1, dur: 0.2, hit: STRIKES.jab, amp: 1,
   arcW: fol(), gArc: 0, arcA: 0, away: fol(), up: fol(), gAway: 0, gUp: 0,
@@ -28,36 +28,32 @@ const P0 = T.v3(), N0 = T.v3(), P1 = T.v3(), N1 = T.v3(), C0 = T.v3(), CQ = T.v4
 const CEN = [[0.14, 0.237, 0.056], [-0.14, 0.237, 0.056]];
 const LIFT = 0.02;
 
+// Places a grip falls back to when its own is out of reach.
+const NEAR = [[-0.5, -0.2], [0, -0.3], [0.3, 0.2], [0.7, 0.5], [1.1, 0.6], [0.6, -0.4], [1.5, 0.4], [0.2, 0.8], [1.0, 1.1], [2.0, 0.5]];
+const far = (a, b) => len(T.subTo(D0, a, b));
+
 // The grip on O's side `sg` nearest (az, el) that a shoulder at `so` reaches.
-// Returns how far short it still falls.
 function reachFor(O, sg, az, el, so, most, least, h) {
   onShell(P0, N0, O, sg, az, el, LIFT);
-  let d = len(T.subTo(D0, P0, so)), want = 0;
-  if (d > most || h.pull.x > 0.01) {
-    // Toward where the shoulder is, seen from under the pad.
-    T.atTo(C0, O.p[4], O.q[4], CEN[sg > 0 ? 0 : 1], O.k);
-    T.qrotTo(D0, T.qiTo(CQ, O.q[4]), T.subTo(D0, so, C0));
-    const l = len(D0) || 1;
-    const ta = clamp(Math.atan2(D0[0] * sg, D0[2]), AZ_LO, 2.4), te = clamp(Math.asin(clamp(D0[1] / l, -1, 1)), -0.7, 0.9);
-    if (d > most) {
-      // First guess from the overshoot, then one refinement.
-      const span = Math.max(0.15, Math.hypot(ta - az, te - el) * 0.26 * O.k);
-      want = sat((d - most) / span * 1.1);
-      onShell(P1, N1, O, sg, lerp(az, ta, want), lerp(el, te, want), LIFT);
-      const d1 = len(T.subTo(D0, P1, so));
-      if (d1 > most && d - d1 > 1e-3) want = sat(want * (d - most) / (d - d1));
-      else if (d1 > most) want = 1;
+  let d = far(P0, so), want = 0;
+  if (d > most) {
+    // The nearest place in reach that is least far from the one asked for.
+    let best = 1e9, ba = h.ta, be = h.te;
+    for (let i = -1; i < NEAR.length; i++) {
+      const ca = i < 0 ? h.ta : NEAR[i][0], ce = i < 0 ? h.te : NEAR[i][1];
+      const dc = far(onShell(P1, null, O, sg, ca, ce, LIFT), so);
+      const cost = Math.max(0, dc - most * 0.95) * 12 + Math.hypot(ca - az, ce - el) * 0.25 + (i < 0 ? -0.08 : 0);
+      if (cost < best) { best = cost; ba = ca; be = ce; }
     }
-    const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 30 : 10)) : (h.pull.x = want);
-    if (k > 0.001) { onShell(P0, N0, O, sg, lerp(az, ta, k), lerp(el, te, k), LIFT); d = len(T.subTo(D0, P0, so)); }
+    if (h.pull.x < 0.05 || !h.sp) { h.ta = ba; h.te = be; } else { h.ta += (ba - h.ta) * 0.15; h.te += (be - h.te) * 0.15; }
+    const dc = far(onShell(P1, null, O, sg, h.ta, h.te, LIFT), so);
+    want = d - dc > 1e-3 ? sat(((d - most) / (d - dc)) * 1.15) : 0;
   }
-  if (d < least) {
-    // Crowded: the hand gives way outward and down along the body.
-    const k = sat((least - d) / (0.2 * O.k));
-    onShell(P1, N1, O, sg, clamp(az + 0.5 * k, AZ_LO, AZ_HI), clamp(el - 0.5 * k, EL_LO, EL_HI), LIFT);
-    T.mixTo(P0, P0, P1, k); T.normTo(N0, T.mixTo(N0, N0, N1, k));
-    d = len(T.subTo(D0, P0, so));
-  }
+  const k = h.sp ? sat(to(h.pull, want, want > h.pull.x ? 30 : 8)) : (h.pull.x = want);
+  if (k > 0.001) { az = lerp(az, h.ta, k); el = lerp(el, h.te, k); onShell(P0, N0, O, sg, az, el, LIFT); d = far(P0, so); }
+  // Crowded: the hand gives way outward and down along the body.
+  const c = h.sp ? sat(to(h.give, sat((least - d) / (0.2 * O.k)), 14)) : 0;
+  if (c > 0.001) { onShell(P0, N0, O, sg, clamp(az + 0.5 * c, AZ_LO, AZ_HI), clamp(el - 0.5 * c, EL_LO, EL_HI), LIFT); d = far(P0, so); }
   return d - most;
 }
 
@@ -85,7 +81,7 @@ const ARM = { at: null, q: null, pole: null, soft: 0.03, limit: 1.3 };
 export function placeGrip(m, o, h, fw, lat, rest, M) {
   T.rewind();
   const P = m.P, S = h.S, so = P.p[S.arm.a], k = P.k, O = o.P, os = SIDES[S.i ^ 1];
-  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.98 + 0.07 * k, most = full * 0.9 + 0.06 * k;
+  const full = (S.arm.lu + S.arm.ll) * k, reach = full * 0.98 + 0.07 * k, most = full * 0.84 + 0.07 * k;
   if (!h.sp) { h.az.x = h.gAz; h.el.x = h.gEl; h.arm.x = h.gArm; h.flare.x = h.gFlare; h.twist.x = h.gTwist; h.off.x = h.gOff; }
   const az = to(h.az, h.gAz, h.stiff, 0.8), el = to(h.el, h.gEl, h.stiff, 0.8), arm = sat(to(h.arm, h.gArm, 16));
   const flare = to(h.flare, h.gFlare, 18, 0.8), twist = to(h.twist, h.gTwist, 20), off = sat(to(h.off, h.gOff, 14));

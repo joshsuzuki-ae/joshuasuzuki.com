@@ -24,7 +24,7 @@ import { CH, createBeats } from "./pass-beats.js";
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, `gap` the room left
 // between the drawn trunks.
-const TUNE = { leanA: 0.56, leanB: 0.62, hipA: 0.85, hipB: 0.86, gap: 0.22, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.4, fb: 0.75, slip: 0.1, show: 0.64, lo: 0.3, hi: 0.95, most: 0.68, dbl: 0.2, dshare: 0.6, mdbl: 0.2 };
+const TUNE = { leanA: 0.58, leanB: 0.6, hipA: 0.86, hipB: 0.88, gap: 0.24, build: 0.75, clear: 1.6, onto: 0.95, share: 0.3, fa: 0.5, fb: 0.8, slip: 0.1, show: 0.62, lo: 0.35, hi: 0.85, most: 0.6, dbl: 0.25, dshare: 0.4, mdbl: 0.2 };
 // Radians round the blocker, off the line from the quarterback, that each
 // move has gained as it comes free in the shaped pocket.
 const ROUND = { speed: 1.05, power: 0.9, inside: 1.1, swim: 1.0 };
@@ -46,7 +46,7 @@ const INNER = ["power", "swim", "power", "inside", "power", "swim", "power", "in
 // Where hands hold: [round, up, on the arm, kind].
 const HOLDS = {
   // The rusher's hand on the side he shows, round the outer edge of the pad.
-  lock: [[1.9, 0.45, 0, "shoulder"], [2.2, 0.65, 0, "shoulder"], [1.75, 0.3, 0, "shoulder"], [2.1, 0.4, 0, "shoulder"]],
+  lock: [[1.65, 0.4, 0, "shoulder"], [1.9, 0.6, 0, "shoulder"], [1.5, 0.2, 0, "shoulder"], [1.85, 0.3, 0, "shoulder"]],
   // The blocker's under it, into the rusher's chest.
   under: [[0.3, -0.1, 0, "chest"], [0.6, -0.25, 0, "chest"], [0.1, 0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
   edgeUnder: [[0.5, 0.2, 0, "shoulder"], [0.8, 0.1, 0, "shoulder"], [0.3, -0.1, 0, "chest"], [0.9, 0.0, 1, "arm"]],
@@ -124,7 +124,7 @@ export function rep(spec) {
   const letAt = 0.15 + turnOf * 0.6, drops = R() < 0.5;
 
   const C = { x: 0, y: 0, vx: 0, vy: 0, axis: fol(), go: fol(), across: fol(), held: null, held0: 0, swung: 0, far: 0, u0: null, du: 0, want: 0 };
-  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.55), push: fol(), round: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol(), skew: fol(), square: fol(), th: fol(), slip: fol(), stall: fol(), mate: fol(), knock: fol(), gone: fol(), amp: fol(1), dodge: fol(), hx: fol(), hy: fol() };
+  const Q = { off: fol(), surge: fol(), sway: fol(), open: fol(), fa: fol(1), fb: fol(1), room: fol(), cx: fol(), cy: fol(), odds: fol(), win: fol(), D: fol(0.55), push: fol(), round: fol(), drive: fol(), home: fol(), kx: fol(), ky: fol(), near: fol(), more: fol(), calm: fol(), help: fol(), face: fol(), ox: fol(), oy: fol(), skew: fol(), square: fol(), th: fol(), slip: fol(), stall: fol(), mate: fol(), knock: fol(), gone: fol(), amp: fol(1), dodge: fol(), trim: fol(), piv: fol(0.3) };
   const S = { off: 0, surge: 0, drive: 0, sway: 0, open: 0, fa: 1, fb: 1, arcW: 0, arcA: 0, loose: 0, ang: 0, rip: 0, a: blankMan(), b: blankMan() };
   let t = 0, first = true, out = null, ot = 0, way = 0;
   let due = Infinity, won = 0, winAt = 0, from = 0;
@@ -141,7 +141,7 @@ export function rep(spec) {
     const Sh = SHAPES[P.build], st = k ? rush : style.a;
     const enter = spec.enter && spec.enter[k];
     const lead = !k && edge ? -outward : R() < 0.5 ? 1 : -1;
-    const gait = createGait(P, rng(hash(`gait|${read.seed}|${k}`)), { width: (k ? 0.24 : 0.28) + st.wide + jit(0.03), stagger: (k ? 0.17 : edge ? 0.18 : 0.12) + st.stag + jit(0.04), lead, stride: st.stride * (0.95 + R() * 0.1), lift: 0.065 + (st.lift || 0) + R() * 0.015, splay: 0.14 + R() * 0.14 });
+    const gait = createGait(P, rng(hash(`gait|${read.seed}|${k}`)), { width: (k ? 0.23 : 0.27) + st.wide + jit(0.03), stagger: (k ? 0.17 : edge ? 0.18 : 0.12) + st.stag + jit(0.04), lead, stride: st.stride * (0.95 + R() * 0.1), lift: 0.065 + (st.lift || 0) + R() * 0.015, splay: 0.14 + R() * 0.14 });
     return {
       k, P, s: k ? -1 : 1, ru: Sh[5].r * P.k, rf: Sh[6].r * P.k, flare: k ? 0.75 + R() * 0.2 : st.flare, gait, enter,
       lean: (k ? TUNE.leanB : TUNE.leanA) + st.lean + jit(0.08),
@@ -150,7 +150,7 @@ export function rep(spec) {
       pitch: fol(), rise: fol(), turn: fol(), roll: fol(), load: fol(), bob: fol(), drop: fol(), back: fol(0.05), wide: fol(1), gx: fol(), gy: fol(), up: fol(), yaw: fol(), shift: fol(),
       hands: SIDES.map(createGrip), elbow: [null, null], fig: { pos: [0, 0, 0], reach: 0.8, shrug: 0.12, hands: [{ at: [0, 0, 0] }, { at: [0, 0, 0] }] },
       f: [1, 0, 0], l: [0, 1, 0], vel: [0, 0], was: null, at: [0, 0, 0], others: [[0, 0, 0.45], [0, 0, 0.45]],
-      o: { back: 0.05, wide: 1, heel: 0.05, others: null, free: false, tempo: 1 },
+      o: { back: 0.05, wide: 1, heel: 0.05, others: null, free: false, tempo: 0.92 },
       rest: [0, 1].map(() => ({ at: [0, 0, 0], n: [0, 0, 0], f: [0, 0, 0], p: [0, 0, 0] })),
       fw: [0, 0, 0], lat: [[0, 0, 0], [0, 0, 0]], hold: [HOLDS.low[0], HOLDS.low[0]],
     };
@@ -178,8 +178,9 @@ export function rep(spec) {
 
   // ---- The course of the rep.
   function onBeat(B, name, opens) {
+    if (out) return;
     if (opens) { if (!won) api.move = name; api.moves.push(name); }
-    if (won || out) return;
+    if (won) return;
     men[B.by].gait.kick(2); men[1 - B.by].gait.kick(1);
     if (B.hit) {
       // One hand of a man leaves at a time, and the grip the quarterback
@@ -199,7 +200,7 @@ export function rep(spec) {
       else fit(B.by, R() < 0.5 ? 0 : 1);
     }
   }
-  const beats = createBeats(R, rush.name, hitAt + (stage.brief ? 0.12 : 0.24) + R() * 0.08, onBeat, spec.others, stage.brief ? 0.75 : 1);
+  const beats = createBeats(R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, stage.brief ? 0.75 : 1);
   const oddsNow = () => {
     const o = clamp(read.odds(due) * 2 - 1, -1, 1);
     return Number.isFinite(due) ? Math.max(o, clamp(1 - (due - 0.5) / 1.2, -1, 1)) : o;
@@ -242,11 +243,16 @@ export function rep(spec) {
     const q = read.aim(), ax = q ? Math.atan2(A.y - q[1], A.x - q[0]) : C.axis.x;
     const skew = wrap(C.axis.x - ax), fx = Math.cos(ax), fy = Math.sin(ax);
     stage.crowd(fx, fy, crowd);
-    let s = clamp(skew * (edge ? 5 : 2.5), -1.5, 1.5) + (crowd[1] - crowd[0]) * 0.9 - help * 2;
-    s += (meant || side) * (edge ? 0.6 : 0.5);
-    if (edge) s += outward * 0.4;
-    // Some show toward the middle, so that no lane opens up it every time.
-    else s += clamp(stage.bearing() * 2, -0.5, 0.5) * (own < 0.45 ? -1 : 0.6);
+    if (edge) {
+      // Off the edge he stays on the side the simulation has him.
+      const e = skew * 6 + (meant || side) * 0.5 + outward * 0.3;
+      return e >= 0 ? 1 : -1;
+    }
+    let s = clamp(skew * 3, -1.5, 1.5) + clamp(crowd[1] - crowd[0], -2.5, 2.5) * 0.8 - help * 2.5;
+    s += (meant || side) * 0.4;
+    // Often toward the middle, where the quarterback is looking and where
+    // a lane would otherwise open.
+    s -= clamp(stage.bearing() * 3, -1, 1) * (own < 0.7 ? 0.9 : -0.5);
     return Math.abs(s) < 0.05 ? side : s > 0 ? 1 : -1;
   }
   function turnTo(sd) {
@@ -292,7 +298,7 @@ export function rep(spec) {
 
   // ---- Shape.
   function body(G, X, o, sg) {
-    G.pitch = X[o] * 0.9; G.rise = X[o + 1] * 0.85; G.turn = X[o + 2] * sg * 0.8; G.roll = X[o + 3] * sg * 0.8; G.nod = X[o + 4] * 0.7; G.hip = X[o + 5] * sg * 1.3;
+    G.pitch = X[o] * 0.8; G.rise = X[o + 1] * 0.8; G.turn = X[o + 2] * sg * 0.6; G.roll = X[o + 3] * sg * 0.75; G.nod = X[o + 4] * 0.7; G.hip = X[o + 5] * sg;
   }
   function shape(help, M) {
     // With the ball gone they fight on a little less, each pair letting go
@@ -302,10 +308,15 @@ export function rep(spec) {
     const since = overAt < 0 ? 0 : t - overAt;
     const gone = to(Q.gone, overAt >= 0 && !won && stage.thrown() ? ramp(since, letAt, letAt + 0.3) : out ? Q.gone.x : 0, 10);
     const calm = to(Q.calm, !won && !out && over ? (stage.thrown() ? 0.3 + 0.7 * gone : 1) : out ? Q.calm.x : 0, 6);
-    const X = beats.step(to(Q.amp, (1 - 0.3 * calm) * (1 - 0.3 * sat(Q.mate.x)), 8));
+    const X = beats.step(to(Q.amp, (1 - 0.3 * calm) * (1 - 0.3 * sat(Q.mate.x)) * (coming ? 1 : 1 - 0.35 * sat(Math.abs(Q.help.x))), 8));
     const sg = to(Q.home, side, 10);
     body(S.a, X, CH.apitch, sg); body(S.b, X, CH.bpitch, sg);
-    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 1.0 : 1.3); S.sway = X[CH.sway] * sg * 1.25; S.surge = X[CH.surge] * 0.8; S.open = X[CH.gap] * 0.7;
+    // Locked together, they rock more nearly as one.
+    const rr = (S.a.roll + S.b.roll) / 2, tt = (S.a.turn + S.b.turn) / 2, pp = (S.a.pitch - S.b.pitch) / 2;
+    S.a.roll = lerp(S.a.roll, rr, 0.4); S.b.roll = lerp(S.b.roll, rr, 0.4);
+    S.a.turn = lerp(S.a.turn, tt, 0.3); S.b.turn = lerp(S.b.turn, tt, 0.3);
+    S.a.pitch = lerp(S.a.pitch, pp + 0.03, 0.4); S.b.pitch = lerp(S.b.pitch, 0.03 - pp, 0.4);
+    S.ang = X[CH.ang] * (X[CH.ang] < 0 ? 0.8 : 1.0); S.sway = X[CH.sway] * sg * 1.1; S.surge = X[CH.surge] * 0.8; S.open = X[CH.gap] * 0.7;
     S.fa = TUNE.fa; S.fb = TUNE.fb; S.arcW = 0; S.loose = 0; S.rip = 0; S.off = 0;
 
     // The hit: they close hard, are pressed together, and the blocker is
@@ -313,8 +324,8 @@ export function rep(spec) {
     const u = t - hitAt;
     if (u < 0.7) {
       const press = pulse(u, 0.08, 0.16), kick = pulse(u - 0.07, 0.09, 0.34), snap = pulse(u - 0.07, 0.07, 0.25);
-      S.open += 0.1 * (1 - smooth(u / 0.1)) - 0.12 * press;
-      S.a.rise += 0.12 * kick - 0.05 * press; S.a.pitch += 0.14 * (1 - smooth(u / 0.12)) - 0.3 * kick; S.a.roll -= 0.36 * sg * kick; S.a.turn -= 0.3 * sg * kick; S.a.nod += 0.45 * snap;
+      S.open += 0.05 * (1 - smooth(u / 0.1)) - 0.1 * press;
+      S.a.rise += 0.13 * kick - 0.06 * press; S.a.pitch += 0.16 * (1 - smooth(u / 0.12)) - 0.34 * kick; S.a.roll -= 0.4 * sg * kick; S.a.turn -= 0.3 * sg * kick; S.a.nod += 0.45 * snap;
       S.b.rise += 0.08 * kick - 0.08 * (1 - smooth(u / 0.12)); S.b.pitch += 0.2 * (1 - smooth(u / 0.16)) - 0.12 * kick; S.b.roll += 0.32 * sg * kick; S.b.turn += 0.25 * sg * kick; S.b.nod += 0.4 * snap;
       S.sway -= 0.1 * sg * kick; S.ang += 0.1 * kick;
     }
@@ -379,7 +390,7 @@ export function rep(spec) {
     S.off *= Ks; S.sway *= Ks; S.ang *= Ks; S.surge *= K * (S.surge < 0 ? 1 - Q.near.x : 1);
     if (S.drive < 0) S.drive *= 1 - Q.near.x;
     // They settle back over their own ground before being handed back.
-    const c = 1 - 0.7 * calm;
+    const c = 1 - 0.8 * calm;
     S.sway *= c; S.surge *= c; S.drive *= c;
     to(Q.help, won ? 0 : help, won ? 5 : 8);
     return w;
@@ -396,13 +407,13 @@ export function rep(spec) {
       // Held up while the blocker answers, let run while the rusher drives.
       g += clamp(S.surge * 0.7, -0.13, 0.13) * k * (1 - sat(Q.win.x * 2)) * (1 - Q.calm.x);
     }
-    return pace(Q.stall, g, 14, 1.8);
+    return pace(Q.stall, g, 14, 1.3);
   }
 
   const api = {
     poses, move: "hold", moves: [], style, rush: rush.name, quiet: false, resets: 0, fits: [[], []],
-    blendIn: stage.brief ? 0.22 : 0.3, blendOut: rounds ? 0.42 : 0.5, holdOut: 0.2,
-    holdFor: { get shed() { return rounds ? 0.1 : 0.15; }, get release() { return read.won() && !stage.yields ? (rounds ? 0.1 : 0.15) : stage.brief ? 0.15 : stage.thrown() ? 0.15 + 0.4 * turnOf : 0.3; } },
+    blendIn: stage.brief ? 0.22 : 0.28, blendOut: rounds ? 0.42 : 0.5, holdOut: 0.2,
+    holdFor: { get shed() { return rounds ? 0.1 : 0.15; }, get release() { return read.won() && !stage.yields ? (rounds ? 0.1 : 0.15) : stage.brief ? 0.15 : stage.thrown() ? 0.2 + 0.35 * turnOf : 0.3; } },
     inertia: { in: { brake: true, stiff: 5.5, ends: true, maxLin: 5 }, out: { stiff: 4.5, ends: true, maxLin: 5, maxV: 8, steady: {}, swing: 0.05, knees: true } },
     part: { way: () => parting() },
     // Held on only while handing back would put one man inside the other.
@@ -421,7 +432,7 @@ export function rep(spec) {
     step,
     dispose() { if (gave[0] || gave[1]) tellMoved(spec.sim.b, null); const m = spec.sim && mateNow(spec.sim.b); if (m) { m.on = 0; m.push = 0; } },
   };
-  let span = 0.9, mateSide = 0, M = null, mateHand = -1, coming = 0, struck = false, answerAt = -9, answer = 0;
+  let span = 0.9, aimA = 0, mateSide = 0, M = null, mateHand = -1, coming = 0, struck = false, answerAt = -9, answer = 0;
 
   function step(A, B, outcome) {
     if (outcome && !out) leave(A, B, outcome);
@@ -483,7 +494,7 @@ export function rep(spec) {
     neighbours(around, fx0, fy0);
     const w = shape(help, M);
     const set = (o, g, k, z) => (first ? (o.x = g) : to(o, g, k, z));
-    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 16, 1.6), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 20, 2.0), drive = set(Q.drive, S.drive, 14);
+    const off = set(Q.off, S.off * (0.85 + 0.15 * size), 20), surge = first ? (Q.surge.x = S.surge) : pace(Q.surge, S.surge, 16, 1.3), sway = first ? (Q.sway.x = S.sway) : pace(Q.sway, S.sway, 18, 1.5), drive = set(Q.drive, S.drive, 14);
     const open = set(Q.open, S.open, 30), fa = set(Q.fa, S.fa, 10), fb = set(Q.fb, S.fb, 10);
     const D = Q.D.x;
     // Held, he stands off the line of sight. Winning, he comes round.
@@ -491,7 +502,7 @@ export function rep(spec) {
     const held = staging(view);
     const wonTh = Math.asin(clamp(off / Math.max(D, 0.7), -0.97, 0.97));
     const into = smooth(w / 0.5);
-    let th = lerp(held, wonTh + held * (1 - sat(w * 1.5)) * 0.5, into);
+    let th = lerp(held, wonTh + held * (1 - sat(w * 1.5)) * 0.5, rounds && sh ? smooth(w / 0.8) : into);
     if (rounds) {
       let more = 0;
       const q = won && !out && sh && read.aim();
@@ -521,23 +532,23 @@ export function rep(spec) {
     const tc = Math.cos(berth.turn), ts = Math.sin(berth.turn);
     const line = ax + th, fx = Math.cos(line), fy = Math.sin(line);
     // The frame each faces from: the line of sight while held.
-    const base = ax - Q.skew.x * view * (1 - into);
+    const base = ax - Q.skew.x * view * (1 - smooth(w));
     const rel = th - berth.turn - (base - ax);
     // The blocker stays planted and the rusher swings round him.
-    const piv = lerp(lerp(TUNE.share, TUNE.dshare, sat(Math.abs(Q.help.x))), 0.38, w);
+    const piv = set(Q.piv, lerp(lerp(TUNE.share, TUNE.dshare, sat(Math.abs(Q.help.x))), 0.45, smooth(w)), 8);
     clearOf(fx0, fy0);
     if (rounds && !out) onto(B, w);
-    lend(w);
     const lag = stall(), cs = hypot2(C.vx, C.vy) || 1;
     const bx = -Math.sin(base), by = Math.cos(base);
     // Sway runs across the line of sight.
     const anchor = (0.5 - piv) * D;
-    const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + Q.hx.x + fx0 * (surge + drive) + bx * sway - (C.vx / cs) * lag - fx0 * anchor;
-    const cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + Q.hy.x + fy0 * (surge + drive) + by * sway - (C.vy / cs) * lag - fy0 * anchor;
+    const cx = C.x + Q.cx.x + Q.kx.x + Q.ox.x + fx0 * (surge + drive) + bx * sway - (C.vx / cs) * lag - fx0 * anchor;
+    const cy = C.y + Q.cy.x + Q.ky.x + Q.oy.x + fy0 * (surge + drive) + by * sway - (C.vy / cs) * lag - fy0 * anchor;
     mid0 = cx; mid1 = cy;
     // Which way the helmets pass, easing through the middle.
-    const pass = clamp((w > 0.3 ? rel : Q.home.x * 0.5 + rel) / 0.3, -1, 1);
+    const pass = clamp(lerp(Q.home.x * 0.5 + rel, rel, into) / 0.3, -1, 1);
     const slip = set(Q.slip, (TUNE.slip + Q.dodge.x) * pass * size * (1 - into), 12);
+    if (!out) stage.tell(bx * side, by * side);
     const free = out ? smooth(ot / 0.4) : 0;
     const travel = sat(hypot2(C.vx, C.vy) / 3);
 
@@ -547,10 +558,10 @@ export function rep(spec) {
       let pg = G.pitch, rg = G.rise, tg = G.turn * (k ? -1 : 1), og = G.roll * s;
       // Each leans off the other's helmet.
       og -= pass * 0.1 * (1 - free) * (1 - w);
-      const shift = to(m.shift, out ? 0 : G.hip * s, 14);
+      const shift = pace(m.shift, out ? 0 : G.hip * s, 14, 0.8);
       // Driving forward he leans in; giving ground he sits back a little.
       pg += (go > 0 ? 0.025 : 0.015) * go; rg -= 0.012 * Math.abs(go);
-      og += clamp(C.across.x * s, -3, 3) * 0.03;
+      og += clamp(C.across.x * s, -3, 3) * 0.02;
       if (out === "shed") {
         const e = ramp(ot, 0, 0.5);
         if (k) { tg *= 1 - e; og = -way * -0.14 * (1 - ramp(ot, 0.3, 0.8)); pg = 0.12; rg = 0.02; }
@@ -562,7 +573,7 @@ export function rep(spec) {
       const pitch = soft(m.lean - m.up.x + set(m.pitch, pg, 40, 0.9) + breathe, 0.12, 1.0, 0.08);
       const rise = set(m.rise, rg, 40, 0.9);
       const turn = clamp(set(m.turn, tg, 36, 0.9), -0.75, 0.75);
-      const roll = 0.5 * Math.tanh((set(m.roll, og, 36, 0.9) + load * 0.05) / 0.5);
+      const roll = 0.42 * Math.tanh((set(m.roll, og, 36, 0.9) + load * 0.05) / 0.42);
       let yaw = base + (k ? PI + rel * fb : rel * fa);
       if (rounds && w > 0) {
         // Carried round, the rusher keeps his chest to the quarterback.
@@ -597,7 +608,7 @@ export function rep(spec) {
       } else { yaw += berth.turn; m.yaw.v = first ? 0 : clamp(wrap(yaw - m.yaw.x) / DT, -5, 5); m.yaw.x = yaw; }
       const f = m.f, l = m.l;
       f[0] = Math.cos(yaw); f[1] = Math.sin(yaw); l[0] = -f[1]; l[1] = f[0];
-      const hz = soft(m.hip + rise + m.bob.x, 0.72, 1.06, 0.04) * P.k;
+      const hz = soft(m.hip + rise + m.bob.x, 0.78, 1.04, 0.04) * P.k;
       let x, y;
       if (out) { exitAt(m, I, A, B); x = m.ex.x; y = m.ey.x; }
       else {
@@ -628,7 +639,6 @@ export function rep(spec) {
       m.go = go;
       setTrunk(P, fig);
       P.q[5] = slerp(fig.chest, fig.head, 0.6); P.place(6);
-      for (const Sd of SIDES) { P.q[Sd.pad] = P.q[Sd.clav]; P.place(Sd.pad); }
     }
 
     // Spacing, by the room between the drawn trunks.
@@ -637,7 +647,7 @@ export function rep(spec) {
       const need = Math.max(room.trunk, room.head);
       // Helmets in the way slip further past each other.
       to(Q.dodge, clamp(Q.dodge.x + (room.head - room.trunk) * 0.3 - 0.002, 0, 0.14), 10);
-      const goal = clamp(D + clamp(need, -0.4, 0.5), 0.25, 1.4);
+      const goal = clamp(D + clamp(need, -0.4, 0.5), 0.38 * size, 1.2);
       if (first) Q.D.x = goal;
       else {
         to(Q.D, goal, goal > D ? 30 : 18);
@@ -658,7 +668,7 @@ export function rep(spec) {
     }
 
     for (const m of men) legs(m, around, travel);
-    { const a = poses[0].p, b = poses[1].p; span += (hypot2((b[1][0] + b[5][0] - a[1][0] - a[5][0]) / 2, (b[1][1] + b[5][1] - a[1][1] - a[5][1]) / 2) - span) * 0.05; }
+    trim(w);
     arms(fx, fy, w);
     finish(poses[0]); finish(poses[1]);
     if (spec.around && spec.sim && spec.sim.b) tell();
@@ -673,11 +683,11 @@ export function rep(spec) {
     if (q) {
       const dx = A.x - q[0], dy = A.y - q[1], d = hypot2(dx, dy);
       skew = wrap(C.axis.x - Math.atan2(dy, dx));
-      on = ramp(d, 1.2, 2.5) * (1 - ramp(Math.abs(skew), edge ? 1.5 : 1.2, edge ? 2.2 : 1.9));
+      on = ramp(d, 1.0, 2.2) * (1 - ramp(Math.abs(skew), edge ? 1.5 : 1.3, edge ? 2.2 : 2.0));
       skew = clamp(skew, -1.6, 1.6);
     }
     if (first) { Q.skew.x = skew; Q.square.x = on; }
-    else { to(Q.skew, skew, 8); to(Q.square, on, 6); }
+    else { pace(Q.skew, skew, 8, 2.5); to(Q.square, on, 6); }
     return sat(Q.square.x);
   }
 
@@ -688,14 +698,27 @@ export function rep(spec) {
     // Doubled, he has less room to show.
     a *= 1 - (coming ? TUNE.mdbl : TUNE.dbl) * sat(Math.abs(Q.help.x));
     a = soft(a, TUNE.lo, edge ? 0.95 : TUNE.hi, 0.1);
-    // The simulation's own lean counts for a little on the edge.
-    if (edge) a = Math.max(a, Math.min(0.95, Q.skew.x * side * 0.9) + S.ang * 0.5);
+    // The simulation's own lean counts on the edge.
+    if (edge) a = Math.max(a, Math.min(1.0, Q.skew.x * side) + S.ang * 0.6);
     // Nor further beside him than about half a man.
-    if (!edge) a = Math.min(a, Math.asin(clamp((TUNE.most * size - Q.slip.x * side) / Math.max(0.7, span), 0.3, 0.95)));
-    a *= sg * (1 - 0.3 * Q.gone.x);
+    else a = Math.min(a, Math.asin(clamp((TUNE.most * size) / Math.max(0.7, span), 0.3, 0.95)));
+    a = a * sg * (1 - 0.5 * Q.gone.x);
+    aimA = a;
     // Unguided, he only works a little off the line between them.
-    const g = clamp(lerp(a * 0.4, a - Q.skew.x, view), -1.1, 1.1);
-    return first ? (Q.th.x = g) : pace(Q.th, g, 22, mag < 0.9 ? 3 : 3.6);
+    const most = edge ? 0.45 : 1.0;
+    const g = clamp(lerp(a * 0.4, a - Q.skew.x + Q.trim.x, view), -most, most);
+    return first ? (Q.th.x = g) : pace(Q.th, g, 20, 2.4);
+  }
+  // Brings the bodies as drawn round to the angle asked for, seen from
+  // the quarterback.
+  function trim(w) {
+    const a = poses[0].p, b = poses[1].p;
+    const ax = (a[1][0] + a[5][0]) / 2, ay = (a[1][1] + a[5][1]) / 2, dx = (b[1][0] + b[5][0]) / 2 - ax, dy = (b[1][1] + b[5][1]) / 2 - ay;
+    span += (hypot2(dx, dy) - span) * 0.05;
+    const q = !out && read.aim();
+    if (!q) return;
+    const got = wrap(Math.atan2(dy, dx) - Math.atan2(ay - q[1], ax - q[0]));
+    if (w < 0.05 && berth.on < 0.2) Q.trim.x = clamp(Q.trim.x + clamp(wrap(aimA - got), -0.5, 0.5) * 0.04 * sat(Q.square.x), -0.25, 0.25);
   }
 
   // Gaining the hip, the rusher comes over his own ground, where he will
@@ -709,19 +732,6 @@ export function rep(spec) {
       if (l > most) { gx *= most / l; gy *= most / l; }
     }
     to(Q.ox, gx, won ? 10 : 6); to(Q.oy, gy, won ? 10 : 6);
-  }
-
-  // A helper who only edges in from his own spot is given the rusher
-  // within reach.
-  function lend(w) {
-    let gx = 0, gy = 0;
-    const h = !out && !coming && !M && rounds && spec.around && MB.was && read.helper();
-    if (h) {
-      const b = poses[1].p, x = (b[1][0] + b[4][0]) / 2 - Q.hx.x, y = (b[1][1] + b[4][1]) / 2 - Q.hy.x;
-      const dx = h[0] - x, dy = h[1] - y, d = hypot2(dx, dy) || 1, k = clamp(d - 1.12, 0, 0.4) * (1 - sat(w * 2));
-      gx = (dx / d) * k; gy = (dy / d) * k;
-    } else if (out) { gx = Q.hx.x; gy = Q.hy.x; }
-    to(Q.hx, gx, 6); to(Q.hy, gy, 6);
   }
 
   // Keeps the drawn pair off the quarterback, from whose eyes it is seen.
@@ -806,7 +816,7 @@ export function rep(spec) {
     else if (m.was) {
       let ex = (p[0] - m.was[0]) / DT - C.vx, ey = (p[1] - m.was[1]) / DT - C.vy;
       const e = hypot2(ex, ey); if (e > 3) { ex *= 3 / e; ey *= 3 / e; }
-      m.vel[0] += (C.vx + ex * 0.8 - m.vel[0]) * 0.2; m.vel[1] += (C.vy + ey * 0.8 - m.vel[1]) * 0.2;
+      m.vel[0] += (C.vx + ex * 0.6 - m.vel[0]) * 0.2; m.vel[1] += (C.vy + ey * 0.6 - m.vel[1]) * 0.2;
     } else { m.vel[0] = C.vx; m.vel[1] = C.vy; }
     if (!m.was) m.was = [0, 0];
     m.was[0] = p[0]; m.was[1] = p[1];
@@ -881,8 +891,8 @@ export function rep(spec) {
       const c = (k ? (lane === shown ? CH.bou : CH.biu) : (lane === shown ? CH.aou : CH.aiu));
       const lock = k && lane === shown;
       // A locked grip slides less far round.
-      const su = lock ? 0.6 : 0.8;
-      h.gAz = Hd[0] + X[c] * su * live; h.gEl = Hd[1] + X[c + 1] * (lock ? 0.7 : 0.9) * live;
+      const su = lock ? 0.7 : 1.1;
+      h.gAz = Hd[0] + X[c] * su * live; h.gEl = Hd[1] + X[c + 1] * (lock ? 0.9 : 1.1) * live;
       h.gArm = Hd[2]; h.gFlare = m.flare * (lock ? 1 : !k && lane === shown ? 0.6 : 0.9) + X[c + 2] * 0.6 * live; h.low = !k && lane === shown ? 1 : 0; h.gTwist = X[c + 3] * live;
       if (w > 0 && !k && near) { h.gAz = lerp(h.gAz, 0.8, 1 - live); h.gEl = lerp(h.gEl, 0.2, 1 - live); }
       h.gArc = k && !near && !out ? S.arcW : 0;
@@ -969,7 +979,7 @@ export function rep(spec) {
     }
     const lx = own ? aside[0] * way : -Math.sin(ax), ly = own ? aside[1] * way : Math.cos(ax), fx = ly, fy = -lx;
     // Let go, each steps back over his own ground before he is handed back.
-    const keep = 1 - smoother(ot / (own ? 0.6 : shed ? 1.1 : 0.4)), keepB = own ? 1 - smoother(ot / 0.4) : keep, mine = m.k ? keepB : keep;
+    const keep = 1 - smoother(ot / (own ? 0.6 : shed ? 1.1 : 0.5)), keepB = own ? 1 - smoother(ot / 0.4) : keep, mine = m.k ? keepB : keep;
     let gx = I.x + m.off0 * mine, gy = I.y + m.off1 * mine;
     let ivx = I.vx, ivy = I.vy;
     if (!shed && m.k === 0) passBy(A, B, keep);

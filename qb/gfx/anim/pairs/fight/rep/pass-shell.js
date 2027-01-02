@@ -34,9 +34,8 @@ const LIGHT = flat([
   [18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18],
 ]);
 export const AZ_LO = -0.9, AZ_HI = 2.9, EL_LO = -0.85, EL_HI = 1.45;
-// Centre in the chest bone's frame, and in the pad bone's.
+// Centre in the chest bone's frame.
 const CX = 0.14, CY = 1.62 - 1.383, CZ = 0.02 + 0.036;
-const PX = 0.14 - 0.2474, PY = 1.62 - 1.7003, PZ = 0.02 - 0.0172;
 
 function radius(T, az, el) {
   const a = clamp((az - AZ0) / STEP, 0, NA - 1.001), e = clamp((el - EL0) / STEP, 0, NE - 1.001);
@@ -56,23 +55,25 @@ export function onShell(p, n, P, sg, az, el, lift = 0) {
   const T = P.build === "lineman" ? HEAVY : LIGHT;
   az = clamp(az, AZ_LO, AZ_HI); el = clamp(el, EL_LO, EL_HI);
   local(L0, T, az, el, lift);
-  const d = 0.12;
-  local(L1, T, az + d, el, 0); local(L2, T, az - d, el, 0); subTo(L1, L1, L2);
-  local(L2, T, az, Math.min(el + d, 1.55), 0); local(L3, T, az, el - d, 0); subTo(L2, L2, L3);
-  crossTo(L3, L1, L2);
-  normTo(L3, L3, normTo(W1, L0));
-  // Half way to the plain direction, which keeps palms steady.
-  normTo(W1, L0);
-  normTo(L3, set3(L3, L3[0] + W1[0], L3[1] + W1[1], L3[2] + W1[2]));
-  L0[0] *= sg; L3[0] *= sg;
-  qrotTo(n, P.q[4], L3);
+  L0[0] *= sg;
+  if (n) {
+    const d = 0.12;
+    local(L1, T, az + d, el, 0); local(L2, T, az - d, el, 0); subTo(L1, L1, L2);
+    local(L2, T, az, Math.min(el + d, 1.55), 0); local(L3, T, az, el - d, 0); subTo(L2, L2, L3);
+    crossTo(L3, L1, L2);
+    normTo(L3, L3, normTo(W1, L0));
+    // Half way to the plain direction, which keeps palms steady.
+    W1[0] *= sg; normTo(W1, W1);
+    normTo(L3, set3(L3, (L3[0] + W1[0]) * sg, L3[1] + W1[1], L3[2] + W1[2]));
+    qrotTo(n, P.q[4], L3);
+  }
   atTo(p, P.p[4], P.q[4], set3(L1, L0[0] + CX * sg, L0[1] + CY, L0[2] + CZ), P.k);
   // Out on the pad the surface rides with the shoulder.
   const w = smooth((az - 0.7) / 0.6) * smooth((el + 0.3) / 0.4) * (1 - smooth((az - 2.0) / 0.6)) * (1 - smooth((el - 0.9) / 0.4));
   if (w > 0) {
-    const b = SIDES[sg > 0 ? 0 : 1].pad;
-    atTo(W1, P.p[b], P.q[b], set3(L1, L0[0] + PX * sg, L0[1] + PY, L0[2] + PZ), P.k);
-    p[0] += (W1[0] - p[0]) * w; p[1] += (W1[1] - p[1]) * w; p[2] += (W1[2] - p[2]) * w;
+    const j = P.p[SIDES[sg > 0 ? 0 : 1].arm.a];
+    atTo(W1, P.p[4], P.q[4], set3(L1, 0.2474 * sg, 0.2849, 0.0536), P.k);
+    p[0] += (j[0] - W1[0]) * w; p[1] += (j[1] - W1[1]) * w; p[2] += (j[2] - W1[2]) * w;
   }
   return p;
 }
