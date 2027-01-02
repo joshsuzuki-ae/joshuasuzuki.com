@@ -144,21 +144,24 @@ function backThrow() {
   throw new Error("no checkdown to throw");
 }
 
-function graded({ late = 1.2, read = {}, open = 1.2, result = null, answer = false, physics = 2, route = null } = {}) {
+// `late`: seconds past the end of the back's own window. `lead`: seconds
+// after the answer's moment. `beat`: seconds after the drop's last beat.
+function graded({ late = 1.2, lead = 0, beat = 0, read = {}, result = null, answer = false, physics = 2, open = 1.2 } = {}) {
   const { s, p, a } = backThrow();
   const t = s.throwInfo.commandT;
-  const mine = { id: p.id, route: route || p.route.key, idealT: t - s.knobs.rhythmWidth - late, value: 0.3, comp: 0.875, succ: 0.5, conv: 0.5, int: 0, ypa: 5, air: 2, window: 6, grade: answer ? "B" : "C", type: "bullet", ...read };
-  const best = { id: a.id, route: a.route.key, idealT: t, value: 1, comp: 0.875, succ: 0.875, conv: 0.875, int: 0, ypa: 14, air: 12, window: 5, grade: "B", type: "bullet" };
+  const mine = { id: p.id, route: p.route.key, idealT: t - s.knobs.rhythmWidth - late, value: 0.3, comp: 0.875, succ: 0.5, conv: 0.5, int: 0, ypa: 5, air: 2, window: 6, grade: answer ? "B" : "C", type: "bullet", ...read };
+  const best = { id: a.id, route: a.route.key, idealT: t - lead, value: 1, comp: 0.875, succ: 0.875, conv: 0.875, int: 0, ypa: 14, air: 12, window: 5, grade: "B", type: "bullet" };
   const analysis = answer ? { bestId: p.id, reads: [mine], clear: true } : { bestId: a.id, reads: [best, mine], clear: true };
   const readSnapshot = s.throwInfo.readSnapshot.map((x) => (x.id === p.id ? { ...x, open, depth: 2 } : x));
-  return kit.Gr.gradeSnap({ ...s, physics, analysis, result: result || s.result, throwInfo: { ...s.throwInfo, readSnapshot } });
+  return kit.Gr.gradeSnap({ ...s, physics, analysis, lastBeat: t - beat, result: result || s.result, throwInfo: { ...s.throwInfo, readSnapshot } });
 }
+const KINDS = [{}, { answer: true }, { read: { grade: "A", value: 0.9 } }];
 
 test("a late low-risk checkdown costs half a point at most", async () => {
   await setup();
   const caught = { kind: "complete", catcher: backThrow().p.id, yards: 6, t: 6 };
   const picked = { kind: "int", yards: 0, t: 6 };
-  for (const o of [{}, { answer: true }, { read: { grade: "A", value: 0.9 } }]) {
+  for (const o of KINDS) {
     for (const result of [caught, picked, { kind: "incomplete", why: "broken up", yards: 0, t: 6 }]) {
       const g = graded({ ...o, result });
       assert.equal(g.play, -0.5, g.why);
@@ -169,13 +172,16 @@ test("a late low-risk checkdown costs half a point at most", async () => {
     assert.ok(graded({ ...o, late: -0.2 }).play >= graded(o).play);
     assert.ok(graded(o).play <= graded(o).ceiling);
   }
+  // The later of the answer's moment and the last beat starts the clock.
+  assert.equal(graded({ late: 2, lead: 1.5, beat: 0.3 }).play, -0.5);
+  assert.equal(graded({ late: 2, lead: 0.3, beat: 1.5 }).play, -0.5);
 });
 
-test("a risky late checkdown is still a danger play", async () => {
+test("a risky or long-held late checkdown is still a danger play", async () => {
   await setup();
   const t = backThrow().s.throwInfo.commandT;
-  assert.equal(graded({ open: 0.6 }).play, -1.5);
-  assert.equal(graded({ open: 0.1, answer: true }).play, -1);
+  assert.equal(graded({ late: 2, lead: 1.5, beat: 1.5 }).play, -1.5);
+  assert.equal(graded({ beat: 1.5, answer: true }).play, -1);
   assert.equal(graded({ read: { int: 0.375 } }).play, -1.5);
   assert.equal(graded({ read: { comp: 0.25 } }).play, -1.5);
   assert.equal(graded({ read: { int: 0.5 } }).play, -2);
@@ -184,4 +190,36 @@ test("a risky late checkdown is still a danger play", async () => {
   assert.equal(graded({ physics: 1 }).play, -1.5);
   const { s, a } = backThrow();
   assert.equal(kit.L.safeCheckdown(s, { id: a.id, route: a.route.key, comp: 1, int: 0, air: 2 }), false);
+});
+
+test("once late, a read's grade never rises with a later press", async () => {
+  const { Gr, played } = await setup();
+  const falls = (at, from, to, what) => {
+    let prev = Infinity;
+    for (let x = from; x <= to; x += 0.1) {
+      const g = at(x);
+      assert.ok(g.play <= prev, `${what}: ${prev} then ${g.play} at ${x.toFixed(2)} (${g.why})`);
+      prev = g.play;
+    }
+    return prev;
+  };
+  // Made-up keys: the answer's moment before the last beat and after it,
+  // with the back covered and coming open again.
+  for (const o of KINDS) for (const gap of [-0.6, 0.6]) {
+    const w = backThrow().s.knobs.rhythmWidth;
+    assert.ok(falls((x) => graded({ ...o, late: x, lead: x + w - 1, beat: x + w - 1 - gap, open: Math.round(x * 10) % 4 < 2 ? 0.2 : 1.2 }), -0.2, 3.2, "made-up key") <= -1);
+  }
+  // Shipped keys, every read.
+  let swept = 0;
+  for (const { state: s } of played) {
+    const ti = s.throwInfo;
+    if (!ti || ti.throwaway || s.scramble || !s.analysis || !s.analysis.reads.length) continue;
+    const end = Math.max(s.lastBeat, ...s.analysis.reads.map((r) => r.idealT)) + 1.5;
+    for (const rd of s.analysis.reads) {
+      const result = { kind: "complete", catcher: rd.id, yards: 5, t: s.result.t };
+      falls((commandT) => Gr.gradeSnap({ ...s, result, throwInfo: { ...ti, targetId: rd.id, commandT } }), rd.idealT, end, `${s.concept} ${rd.id}`);
+      swept++;
+    }
+  }
+  assert.ok(swept >= 10, `${swept} reads swept`);
 });

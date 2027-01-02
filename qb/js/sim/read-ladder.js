@@ -223,14 +223,13 @@ export function keepsWorthFree(state, an, rd, t, off) {
 // A low-risk checkdown: a short throw to a back that the key's own throws
 // found safe. Its moment often comes well before the answer's, so a
 // quarterback who works through his reads reaches it late. Late, it costs
-// half a point at most (grading.js throwGrade); a risky one keeps the full
-// charge. Read by the grade alone: keepsWorth and the keys don't use it.
+// half a point at most until the progression is well over (grading.js
+// throwGrade). Read by the grade alone: keepsWorth and the keys don't use it.
 export const SAFE_CHECK = {
   routes: new Set(["checkdown", "swing", "flat", "angle", "shallow", "arrow"]),
   air: 8, // air yards under which it is a short throw
   int: SOUND_INT, // the key's throws at his moment and after it are picked less than this
   comp: 0.5, // and caught at least this often
-  open: 0.7, // the picture at the release (engine.js readSnapshot): the ball gets there before the defender
 };
 const picks = (o) => (o.int || 0) + (o.saved || 0);
 export function safeCheckdown(state, rd) {
@@ -243,4 +242,13 @@ export function safeCheckdown(state, rd) {
   const safe = (o) => picks(o) < SAFE_CHECK.int && o.comp >= SAFE_CHECK.comp;
   const after = rd.other && rd.other.t > rd.idealT ? rd.other : rd.later;
   return safe(rd) && (!after || safe(after));
+}
+// How late a press at `t` is for the danger charge: seconds past the end of
+// the window it is timed from. For a safe checkdown that window is never
+// earlier than the end of the progression, the later of the last answer's
+// moment and the drop's last beat. Fixed by the key and the drop, so it only
+// grows with `t`.
+export function dangerLateBy(state, rd, t, view) {
+  const from = safeCheckdown(state, rd) ? Math.max(rd.idealT, view.last ? view.last.idealT : 0, Number.isFinite(state.lastBeat) ? state.lastBeat : 0) : rd.idealT;
+  return t - from - state.knobs.rhythmWidth;
 }
