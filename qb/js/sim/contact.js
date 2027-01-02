@@ -14,7 +14,7 @@
 // State a picture may read: s.catchInfo.style and .z, s.moves, s.misses,
 // s.breakdowns and s.tackle.
 
-import { TRAFFIC, trafficOn, seeTraffic, trafficCost, laneTaken, bendRound, fanAim, moveBlocked, beginPass, passDue, passStep, endPass, slideBy } from "./carry-lanes.js";
+import { TRAFFIC, trafficOn, noEscape, seeTraffic, trafficCost, laneTaken, bendRound, fanAim, moveBlocked, beginPass, passDue, passStep, endPass, slideBy } from "./carry-lanes.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
 import { hypot, atan2, sin, cos, exp, log } from "./math.js";
 import { FIELD_WIDTH, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "./field.js";
@@ -481,6 +481,7 @@ function settle(state, c, k, d, chasers, late) {
   const g = dice(state, `escape:${k.rolls++}`);
   q.until = state.t + 1.5;
   q.roll = k.dodge === null && g.chance(escapeOdds(state, c, k, d, chasers)) ? 2 : 1;
+  if (q.roll === 2 && noEscape(state, c, d)) q.roll = 1;
   if (q.roll === 1) return;
   const v = speedOf(c);
   const head = v > 1 ? atan2(c.vy, c.vx) : (k.dir * Math.PI) / 2;

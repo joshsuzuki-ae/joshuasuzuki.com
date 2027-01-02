@@ -15,6 +15,7 @@ import { createRng } from "./rng.js";
 import { steer } from "./players.js";
 import { plainHip, offHip } from "./solid-fight.js";
 import { afterThrowMan } from "./line-late.js";
+import { backPace } from "./carry-lanes.js";
 
 export const LINE = {
   off: [0.03, 0.1], // seconds before a lineman moves
@@ -477,7 +478,7 @@ export function lineAfter(state, d, c, dt) {
     const up = Math.max(c.vy, 3);
     const x1 = c.x + (c.vx * clamp((b.y - c.y) / up, 0, 0.6));
     const x2 = c.x + (c.vx * clamp((d.y - c.y) / up, 0, 0.8));
-    const a = c.y > d.y + 0.8 ? 0 : aside(state, F, f, d, x1, x2);
+    const a = c.y > d.y + 0.8 ? 0 : aside(state, F, f, d, x1, x2, f.turned ? backPace(f, d, LINE.shovel.aside) : LINE.shovel.aside);
     f.going = Math.abs(a);
     ease(d, a, a ? 0.4 : 0.2, LINE.shovel.asideAcc, dt);
   } else ease(d, ((c.x - d.x) / g) * v, ((c.y - d.y) / g) * v, 8, dt);
