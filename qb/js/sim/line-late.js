@@ -21,6 +21,7 @@ export const LATE = {
   reach: 1.6, // yards
   hold: [0.7, 1.3], // seconds
   rest: 0.35, // seconds before either man is in another
+  once: true, // on RPOs too, never the man he has just let go
   most: 2, // such holds at once
   each: 2, // and in one snap
   slip: 5.5, // most yd/s between the two
@@ -160,8 +161,13 @@ export function afterThrowCaught(state, caught) {
   }
 }
 
-function met(L, by, on) {
+function met(state, L, by, on) {
   for (let i = 0; i < L.done.length; i += 2) if (L.done[i] === by && L.done[i + 1] === on) return true;
+  // (On RPOs line-engine.js lets go of the pairs held at the throw.)
+  if (LATE.once && state.rpoRun) {
+    const B = state.blocks;
+    for (let i = 0; i < B.length; i++) if (B[i].by === by && B[i].on === on) return true;
+  }
   return false;
 }
 
@@ -219,7 +225,7 @@ function foeFor(state, L, b, F, reach, ahead, mine, from) {
       if (len(dx + d.vx * h, dy + d.vy * h - 0.5) > LATE.chase * h + 1.2) continue;
       if (claimed(L, d.id, b.id)) continue;
     } else if (len(d.vx - b.vx, d.vy - b.vy) > LATE.slip || len(d.vx, d.vy) > LATE.pace) continue;
-    if (met(L, b.id, d.id) || busy(state, L, d.id, from)) continue;
+    if (met(state, L, b.id, d.id) || busy(state, L, d.id, from)) continue;
     best = d;
     bg = g;
   }
