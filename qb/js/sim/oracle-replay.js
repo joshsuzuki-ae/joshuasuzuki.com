@@ -15,7 +15,7 @@
 // key, and its snaps are played from the start as before.
 
 import { step, command, DT } from "./engine.js";
-import { markStudied } from "./unseen.js";
+import { markStudied, markUnwatched, unwatched } from "./unseen.js";
 import { copyRng, rngStands } from "./rng.js";
 
 // Switches and counts, for the tests that hold the fast way to the plain one.
@@ -121,7 +121,9 @@ export function copySnap(state, setup = state.setup, common = null) {
     return v;
   };
   try {
-    return copy(state);
+    const c = copy(state);
+    if (unwatched(state)) markUnwatched(c);
+    return c;
   } catch (e) {
     if (e === UNCOPYABLE) return null;
     throw e;
@@ -134,6 +136,7 @@ export function copySnap(state, setup = state.setup, common = null) {
 // the picture only: the engine writes it and never reads it back.
 function unseen(s) {
   if (REPLAY.unseen) for (const side of [s.offense, s.defense]) for (const p of side) if (p.kin) p.kin = null;
+  if (REPLAY.unseen) markUnwatched(s);
   return s;
 }
 
@@ -141,6 +144,7 @@ function unseen(s) {
 // routes are ready. (state.reads is settled by the snap.)
 export function scanOnly(scan, ready) {
   if (!REPLAY.unseen) return null;
+  markUnwatched(scan);
   const ids = new Set(scan.reads.map((rd) => rd.id));
   return (r) => ids.has(r.id) && ready(r);
 }
