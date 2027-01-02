@@ -23,6 +23,7 @@ import { steer as bodySteer, moveDir as bodyMove, brake as bodyBrake } from "./p
 import { POCKET, shedOff } from "./pocket.js";
 import { CONTACT, missed } from "./contact.js";
 import { COVER } from "./cover-move.js";
+import { overTop, solidTune } from "./solid-scramble.js";
 
 export const DEFEND = {
   // Waking up inside the pocket: at this pace or faster, and this far from
@@ -659,7 +660,7 @@ export function freeDefenseTick(state, dt) {
   if (crossed) D.runAt = t;
   if (!D.sneak && t < DEFEND.sneakBy + later(state) && !state.drop.boot && Math.abs(off) < 4.5 && (state.qbRunner || (qb.vy > DEFEND.threatSpeed && state.los - qb.y < DEFEND.charge + 1))) D.sneak = true;
   if (crossed) {
-    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? DEFEND.bBust : 1) * (outOfEscape(state) ? DEFEND.bTuckBust : 1));
+    D.bust = !D.fit && !D.sneak && DEFEND.bust > 0 && state.rng.chance(DEFEND.bust * (measured(state) ? solidTune(state, "bust", DEFEND.bBust) : 1) * (outOfEscape(state) ? DEFEND.bTuckBust : 1));
     D.bustMissed = 0;
   }
 
@@ -1483,6 +1484,11 @@ export function keepGather(state, d, dt, tx, ty, v) {
   const K = state.rpoRun.meet || (state.rpoRun.meet = { men: {} });
   const qb = state.qb;
   const g = hypot(qb.x - d.x, qb.y - d.y);
+  if (state.solid && !(K.men[d.id] && K.men[d.id].ctl) && overTop(state, d, tx, ty, v, dt)) {
+    if (d.gathering != null) ungather(state, d);
+    noteGait(state, d);
+    return true;
+  }
   if (g > 1e-6 && !(d.tackleCd && state.t < d.tackleCd) && control(state, K, d, dt, tx, ty, v, 0, g, qb, 0, DEFEND.bKeepReach)) {
     noteGait(state, d);
     return true;
@@ -2603,7 +2609,7 @@ function runTackle(state, kit) {
     if (edge && g <= DEFEND.squeezeReach && (qb.x - d.x) * edge > 0 && !(d.blockedUntil > t)) return { by: d, oob: true };
     if (d.tackleCd && t < d.tackleCd) continue;
     let make;
-    if (g <= reach) make = 1 - clamp(missChance(state, D, d, DEFEND.runMiss, DEFEND.runMissSide) * (body ? DEFEND.bRunMiss : 1), 0, DEFEND.missMax);
+    if (g <= reach) make = 1 - clamp(missChance(state, D, d, DEFEND.runMiss, DEFEND.runMissSide) * (body ? solidTune(state, "runMiss", DEFEND.bRunMiss) : 1), 0, DEFEND.missMax);
     else if (g < dive && speedOf(d) > (body ? (D.men[d.id] && D.men[d.id].ctl ? DEFEND.bDiveFrom : 4.5) : 5) && !(d.blockedUntil > t)) {
       const closing = (qb.x - d.x) * (qb.vx - d.vx) + (qb.y - d.y) * (qb.vy - d.vy) < -0.5;
       if (closing) continue;
