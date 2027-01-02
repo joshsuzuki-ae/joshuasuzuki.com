@@ -105,7 +105,7 @@ function holds() {
   const plays = [["verts", "gunDoubles", "cover3"], ["dagger", "gunTrey", "cover1Blitz"], ["mesh", "gunTrips", "cover2"], ["yankee", "iPro", "cover4"], ["stick", "gunDoubles", "fireZone"], ["curlFlat", "aceTwins", "cover1"]];
   plays.forEach(([c, f, cov], i) => {
     const seen = {}, wins = [], tracks = {}, swings = [], frames = [];
-    let closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
+    let passed = 0, crossed = 0, closest = 9, nearQb = 0, fast = 0, into = 0, jump = 0, was = new Map();
     const s = play(snap(c, f, cov, 900 + i * 13, i % 2 ? FP : {}), (s) => {
       const men = [...s.offense, ...s.defense], now = fightSways(s, s.t);
       frames.push({ t: s.t, phase: s.phase, men: men.map((p) => [p.x, p.y, p.vx, p.vy]), sway: now });
@@ -130,7 +130,14 @@ function holds() {
           h.L.push({ t: s.t, at: rs.shedAt, side: rs.winSide });
           h.by = rs.blockerId;
         } else if (rs.phase === "free" && h.was === "engaged" && h.L.length > 60 && rs.shedAt != null && Math.abs(rs.shedAt - s.t) < 0.05) wins.push({ id: d.id, t: s.t, then: h.L[h.L.length - 48], last: h.L[h.L.length - 1] });
-        if (rs.phase === "free" && h.by) closest = Math.min(closest, apart(d, s.byId[h.by]));
+        if (rs.phase === "free" && h.by) {
+          const b = s.byId[h.by];
+          closest = Math.min(closest, apart(d, b));
+          if (rs.round === b.id && b.block && b.block.offOf === d.id) {
+            passed++;
+            if (rs.roundSide === b.block.offSide) crossed++;
+          }
+        }
         h.was = rs.phase;
       }
       if (!s.fightSim) return;
@@ -148,7 +155,7 @@ function holds() {
       const span = (j) => Math.max(...W.map((w) => w[j])) - Math.min(...W.map((w) => w[j]));
       swings.push(Math.hypot(span(0), span(1)));
     }
-    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, closest, nearQb, fast, into, jump });
+    held.push({ s, wins, frames, tracks: Object.values(tracks), swings, passed, crossed, closest, nearQb, fast, into, jump });
   });
   return held;
 }
@@ -186,6 +193,8 @@ test("a win is foretold, trends the winner's way and goes round the blocker", ()
   assert.ok(mean(long.map((f) => fightNow(f, f.t1 - 0.1).lev)) < -0.4);
   assert.ok(mean(long.map((f) => fightNow(f, f.t1 - 0.1).push)) < mean(long.map((f) => fightNow(f, f.t1 - 1.4).push)) - 0.4);
   for (const h of holds()) assert.ok(h.closest > 0.5, `winner came ${h.closest.toFixed(2)} yd from his blocker`);
+  assert.ok(holds().some((h) => h.passed > 0));
+  for (const h of holds()) assert.equal(h.crossed, 0, "the winner takes the side his blocker leaves open");
 });
 
 // One pair standing still with the field to itself, worked by the fight alone.

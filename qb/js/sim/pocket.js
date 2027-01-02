@@ -1647,6 +1647,10 @@ export function shedOff(state, r) {
   rs.hip = 1;
   rs.threat = 1;
   const mv = MOVES[rs.move] || MOVES.power;
+  // With solid bodies the beaten man picks his way off the lane now, so
+  // that the rusher goes by on the other side (solid-fight.js).
+  const beaten = wayOn(state) && rs.blockerId ? state.byId[rs.blockerId] : null;
+  if (beaten && beaten.block && beaten.block.offOf !== undefined) stepOff(state, beaten, r, A);
   // On round the hip: along the way to the quarterback, a little wide.
   let px = -uy;
   let py = ux;
@@ -1843,6 +1847,8 @@ function stepOff(state, b, r, out) {
   if (k.offOf !== r.id) {
     k.offOf = r.id;
     k.offSide = Math.abs(s) < 0.1 ? (-px * (r.rush.winSide || 1) < 0 ? -1 : 1) : s < 0 ? -1 : 1;
+    // Off the side the rusher is already taking (solid-fight.js).
+    if (r.rush.round === b.id && Math.abs(s) < 0.3 && wayOn(state)) k.offSide = -r.rush.roundSide;
   }
   out.x = px * k.offSide;
   out.y = py * k.offSide;

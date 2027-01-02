@@ -223,8 +223,13 @@ function wayRound(state, r, qb, dt, look) {
     return;
   }
   const own = rs.blockerId === o.id;
-  if (rs.round !== o.id) {
-    // +1: he goes by to the left of his lane.
+  const k = toBlock ? null : o.block;
+  if (k && k.offOf === r.id) {
+    // The blocker has picked his way off the lane (stepOff in pocket.js):
+    // he goes by on the other side. +1 is to the left of his lane.
+    rs.round = o.id;
+    rs.roundSide = -k.offSide;
+  } else if (rs.round !== o.id) {
     let side = across > 0 ? -1 : 1;
     if (Math.abs(across) < (own ? 0.3 : 0.2)) {
       const lean = (rs.winSide || rs.side || 1) * lx;
