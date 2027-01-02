@@ -8,15 +8,8 @@ import { mix } from "../vec.js";
 import { createTrack, cutTrack, broken, createOffer, offerAt, aimOffer, sizeOffer, keepOffer, trailOf, passedBack } from "../turn/track.js";
 import { createRound, roundAngle, roundPath } from "../../football/snap-turn.js";
 import { inView, fromView } from "../../football/snap-eyes.js";
-import { BELLY, GATHER, OFFER, key } from "./keys.js";
+import { BELLY, GATHER, OFFER, AHEAD } from "./keys.js";
 import { mixHold } from "./rig.js";
-
-// Held out straight ahead, the ball standing between the hands.
-const AHEAD = key({
-  at: [0.04, -0.7, 1.2], grip: OFFER[-1].grip,
-  nose: [0.05, -0.97, 0.22], over: [-0.9, 0.02, 0.42],
-  hang: [[0.5, -0.82, -0.3], [-0.45, -0.84, -0.3]], twist: 0, lean: 0.22,
-});
 
 // The fake's timing with the head turned. It reaches out a little sooner,
 // while he looks back at the back, and stays out until they meet.
@@ -60,7 +53,7 @@ export function createTurnedFake(F, hit, pull) {
       const a = O.aim, side = Math.abs(a), O2 = OFFER[a < 0 ? -1 : 1], stick = a < 0 ? V.tall * side : 0;
       const wide = lerp(1, 0.8, V.tall) * lerp(1, 0.75, stick);
       const much = O.size < 0 ? 1 : O.size, B = BELLY.at;
-      const out = mix(B, [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.06, side)], much);
+      const out = mix(B, [O2.at[0] * 0.9 * side * wide + (1 - side) * AHEAD.at[0], lerp(AHEAD.at[1], -0.76, side) + 0.12 * stick, lerp(AHEAD.at[2], 1.04, side)], much);
       const fed = [out[0] * 0.96, out[1] + 0.05 * much, out[2] + 0.06 * much];
       const top = P.go + P.reach, seatAt = Math.min(P.go, pull);
       const K = [[hit, meet], [seatAt, BELLY.at]];

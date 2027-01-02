@@ -7,7 +7,7 @@ export const TRUE_LENGTH = 0.31;
 // Held size over true size, beside the body that holds it: seen from
 // outside, and seen from the quarterback's own eyes.
 export const HELD = 1;
-export const HELD_IN_EYES = 1;
+export const HELD_IN_EYES = 1.07;
 
 // How large the body seen from inside is drawn (EYES.size in anim/core.js).
 export const EYES_BODY = 0.8;

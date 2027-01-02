@@ -14,19 +14,19 @@ const load = (file) => import(pathToFileURL(path.join(qb, file)).href);
 const bytes = (file) => { const b = fs.readFileSync(path.join(qb, file)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 
 const DT = 1 / 60, DEG = 180 / Math.PI, WIDE = 16 / 9, PITCH = -0.07, FOV = 66;
-const ASKED = 0.31 / 1.01; // the length the game asks for the ball in his hands, in rig units
+let ASKED; // the length the game asks for the ball in his hands, in rig units
 const S0 = { t: 2, snap: 0.3, under: false, set: 1.3, seed: 0, stride: 0, gait: 0, sway: [0, 0, 0], tuck: 0, guard: 0, cock: 0, lob: 0, rise: 1, ride: 0, side: 1, lean: 0, feed: 0, gather: 0, push: 0, aim: 0, broke: -1, bob: 0, rock: 0, roam: 0, drift: 0 };
 let M, V, head, sk, f, size, R, src, srcFk;
 
 test.before(async () => {
   const dir = "gfx/anim/layers/eyes/";
   const files = { pack: "gfx/players/pack.js", H: "gfx/players/hands.js", G: "gfx/players/grip.js", sk: "gfx/anim/skeleton.js", vec: "gfx/anim/vec.js", shake: "fp/js/camera/shake-model.js",
-    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", steps: dir + "steps.js" };
+    rig: dir + "rig.js", mo: dir + "motion.js", view: dir + "view.js", C: dir + "clutch.js", P: dir + "poses.js", steps: dir + "steps.js", size: "gfx/football/ball-size.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, file]) => [k, await load(file)])));
   V = M.vec;
   head = (await M.pack.readPack(bytes("gfx/players/assets/players.bin"))).head;
   sk = M.sk.createSkeleton(M.sk.restFrom(head.bones));
-  f = M.rig.fitOf(sk); size = ASKED * M.P.GROW;
+  f = M.rig.fitOf(sk); ASKED = M.size.eyesLength() / (M.size.EYES_BODY * 1.01); size = ASKED * M.P.GROW;
   R = M.rig.createRig(sk); src = M.sk.newPose(sk); srcFk = M.sk.makeFK(); M.sk.fkOf(sk, src, srcFk);
 });
 
@@ -269,7 +269,8 @@ test("transitions run smoothly and every hold is in reach, clear of the eye and 
       const l = lay(at(i / 40), K), now = { nose: l.nose.slice(), lace: l.lace.slice(), c: l.c.slice(), w: [0, 1].map((j) => hand(l, j).wrist) };
       if (was) {
         assert.ok(angle(was.nose, now.nose) < 15 && angle(was.lace, now.lace) < 15, `${name}: the ball spins at ${i}`);
-        assert.ok(V.dist(was.c, now.c) < 0.05, `${name}: the ball jumps at ${i}`);
+        // Steps in rig units grow with the distance the hold is carried off.
+        assert.ok(V.dist(was.c, now.c) < 0.05 * Math.max(1, K.far / 1.09), `${name}: the ball jumps at ${i}`);
         for (const j of [0, 1]) assert.ok(V.dist(was.w[j], now.w[j]) < 0.1, `${name}: hand ${j} jumps at ${i}`);
       }
       was = now;

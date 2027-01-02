@@ -21,6 +21,7 @@ import { createIntent } from "../intent.js";
 import { clamp, lerp, smooth, wrap, damp } from "../locomotion/math.js";
 import { add, sub, mul, mad, dot, qv, qa, qm, UP, LEFT } from "../vec.js";
 import { toWorld } from "../skeleton.js";
+import { farther, UNDER_OFF } from "../layers/eyes/ball-size.js";
 import { MEET, PULL, GATHER, BELLY, OFFER } from "./keys.js";
 import { createTurnedFake } from "./turned.js";
 import { COCKED, foreseen, growOf, lockedOf, showOf, fingers, pass } from "./carry.js";
@@ -181,7 +182,7 @@ export function createUnderHands({ builds, theme, core = null, opts = {} }) {
   // further off, smaller, and to the right of the thumb stick.
   function spot(V, a) {
     const f = T.f, size = T.plain / T.k;
-    const z = a[2] * f.L * (1 + 0.35 * Math.max(0, size / (0.29 * f.L) - 1)) * lerp(1, 1.12, V.tall);
+    const z = a[2] * f.L * farther(size, f.L) * UNDER_OFF * lerp(1, 1.12, V.tall);
     const x = a[0] * V.wide + V.aside * (1 - smooth(0.3, 0.8, Math.abs(a[0])));
     return qv(V.turn, [-x * T.tv * z, (a[1] + V.lift * lerp(0.6, 1, smooth(-0.8, -0.92, a[1]))) * T.tv * z, z]);
   }
