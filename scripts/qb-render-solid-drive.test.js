@@ -12,7 +12,7 @@ const load = (file) => import(pathToFileURL(path.join(root, file)).href);
 const DT = 1 / 60, UP = Math.PI / 2;
 let M, dice;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-b.js", room: "drive/room.js", sway: "drive/sway.js", reader: "fight/rep/read.js", rec: "replay.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", tan: "drive/tandem.js", tandem: "runblock/fight/tandem.js", mate: "../layers/runblock/tandem.js", beats: "fight/rep/pass-beats.js", b: "drive/pass-beats.js", room: "drive/room.js", sway: "drive/sway.js", reader: "fight/rep/read.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", math: "math.js" };
   M = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([k, f]) => [k, await load(f)])));
   ({ rng: dice } = M.math);
@@ -43,9 +43,9 @@ function stage(f, kind = "pass") {
 
 // The pass scheduler, read as { surge, sway, lean, pad, n }.
 function passOf(spec) {
-  const { CH, EXCHANGES, createBeats } = M.beats;
+  const { CH } = M.beats;
   let n = 0;
-  const o = M.b.driveBeats(spec, () => 1, CH, EXCHANGES, createBeats, dice(5), "power", 0.2, () => n++, null, 1);
+  const o = M.b.driveBeats(spec, () => 1, dice(5), "power", 0.2, () => n++, null, 1);
   return { o, step: () => { const x = o.step(1); return { surge: x[CH.surge], sway: x[CH.sway], lean: x[CH.apitch] - x[CH.bpitch], pad: x[CH.brise] - x[CH.arise], n }; } };
 }
 function runOf(spec) {
@@ -155,13 +155,14 @@ test("without fights, or switched off, every scheduler is its own", () => {
   const make = () => mark;
   assert.equal(M.run.driveExchange(g.spec, () => 1, make, "drive", () => 0.5, {}), mark);
   assert.equal(M.space.driveWay(g.spec, make, 1), mark);
-  assert.equal(M.b.driveBeats(g.spec, () => 1, { n: 4, ang: 0, sway: 1, surge: 2, gap: 3, apitch: 0, bpitch: 0 }, {}, make, () => 0.5, "power", 0.2), mark);
+  assert.ok(!M.b.driveBeats(g.spec, () => 1, dice(5), "power", 0.2, null, null, 1).drive);
   assert.equal(M.tan.driveTandem(make, {}, g.s, "b", 1, 0), mark);
   const J = { id: "b", mode: "help", far: 1.7 };
   assert.deepEqual(M.dbl.driveJob(g.s, { id: "c" }, { ...J }), J);
   assert.equal(M.dbl.helpReach(g.s, {}, {}, 3.2), 3.2);
   assert.equal(M.dbl.helpWay(J), 1);
-  const plain = play(passOf, null, 1.5).rows;
+  const plain = play(passOf, null, 1.5).rows, own = M.beats.createBeats(dice(5), "power", 0.2, () => {}, null, 1);
+  for (const r of plain) assert.equal(r.surge, own.step(1)[M.beats.CH.surge]);
   M.read.DRIVE.on = false;
   try { assert.deepEqual(play(passOf, fightOf(), 1.5).rows, plain); } finally { M.read.DRIVE.on = true; }
 });

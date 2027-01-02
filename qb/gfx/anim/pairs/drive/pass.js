@@ -1,12 +1,10 @@
 // The exchanges of a held rep of pass protection, chosen by the
-// simulation's fight. This part knows no one scheduler. An adapter
-// (pass-b.js) describes the scheduler's channels and moves and lays the
-// channels given back on the scheduler's own.
+// simulation's fight. pass-beats.js describes the scheduler's channels
+// and moves and lays the channels given back on the scheduler's own.
 //
 // A layout `L`:
 //   n                 number of channels
 //   off, sway, surge, open    channel of each
-//   way               the channel that says which way a move goes
 //   a, b              first of each man's [pitch, rise, turn, roll, nod, hip]
 //   hands             [round, up, flare, twist] channels of each hand
 //   sided             channels that count toward the side the rusher
@@ -40,7 +38,7 @@ export function createPassDrive(spec, L, { start = 0.2, rush = "power", home = (
   const { off: OFF, sway: SWAY, surge: SURGE, open: OPEN, a: A, b: B } = L;
   let owed = false, t = 0, w = 0, last = null, prev = null, lastWay = 1, swing = -1, tip = -1, led = 0, again = 0, gapUp = 1, answered = false;
   const i0 = Math.floor(D.R() * 12), ph = D.R() * 6.28;
-  const wayOf = (m) => (Math.abs(m.v[L.way]) > 0.03 ? Math.sign(m.v[L.way]) : Math.sign(m.v[SWAY] || m.v[OFF] || m.v[B + 3] || 1));
+  const wayOf = (m) => (Math.abs(m.v[OFF]) > 0.03 ? Math.sign(m.v[OFF]) : Math.sign(m.v[SWAY] || m.v[OFF] || m.v[B + 3] || 1));
 
   // The move that best fits the exchange: of its kind, going its way,
   // and unlike the one before.
@@ -74,11 +72,7 @@ export function createPassDrive(spec, L, { start = 0.2, rush = "power", home = (
     // Turned about where the beat names the other way.
     const flip = ex.told && wayOf(m) !== want ? -1 : 1;
     lastWay = wayOf(m) * flip;
-    if (flip < 0) {
-      for (const i of L.sided) g[i] = -g[i];
-      // He keeps near the side he is shown on.
-      g[OFF] = clamp(g[OFF], -L.offMost, L.offMost);
-    }
+    if (flip < 0) for (const i of L.sided) g[i] = -g[i];
 
     // Whoever has the exchange carries the pair his way.
     const W = ex.lead > 0 ? A : B, O = ex.lead > 0 ? B : A;
@@ -89,8 +83,8 @@ export function createPassDrive(spec, L, { start = 0.2, rush = "power", home = (
       g[A] = 0.22 * k; g[A + 1] = -0.08 * k; g[A + 4] = -0.2 * k;
       g[B] = -0.14 * k; g[B + 1] = 0.06 * k; g[B + 4] = 0.1 * k;
       g[OPEN] = 0.02 * k;
-    } else if (ex.kind !== "swim" || fill) {
-      const d = g[W] - g[O], least = (fill ? 0.08 : 0.16) * k;
+    } else if (ex.kind === "swim" && fill) {
+      const d = g[W] - g[O], least = 0.08 * k;
       if (d < least) { g[W] += (least - d) / 2; g[O] -= (least - d) / 2; }
     }
     // While one man keeps the ground the other digs back in for a moment.
@@ -104,12 +98,10 @@ export function createPassDrive(spec, L, { start = 0.2, rush = "power", home = (
       const d = g[W] - g[O], least = L.answer[1] * 1.6 * k;
       if (d < least) { g[W] += (least - d) / 2; g[O] -= (least - d) / 2; }
     }
-    if (ex.kind === "reset" && !fill) g[OPEN] += 0.03 * k;
     if (fill) {
       // Hands fight on while the same man keeps the ground.
       g[SURGE] *= answered ? 0.3 : 0.7;
       if (!answered) { g[W] *= 0.85; g[O] *= 0.85; }
-      g[OPEN] += (ex.n % 2 ? L.breathe : -0.3 * L.breathe) * k;
       const G = L.grip;
       for (let h = 0; h < L.hands.length; h++) {
         const H = L.hands[h], f = (ex.n + h) % 2 ? 1 : -1;

@@ -19,9 +19,8 @@ import { mateNow } from "./mate.js";
 import { createStage } from "./pass-stage.js";
 import { spacing } from "./pass-shell.js";
 import { createGrip, strike, placeGrip, mateShort } from "./pass-grip.js";
-import { CH, createBeats } from "./pass-beats.js";
-import { EXCHANGES } from "./pass-beats.js";
-import { driveBeats } from "../../drive/pass-b.js";
+import { CH } from "./pass-beats.js";
+import { driveBeats } from "../../drive/pass-beats.js";
 import { driveWay } from "../../drive/space.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
@@ -221,7 +220,7 @@ export function rep(spec) {
       h.due = at; h.until = at + 0.18 + 0.2 + R() * 0.12;
     }
   }
-  const beats = driveBeats(spec, () => side, CH, EXCHANGES, createBeats, R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
+  const beats = driveBeats(spec, () => side, R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
   const oddsNow = () => {
     const o = clamp(read.odds(due) * 2 - 1, -1, 1);
     return Number.isFinite(due) ? Math.max(o, clamp(1 - (due - 0.5) / 1.2, -1, 1)) : o;

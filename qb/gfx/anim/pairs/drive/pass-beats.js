@@ -1,9 +1,10 @@
-// Lays the driven pass fight on createBeats() of
-// fight/rep/pass-beats.js. Its tables come in as arguments, so this
-// stands whether or not that scheduler is there.
+// Stands in for createBeats() of fight/rep/pass-beats.js, laying the
+// driven pass fight on its channels and moves.
 import { mateNow } from "../fight/rep/mate.js";
+import { CH, EXCHANGES, createBeats } from "../fight/rep/pass-beats.js";
 import { sat } from "../math.js";
 import { createPassDrive } from "./pass.js";
+import { drivenSpec } from "./read.js";
 
 const POOLS = {
   1: {
@@ -24,10 +25,10 @@ const POOLS = {
 // The strike that goes with a kind of beat where the move has none.
 const STRIKE = { club: ["bo", "chop"], swim: ["bo", "swim"], rip: ["bi", "rip"], pull: ["bi", "swipe"] };
 
-const layouts = new WeakMap();
-function layoutOf(CH, EX) {
-  let L = layouts.get(EX);
-  if (L) return L;
+let layout = null;
+function layoutOf() {
+  if (layout) return layout;
+  const EX = EXCHANGES;
   const N = CH.n, A = CH.apitch, B = CH.bpitch;
   const moves = [];
   for (const name of Object.keys(EX)) {
@@ -46,20 +47,19 @@ function layoutOf(CH, EX) {
   for (let i = 0; i < 6; i++) { stiff[A + i] = 16; stiff[B + i] = 17; }
   stiff[A + 4] = stiff[B + 4] = 14;
   const hands = ["ao", "ai", "bo", "bi"].map((h) => [CH[h + "u"], CH[h + "v"], CH[h + "e"], CH[h + "w"]]);
-  L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, way: CH.ang, a: A, b: B, hands,
+  layout = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, a: A, b: B, hands,
     sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, pools: POOLS, moves,
-    gain: 1.2, doubled: 0.2, every: 0.25, least: 0.22, soon: 0.12, swayK: 1.2, offMost: 0.26, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
+    gain: 1.2, doubled: 0.2, every: 0.25, least: 0.22, soon: 0.12, swayK: 1.2, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
     rock: [0.2, 0.1, 0.06, 0.17, 0.26, 1.4, 0.27, 0.38, 0.34], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18] };
-  layouts.set(EX, L);
-  return L;
+  return layout;
 }
 
-// `make` is createBeats; `CH` and `EX` its tables. `home()`: the side
-// the rusher shows on.
-export function driveBeats(spec, home, CH, EX, make, R, rush, start, onBeat, others, ...more) {
-  const L = layoutOf(CH, EX);
+// `home()`: the side the rusher shows on. The rest are createBeats's
+// arguments.
+export function driveBeats(spec, home, R, rush, start, onBeat, others, ...more) {
+  if (!drivenSpec(spec)) return createBeats(R, rush, start, onBeat, others, ...more);
+  const L = layoutOf();
   const P = createPassDrive(spec, L, { start: Math.min(start, 0.26), rush, home, taken: others });
-  if (!P) return make(R, rush, start, onBeat, others, ...more);
   const x = new Float64Array(CH.n);
   const api = { x, name: rush, count: 0, by: 1, jolt: 1, n: 0, drive: P.D, step, open(n) { if (!P.n) { api.name = n; P.rush = n; } } };
   let struck = -9, two = 0;
