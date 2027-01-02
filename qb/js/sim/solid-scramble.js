@@ -1,8 +1,9 @@
 // A quarterback on the move among solid bodies. Run into a teammate or a
 // blocked pair, he loses speed by mass and momentum and glances off along
-// the contact; held against a body he slides off its shoulder. A defender
-// who misses him goes by or off him, and he feels it. Left to pick his own
-// way, he takes a lane that is open between the bodies.
+// the contact; held against a body he slides off its shoulder, and a block
+// he ran up into comes loose. A defender who misses him goes by or off him,
+// and he feels it. Left to pick his own way, he takes a lane that is open
+// between the bodies.
 //
 // The pairs he is in are settled here (scrambleStep). scrambleRule leaves
 // the general solver only a backstop just inside each gap, for when it
@@ -20,6 +21,7 @@
 //   glide   { x, y, ux, uy, until, hold, on } the way contact turned his feet
 //   jam     seconds he has been held up against bodies
 //   lane    the way through bodies he picked for himself (openLane)
+//   jar     { id: until } when each rusher whose block he ran into comes off it
 //   over    { id: { t0, until, top } } pursuers on a keep going over the line
 //   back    { fixed, blind, by: { id: { side, hit } } } while he takes his drop up again
 
@@ -64,6 +66,14 @@ export const SCRAMBLE_RULES = {
   hard: 9, // yd/s of closing speed that makes a full-force bump
   openFor: 0.25, // seconds over which the full gap opens when he breaks out from under center
   openFrom: 0.55, // yards kept off a teammate at the start of that
+  // Running up into one of his own blocks knocks it loose. Glancing off
+  // that blocker would otherwise carry him round the rusher behind it.
+  jar: true,
+  jarFrom: 2, // least yd/s into the block that does it
+  jarSquare: 0.6, // and least cosine of how square on
+  jarUp: 0.3, // least share of his way upfield, and least share into the block
+  jarShed: 0.05, // seconds after a square hit that the rusher comes off
+  jarLate: 0.2, // and after the least hit that counts
   // Let go, he holds his ground against teammates who come into him.
   stand: true,
   standShare: 0.05, // share he takes off a free teammate then
@@ -116,6 +126,8 @@ export const SCRAMBLE_RULES = {
   laneFree: 0.2, // and on one in no block, who steps aside
   laneHit: 3, // what each yard short of `laneRoom` costs
   laneStay: 0.35, // what staying in the present lane is worth
+  laneBack: 0.8, // what crossing over to a lane on the other side costs
+  laneBackFor: 1, // seconds over which that fades once he has straightened
   laneEase: true, // whether he bends onto a new lane without paying for a cut
   keepWide: 0.6, // most radians off a given way
   keepBend: 1.0, // what each of them costs
@@ -141,10 +153,6 @@ export const SCRAMBLE_RULES = {
   overFrom: 4, // yards from him beyond which they do
   overPace: 0.9, // share of their chase pace meanwhile
   fitRoom: 1.5, // yards over the line a man still flowing with the fake stays
-  // Balance (free-scramble-defense.js). Contact now costs him speed and
-  // ground, so a few more tackles on his runs are missed.
-  bust: 1.6, // as DEFEND.bBust (1.2)
-  runMiss: 0.7, // as DEFEND.bRunMiss (0.55)
 };
 
 const K = SCRAMBLE_RULES;
@@ -152,8 +160,6 @@ const len = (x, y) => Math.sqrt(x * x + y * y);
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
 export const solidQb = (state) => K.on && state.solid === 1;
-// The value of a balance knob of free-scramble-defense.js on this snap.
-export const solidTune = (state, key, was) => (K.on && state.solid === 1 ? K[key] : was);
 export const solidLanes = (state) => K.on && K.lanes && state.solid === 1;
 
 // Whether the quarterback is moving on his own feet with the ball.
@@ -633,6 +639,7 @@ function meet(state, B, p, dt, again) {
     c.sq = square;
   }
   c.t = state.t;
+  if (K.jar && mate && wall && !again && !c.jar) jarBlock(state, B, foe ? p : mate, c, nx, ny);
   if (!foe || mate) share *= lerp(K.glance, 1, clamp((square - 0.3) / 0.5, 0, 1));
   // A body gives ground at the hit and then digs in.
   if (wall) share = lerp(share, Math.max(share, K.dug), clamp((state.t - c.t0) / K.giveFor, 0, 1));
@@ -757,6 +764,39 @@ function meet(state, B, p, dt, again) {
     }
   }
   return touching || close > allow;
+}
+
+// He has run into the block holding `r`.
+function jarBlock(state, B, r, c, nx, ny) {
+  const rs = r.rush;
+  const f = state.free;
+  if (!rs || rs.phase !== "engaged" || !rs.blockerId || !f || state.qbRunner || state.runBlocking) return;
+  if (c.hit < K.jarFrom || c.sq < K.jarSquare) return;
+  if (B.uy < K.jarUp || B.ux * nx + B.uy * ny < K.jarUp) return;
+  const k = f.body;
+  const D = f.def;
+  // An escape from real pressure (`holdOn`, free-scramble-defense.js) and
+  // a rollout his blockers are clearing keep their way out.
+  if (!k || k.out || !D || D.wash > 0 || D.holdOn) return;
+  c.jar = true;
+  const hard = clamp((c.sq - K.jarSquare) / Math.max(0.05, 1 - K.jarSquare), 0, 1);
+  const due = state.t + lerp(K.jarLate, K.jarShed, hard);
+  if (!B.jar) B.jar = {};
+  if (!(B.jar[r.id] <= due)) B.jar[r.id] = due;
+}
+
+// Seconds left before rusher `r` comes off a block the quarterback ran
+// into, or -1 when he didn't.
+export function jarred(state, r) {
+  const J = state.qbBody.jar;
+  if (!J || J[r.id] === undefined || !solidQb(state)) return -1;
+  const left = J[r.id] - state.t;
+  // A block that outlasted it, or one taken up since, is left alone.
+  if (left < -0.5) {
+    delete J[r.id];
+    return -1;
+  }
+  return Math.max(0, left);
 }
 
 // Whether he has pressed on up against a body near the line long enough
@@ -1170,10 +1210,11 @@ const crowd = (clear) => (clear >= K.laneRoom ? 0 : (K.laneRoom - Math.max(clear
 function laneOf(state, kind) {
   const B = bodyOf(state);
   let L = B.lane;
-  if (!L) L = B.lane = { kind, dx: 0, dy: 1, off: 0, bent: -9, ux: 0, uy: 1, ang: 0, dt: 0, fresh: true, look: -9, at: -9, noted: null, notedAt: -9, shut: false };
+  if (!L) L = B.lane = { kind, dx: 0, dy: 1, off: 0, bent: -9, ux: 0, uy: 1, ang: 0, dt: 0, fresh: true, look: -9, at: -9, noted: null, notedAt: -9, shut: false, side: 0, sideAt: -9 };
   const gone = state.t - L.at > 0.3;
   if (gone || L.kind !== kind) {
     L.look = -9;
+    L.side = 0;
     L.off = 0;
     L.kind = kind;
   }
@@ -1253,6 +1294,8 @@ export function openLane(state) {
   if (due(state, L)) {
     scan(state);
     const was = state.runLaneDx ?? 99;
+    // Having gone one way, he crosses back only for a plainly better lane.
+    const back = L.side ? K.laneBack * clamp(1 - (state.t - L.sideAt) / K.laneBackFor, 0, 1) : 0;
     let best = -Infinity;
     let pick = 0;
     let gx = 0;
@@ -1261,7 +1304,8 @@ export function openLane(state) {
     for (let dx = -9; dx <= 9; dx += 0.5) {
       const r = lookAlong(qb, dx, ahead, 7.5);
       // A straighter lane wins a tie; so does the one he's already in.
-      const v = Math.min(r.room, 3) - Math.abs(dx) * 0.04 + (Math.abs(dx - was) < 0.6 ? K.laneStay : 0) - crowd(r.clear);
+      let v = Math.min(r.room, 3) - Math.abs(dx) * 0.04 + (Math.abs(dx - was) < 0.6 ? K.laneStay : 0) - crowd(r.clear);
+      if (back > 0 && dx * L.side < 0) v -= back * Math.min(1, Math.abs(dx) / (ahead * 0.25));
       if (v > best) {
         best = v;
         pick = dx;
@@ -1271,6 +1315,10 @@ export function openLane(state) {
       }
     }
     nObs = nBody = 0;
+    if (Math.abs(pick) > ahead * 0.2) {
+      L.side = pick > 0 ? 1 : -1;
+      L.sideAt = state.t;
+    }
     state.runLaneDx = pick;
     take(state, L, pick, ahead, gx, gy, shut);
   }
