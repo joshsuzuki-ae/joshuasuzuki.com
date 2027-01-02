@@ -309,8 +309,8 @@ export const FAKE_HOLD = {
   // found. And the ball goes at once when a rusher is this near: a sack
   // takes 0.85 yd, and nobody closes the rest inside one step.
   clear: 0.5,
-  room: 1.5, // yards from any rusher who could sack him
-  soon: 0.15, // or seconds at the speed the two are closing
+  room: 1.2, // yards from any rusher who could sack him
+  soon: 0.06, // or seconds at the speed the two are closing
 };
 
 const smooth = (u) => {
