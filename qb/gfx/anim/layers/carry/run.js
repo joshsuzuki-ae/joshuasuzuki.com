@@ -23,12 +23,12 @@ export function createRun() {
     // The move under way.
     act: "", dir: 1, t0: 0, rate: 1, h0: 0, h1: 0, gain: 1, slide: 1, fade: 1, quit: false, u: 0, foe: null, src: null, done: -9, doneSrc: null,
     path: null, missed: null, missedT: -9, near: null, nearD: 99, nearOff: 0, arm: 0, brush: 0, brushAt: 0, free: 0, stiffBy: null, stiffAt: null, beat: null, fell: null, crowdNow: 0, enter: 1, spun: 0, back: 0, hurry: false, going: 0, bow: 1, lean: 1, by: null, dodged: false, salt: 0, let: false, held: false, gone: 0, pick: null, pickBy: null, pickAs: "", stiffAs: "", away: 0, hug: 0, push: 0, pushAt: 0, stretch: 0, since: 9, now: 0, ret: 0, retAt: 0.3, quick: false, soon: false, screen: false,
-    jab: 0, open: 0, out: false, arc: TURN, from: 0, meet: 0, sharp: false, faced: 0, facing: 0, pickT: 0, go: false, lapsed: null, steer: false, steerId: null, upto: -Infinity, wheel: false, wheelAt: 0, wheelFor: null, wheelSide: 1, wheelT: 0, wheelH: 0, solid: false, guess: null, guessBy: null, rush: false,
+    jab: 0, open: 0, out: false, arc: TURN, from: 0, meet: 0, sharp: false, faced: 0, facing: 0, pickT: 0, go: false, lapsed: null, steer: false, steerId: null, upto: -Infinity, wheel: false, wheelAt: 0, wheelFor: null, wheelSide: 1, wheelT: 0, wheelH: 0, solid: false, guess: null, guessBy: null, rush: false, yields: false,
   };
 }
 export function resetRun(G) {
   G.w = 0; G.seen = false; G.act = ""; G.src = G.doneSrc = null; G.done = -9; G.missed = null; G.missedT = -9; G.foe = null;
-  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = G.lapsed = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = G.out = G.sharp = false; G.arc = TURN; G.facing = G.jab = G.open = 0; G.steer = G.wheel = G.rush = false; G.guess = G.guessBy = null; G.upto = -Infinity; G.wheelFor = null;
+  G.steps.on = false; G.shape.seen = false; G.kin.seen = false; G.arm = G.brush = G.free = 0; G.stiffBy = G.stiffAt = G.beat = null; G.press = G.crowd = 0; G.quit = false; G.fade = 1; G.by = null; G.dodged = false; G.let = G.held = false; G.gone = 0; G.pick = G.pickBy = G.lapsed = null; G.pickAs = G.stiffAs = ""; G.away = G.hug = G.ret = 0; G.quick = G.soon = G.screen = G.out = G.sharp = false; G.arc = TURN; G.facing = G.jab = G.open = 0; G.steer = G.wheel = G.rush = G.yields = false; G.guess = G.guessBy = null; G.upto = -Infinity; G.wheelFor = null;
   resetWatch(G.watch);
 }
 
@@ -277,7 +277,7 @@ function inStep(m, kind, side, t0, t, snap, most = 0.1) {
 // `ret`: radians his way comes back from h1, from `retAt` into the move.
 function begin(G, m, kind, side, t0, rate, h0, h1, gain, slide, t, snap, foe = null, ret = 0, retAt = 0.3, quick = false) {
   const f = m.frame, rig = m.sk.rig, S = G.steps;
-  G.rush = false; G.ret = ret; G.retAt = retAt; G.quick = quick; G.out = false; G.arc = TURN;
+  G.rush = G.yields = false; G.ret = ret; G.retAt = retAt; G.quick = quick; G.out = false; G.arc = TURN;
   G.act = kind; G.dir = side; G.t0 = t0; G.rate = rate; G.h0 = h0; G.h1 = h1; G.gain = gain; G.slide = slide; G.fade = 1; G.quit = false; G.hurry = false; G.spun = G.back = 0;
   const u = (t - t0) * rate;
   let v = m.intent.speed;
@@ -649,7 +649,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       }
       const start = t - since;
       let gather = kind === "spin" ? (quick ? 0.1 : 0.12) : quick ? 0.12 : 0.17;
-      if (rush) gather = kind === "spin" ? 0.06 : PASS.late;
+      if (rush) gather = kind === "spin" ? 0.03 : PASS.late;
       // Out of the catch he cannot plant before he has the ball in. An
       // escape recorded on the catch is played as soon as he has.
       const escape = quick && !run && !qb && (kind === "juke" || kind === "spin") && r.kind !== "stiff";
@@ -659,7 +659,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       const out = escape && (held || (r.t0 - start < 0.5 && Math.max(t0, t + gather) - r.t0 > 0.25));
       if (out) {
         if (timed) rush = false;
-        gather = timed ? (kind === "spin" ? 0.12 : 0.1) : 0.14;
+        gather = timed && kind === "spin" ? 0.12 : 0.14;
         // A juke waits a moment while he still has his back to his way.
         if (kind === "juke" && !snap && t - start < 0.45 && Math.abs(wrap(facedBy(m) - G.head)) > 1.7) return;
         if (!snap) t0 = Math.max(t0, t + gather);
@@ -670,7 +670,8 @@ function choose(G, m, F, t, dt, snap, run, since) {
       if (kind === "spin") {
         // The full turn where there is room for it; a spin he would be
         // hit in the middle of is a juke.
-        const room = Math.min(back + 0.1, roomAt(G, m, F, t, t0, by || (who == null ? G.near : null)));
+        let room = Math.min(back + 0.1, roomAt(G, m, F, t, t0, by || (who == null ? G.near : null)));
+        if (timed && run && !G.path && runEscape(s, r)) room = Math.max(room, PASS.runRoom);
         if (room < (out && !G.path ? 0.3 : timed && !G.path ? PASS.room : 0.6)) { kind = "juke"; cramped = room < (out ? 0.25 : quick ? 0.35 : 0.3); if (quick && !held && !out) t0 = r.t0 + 0.04; } else rate = clamp(0.62 / room, 1, 1.15);
       } else if (soft && G.path && G.path.end - t0 < 0.25) cramped = true;
       // A cut broken off at once by the next move is left out.
@@ -694,7 +695,10 @@ function choose(G, m, F, t, dt, snap, run, since) {
         }
       }
       const guessed = G.act && (!G.src || G.src.turn !== undefined);
-      if (guessed && !G.quit && G.act === kind && G.dir === side && G.u > -0.05 && G.u < 0.4) {
+      // Told at the miss with a cut the same way already driving, he
+      // keeps that cut.
+      const keeps = timed && rush && kind !== "spin" && G.act && G.act !== "spin" && G.act !== "jump" && G.by == null && G.u > 0 && G.u < 0.35;
+      if ((keeps || (guessed && G.act === kind && G.u > -0.05 && G.u < 0.4)) && !G.quit && G.dir === side) {
         // The same move, already guessed, stands for this one.
         G.src = r; G.by = by ? who : null; if (by) G.foe = who;
         if (q) { G.missed = q; G.missedT = q.t0; }
@@ -705,7 +709,7 @@ function choose(G, m, F, t, dt, snap, run, since) {
       else if (quick && G.act && !G.quit && late < -0.22) return;
       else if (timed && G.act && !G.quit && G.act !== "spin" && G.by == null && (guessed || G.act === "cut") && (guessed || kind !== "cut") && late < 0.3) {
         // A cut of his own makes way for the move that beats a man.
-        G.quit = true; G.hurry = true;
+        G.quit = true; G.hurry = true; G.yields = rush;
         return;
       }
       else if (G.act && !G.quit && G.act !== "spin" && (guessed || (kind !== "cut" && (G.u > 0.3 || (quick && G.act === "cut" && (G.u > 0.12 || G.u < -0.1))))) && late < 0.15) {
@@ -754,7 +758,9 @@ function choose(G, m, F, t, dt, snap, run, since) {
         G.rush = rush;
         if (rush) {
           G.enter = 0;
-          G.steps.tIn = (t - t0) * rate; G.steps.ease = 0.18;
+          G.steps.tIn = (t - t0) * rate; G.steps.ease = 0.2;
+          // He is turning from the first moment.
+          if (kind === "spin") { G.from = Math.min(-0.01, G.steps.tIn); rollSteps(G.steps, TURN, G.from); }
         }
         if (out) {
           G.out = true; G.arc = arc; G.from = 0;
@@ -973,7 +979,7 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
   let S = null, arm = 0, brush = 0, free = 0, hug = 0;
   if (G.act) {
     const u = (G.u = (t - G.t0) * G.rate), kind = G.act, end = endOf(kind);
-    if (G.quit && !(keep && G.gone <= SETTLE)) G.fade = Math.max(0, G.fade - dt / (kind === "spin" ? 0.2 + 0.06 * Math.abs(G.back) : G.hurry ? 0.12 : 0.2));
+    if (G.quit && !(keep && G.gone <= SETTLE)) G.fade = Math.max(0, G.fade - dt / (kind === "spin" ? 0.2 + 0.06 * Math.abs(G.back) : G.yields ? PASS.give : G.hurry ? 0.12 : 0.2));
     G.enter = Math.min(1, G.enter + dt / (G.rush ? (kind === "spin" ? 0.2 : 0.14) : kind === "spin" ? (G.out ? 0.16 : 0.25) : G.quick ? 0.14 : 0.2));
     if ((u >= end && !(kind === "spin" && G.quit)) || G.fade <= 0) finish(G, t);
     else {
@@ -999,7 +1005,8 @@ export function stepRun(G, m, F, dt, snap, on, cover, stiff, side) {
         if (rolls) {
           if (G.fade >= 1) { A.spin = G.spun = spinBy(u, G.arc, G.from) * sd; G.back = wrap(G.shape.dy); } else A.spin = G.spun;
         } else if (G.fade >= 1) {
-          A.spin = G.spun = K.spin * sd * (G.enter < 1 ? smooth(0, 1, G.enter) : 1);
+          if (G.rush && G.from) A.spin = G.spun = spinBy(u, TURN, G.from) * sd * smooth(0, 0.5, G.enter);
+          else A.spin = G.spun = K.spin * sd * (G.enter < 1 ? smooth(0, 1, G.enter) : 1);
           const done = A.spin * sd;
           G.back = (done < 2.6 ? done : done - 2 * Math.PI) * sd;
         } else A.spin = G.spun - G.back * (1 - smooth(0, 1, G.fade));

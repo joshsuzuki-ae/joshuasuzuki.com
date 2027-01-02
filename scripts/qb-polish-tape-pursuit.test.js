@@ -40,7 +40,7 @@ function path2(x, y, at, vel) {
 
 // A snap frozen after the start, with one carrier and one defender moved
 // by hand and everyone else parked out of the way.
-function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {}, qb = null }) {
+function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false, down = null, layers, fps = 60, extra = {}, qb = null, solid = true }) {
   const P = M.plays.PLAYS.find((p) => p.id === "pass");
   const play = M.plays.createPlay(JSON.parse(fs.readFileSync(path.join(__dirname, `fixtures/first-snaps/${P.date}.json`), "utf8")), { ...P, pre: 0.05 });
   const s = play.state;
@@ -55,6 +55,8 @@ function stage({ car, def, misses = [], moves = [], breakdowns = [], old = false
   if (qb) { Object.assign(s, { phase: "live", carrier: null, yacStart: undefined, qbRunner: true, crossedAt: t0, ...qb(t0) }); s.ball.state = "held"; }
   if (old) { s.physics = 1; for (const k of ["moves", "misses", "breakdowns", "blocks", "tackle"]) delete s[k]; for (const p of all) delete p.kin; }
   else Object.assign(s, { physics: 2, moves: [], misses: [], breakdowns: [], blocks: [], tackle: null });
+  // Without solid bodies some missed tacklers stay on their feet.
+  if (!solid) delete s.solid;
   const shift = (r) => ({ ...r, id: d.id, carrier: c.id, t0: r.t0 + t0, t1: r.t1 + t0 });
   const put = (p, f, t) => {
     const [x, y] = f(t), [x2, y2] = f(t + 0.01);
@@ -238,7 +240,7 @@ test("without records a defender floored beside the carrier stumbles", () => {
 });
 
 test("out of reach he grabs after the carrier and stumbles on", () => {
-  const G = stage(missed("juke", downFor("juke"), 2.3));
+  const G = stage({ ...missed("juke", downFor("juke"), 2.3), solid: false });
   let low = 9, most = 0;
   G.until(1.3, (m) => { low = Math.min(low, hip(m)); most = Math.max(most, lean(m)); });
   assert.equal(G.m.pursuit.miss.style, "grab");
@@ -274,7 +276,7 @@ test("the man an escape is meant for commits before the miss", () => {
 test("a stiff arm reels him only when the carrier plays one", () => {
   if (!(M.read.ESCAPE > 0)) return;
   const run = (as) => {
-    const G = stage({ ...missed("stiff"), moves: [{ t0: 0.7, t1: 1.3, kind: "stiff", side: -1 }] });
+    const G = stage({ ...missed("stiff"), moves: [{ t0: 0.7, t1: 1.3, kind: "stiff", side: -1 }], solid: false });
     G.core.men.get(G.c.id).runner = { run: { pick: { t0: G.t0 + 0.7 }, pickAs: as } };
     return G.until(1.1).pursuit.miss.style;
   };
@@ -325,6 +327,6 @@ test("chasing a quarterback he gathers on the record and plays the recorded miss
   const miss = X.until(1.2).pursuit.miss;
   assert.ok(miss.on && miss.rec && miss.style !== "grab", `missed with a ${miss.style}`);
   // A keeper's misses go unrecorded.
-  const K = stage({ ...missed("juke"), misses: [], down: [1, 1.55], qb: (t0) => ({ optionKeep: true, rpoRun: { fam: "option" }, scramble: { t0, dir: 1 } }) });
+  const K = stage({ ...missed("juke"), misses: [], down: [1, 1.55], solid: false, qb: (t0) => ({ optionKeep: true, rpoRun: { fam: "option" }, scramble: { t0, dir: 1 } }) });
   assert.equal(K.until(1.2).pursuit.miss.style, "stumble");
 });

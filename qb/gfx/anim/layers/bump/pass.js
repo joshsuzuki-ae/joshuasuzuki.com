@@ -16,13 +16,16 @@ export const PASS = {
   fling: 0.22, // most leg lengths he throws himself on
   near: 0.3, // body yards more room he keeps coming in on a man he will miss
   into: 0.24, // seconds a fall takes to take over his body
+  yield: 0.08, // half-life of the way he gives
   fall: 0.38, // most seconds it takes to reach the turf
   // The carrier.
   spinAt: 0.3, // seconds before the meeting a spin begins
   plantAt: 0.18, // and a juke or cut plants
-  late: 0.08, // seconds a move told of at the miss takes to gather
+  late: 0.04, // seconds a move told of at the miss takes to gather
+  give: 0.08, // seconds a cut of his own takes to make way for it
   roll: 0.1, // seconds after the catch a spin out of it is keyed from
   room: 0.45, // seconds of room a recorded spin needs in live play
+  runRoom: 0.65, // least room credited to an escape on a run, which is laid out with yards to spare
 };
 export const passing = (s) => PASS.on && isSolid(s) && measured(s);
 
@@ -65,8 +68,10 @@ export function guessFoe(F, me, x, y, vx, vy, side, lead, busy) {
     const wx = (p.vx || 0) - vx, wy = (p.vy || 0) - vy;
     const then = Math.hypot(dx + wx * lead, dy + wy * lead);
     const rel = wrap(Math.atan2(dy, dx) - h) * side;
-    let c = then + 0.3 * g;
-    if (rel > 0.3 && rel < 2.8) c += 1.2;
+    let c = then + 0.5 * g;
+    // He comes from the side the carrier leaves, and is closing.
+    c += 1.5 * smooth(-0.5, 0.3, rel) * (1 - smooth(2.6, 3.1, rel));
+    if (Math.hypot(p.vx || 0, p.vy || 0) < 1.5) c += 1;
     if (c < top && busy && busy(it)) c += 2;
     if (c < top) { top = c; best = it; }
   }
@@ -78,7 +83,7 @@ export function guessFoe(F, me, x, y, vx, vy, side, lead, busy) {
 // body yards: N samples STEP apart.
 const N = 13, STEP = 0.05;
 const sp = () => ({ x: 0, v: 0 });
-export const createBy = () => ({ at: new Float64Array(N * 2), on: false, ox: 0, oy: 0, swing: 0, tuck: 0, dir: 0, side: 1, fling: 0, gap: 0, v: 0, style: "", from: 0, into: 0.24,
+export const createBy = () => ({ at: new Float64Array(N * 2), on: false, ox: 0, oy: 0, swing: 0, tuck: 0, dir: 0, side: 1, fling: 0, gap: 0, style: "", from: 0, into: 0.24,
   sx: sp(), sy: sp(), ss: sp(), st: sp(), gx: 0, gy: 0, gs: 0, gt: 0 });
 export function resetBy(B) {
   B.ox = B.oy = B.swing = B.tuck = B.gx = B.gy = B.gs = B.gt = 0;
@@ -185,7 +190,7 @@ export function keepBy(B, dir, u, dx, dy, wx, wy, hx, hy, nx, ny, dt, snap, fade
       const sw = Math.min(PASS.swing, need * smooth(0, 0.25, lack) * smooth(-0.1, 0.4, ahead));
       swing = -B.side * sw;
       tuck = smooth(0.05, 0.35, lack);
-      const give = Math.min(PASS.push, lack * (1 - 0.5 * (sw / PASS.swing)));
+      const give = Math.min(PASS.push, lack * (1 - 0.5 * (sw / PASS.swing) * smooth(0.05, 0.25, u)));
       ox = px * give; oy = py * give;
     }
   }
@@ -200,6 +205,6 @@ export function keepBy(B, dir, u, dx, dy, wx, wy, hx, hy, nx, ny, dt, snap, fade
   if (Math.hypot(ox, oy) >= Math.hypot(B.gx, B.gy)) { B.gx = ox; B.gy = oy; } else { B.gx *= back; B.gy *= back; }
   B.gs = Math.abs(swing) >= Math.abs(B.gs) ? swing : B.gs * back;
   B.gt = tuck >= B.gt ? tuck : B.gt * back;
-  B.ox = spring(B.sx, B.gx * fade, 0.09, dt); B.oy = spring(B.sy, B.gy * fade, 0.09, dt);
-  B.swing = spring(B.ss, B.gs * fade, 0.1, dt); B.tuck = spring(B.st, B.gt * fade, 0.08, dt);
+  B.ox = spring(B.sx, B.gx * fade, PASS.yield, dt); B.oy = spring(B.sy, B.gy * fade, PASS.yield, dt);
+  B.swing = spring(B.ss, B.gs * fade, PASS.yield * 1.2, dt); B.tuck = spring(B.st, B.gt * fade, 0.08, dt);
 }

@@ -285,7 +285,7 @@ export default function make() {
     const kind = as === "stiff" ? "stiff" : as === "juke" ? "juke" : "spin";
     if (M.by.on) {
       M.as = kind;
-      const B = M.by, to = downStyle(kind, M.len, M.seed, B.gap, B.v);
+      const to = downStyle(kind, M.len, M.seed);
       if (to !== M.style) { M.style = to; timeMiss(M, M.len); }
       return;
     }
@@ -385,8 +385,7 @@ export default function make() {
         // He falls no further round than a body turns on the way down.
         const face = !cut && ago < 0.1 && m.fk ? m.frame.face + yawOf(m.fk.gp, 12, 22) : v > 2.5 ? Math.atan2(vy, vx) : head;
         aimBy(B, known === known ? known : aim, face, z.torso, z.leg, side, most);
-        B.v = v;
-        style = B.style = downStyle(as, len, seed, B.gap, v);
+        style = B.style = downStyle(as, len, seed);
         dir = B.dir; side = B.side; fling = B.fling; far = false; by = true;
       }
     }

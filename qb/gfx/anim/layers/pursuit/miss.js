@@ -173,14 +173,11 @@ export function styleOf(kind, len, seed = 1, far = false) {
 }
 
 // How a miss is played where the simulation has him on the ground and
-// lets others close in on him: he goes down every time. `gap` is body
-// yards between the two as they pass, `v` his speed.
-export function downStyle(kind, len, seed, gap, v) {
-  const e = dice(seed, 4);
+// lets others close in on him: he goes down every time.
+export function downStyle(kind, len, seed) {
   if (kind === "stiff") return "drop";
   if (len >= 1.5) return "dive";
-  if (gap > 1.3) return len < 0.9 && e < 0.4 ? "trip" : "sprawl";
-  return v > 4 && e < 0.6 ? "sprawl" : "trip";
+  return dice(seed, 4) < (len < 0.9 ? 0.3 : 0.55) ? "sprawl" : "trip";
 }
 
 export function createMiss(sk) {
@@ -436,6 +433,12 @@ export function poseMiss(M, m, to, dt, snap, rel = null) {
   if (w <= 0) return;
   if (w >= 1) { copy(m.base, M.pose); fkOf(m.sk, m.base, m.fk); return; }
   carryOver(m, M, w);
+  // The way he gives moves the body he leaves too.
+  if (B.on && !S.up && (B.ox || B.oy)) {
+    const c = Math.cos(m.frame.face), s = Math.sin(m.frame.face), k = (1 - w) * (1 - M.out);
+    m.base.p[0] += (B.oy * c - B.ox * s) * k; m.base.p[2] += (B.ox * c + B.oy * s) * k;
+    fkOf(m.sk, m.base, m.fk);
+  }
 }
 
 // Part way between two poses the joints' own arcs can swing a foot
