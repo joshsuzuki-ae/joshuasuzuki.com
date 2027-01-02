@@ -139,7 +139,8 @@ test("each kind of collision shows, smoothly and with the hips near home", () =>
 });
 
 test("a jam puts hands out and a pile drops the carrier's pads", () => {
-  const face = { a: run(0, 0, 0, 1.5), d: run(0, 2.4, 0, -0.5) };
+  // They close until their bodies touch.
+  const meet = (t) => Math.min(t, 0.9), face = { a: (t) => [0, 1.5 * meet(t)], d: (t) => [0, 2.4 - 0.5 * meet(t)] };
   const G = stage({ men: face, bumps: [blow("jam", 0.5, { nx: 0, ny: 1, t1: 1.1 })] });
   G.who.d.facing = -Math.PI / 2;
   let reach = 0;
