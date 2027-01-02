@@ -14,6 +14,7 @@
 import { fightAt, fightHelpAt, gapOf } from "../../solid-read.js";
 import { clamp, lerp, ramp, sat } from "../math.js";
 import { DRIVE, DT, driven } from "./read.js";
+import { drawnDx, drawnDy } from "./sway.js";
 
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const HELD = new Set(["block", "release", "set"]);
@@ -335,7 +336,7 @@ export function createRoom(host) {
       if (o && T.go < 0) continue;
       const pa = usable(T.a), pb = usable(T.b);
       if (!pa || !pb || hidden(T.a) || hidden(T.b) || pa.id === s.carrier || pb.id === s.carrier) continue;
-      if (hyp(pa.x - pb.x, pa.y - pb.y) > 2.5 * scale) continue;
+      if (hyp(drawnDx(s, pa, pb), drawnDy(s, pa, pb)) > 2.5 * scale) continue;
       const A = byId.get(T.a) || place(T.a, pa), B = byId.get(T.b) || place(T.b, pb);
       if (!A || !B) continue;
       if (!A.g) join(group(false), A);

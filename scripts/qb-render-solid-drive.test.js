@@ -14,7 +14,7 @@ const has = (file) => fs.existsSync(path.join(root, file));
 const DT = 1 / 60, UP = Math.PI / 2;
 let M;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", a: "drive/pass-a.js", b: "drive/pass-b.js", room: "drive/room.js", rec: "replay.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", a: "drive/pass-a.js", b: "drive/pass-b.js", room: "drive/room.js", sway: "drive/sway.js", reader: "fight/rep/read.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", hold: "cover/hold.js", math: "math.js" };
   if (has("fight/rep/pass-beats.js")) files.beats = "fight/rep/pass-beats.js";
   else { files.grapple = "fight/rep/pass-grapple.js"; files.plan = "fight/rep/plan.js"; }
@@ -237,4 +237,20 @@ test("neighbouring blocks are held apart and a released pair parts after the whi
   assert.equal(r.left, 0);
   const plain = run(false);
   assert.ok(Math.abs(plain.gap - 0.2) < 1e-6 && plain.apart === 0);
+});
+
+test("spots read straight off the simulation carry the fight's sway", () => {
+  const f = fightOf(), g = stage(f), { s } = g;
+  const h = { id: "h", pos: "OL", side: "O", x: 21, y: 40, vx: 0, vy: 0, block: { engaged: true, rusherId: "b" } };
+  s.offense.push(h); s.byId.h = h; s.physics = 2; s.t = 1;
+  s.blocks.push({ by: "h", on: "b", t0: 0, t1: null, kind: "double" });
+  assert.equal(M.sway.drawnAt(s, h), h);
+  f.sway = [{ id: "h", t0: 0, t1: null, dt: 2, path: [0.2, -0.1, 0, 0, 0.2, -0.1, 0, 0] }];
+  const at = M.sway.drawnAt(s, h);
+  assert.ok(Math.abs(at.x - 21.2) < 1e-9 && Math.abs(at.y - 39.9) < 1e-9);
+  assert.ok(Math.abs(M.sway.drawnDx(s, s.byId.a, h) - 1.2) < 1e-9);
+  g.spec.sim.scale = 2;
+  const seen = M.reader.createReader(g.spec).helper();
+  assert.ok(Math.abs(seen[0] - 10.6) < 1e-9 && Math.abs(seen[1] - 19.95) < 1e-9, `${seen}`);
+  assert.equal(h.x, 21);
 });

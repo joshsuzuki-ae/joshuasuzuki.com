@@ -2,6 +2,7 @@
 // an engaged pair makes less way for a man running past, and fewer
 // blocks are drawn for the picture alone.
 import { DRIVE, driven, drivenSpec } from "./read.js";
+import { drawnDx, drawnDy } from "./sway.js";
 
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 
@@ -59,7 +60,7 @@ export function driveCover(make) {
       for (let i = locked.length - 1; i >= 0; i--) {
         const m = locked[i].cover;
         if (!m) continue;
-        const g = hyp(m.b.x - m.a.x, m.b.y - m.a.y);
+        const g = hyp(drawnDx(s, m.a, m.b), drawnDy(s, m.a, m.b));
         let keep = g <= T.apart;
         if (!seen.has(m)) {
           seen.add(m);

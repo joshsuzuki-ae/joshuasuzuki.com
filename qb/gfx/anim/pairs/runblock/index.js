@@ -18,6 +18,7 @@ import { STEPS } from "./handover.js";
 import { TECH, BEAT } from "./kinds.js";
 import { createExchange, SURGE, SWAY, SLIP, TWIST, OPEN, A as XA, B as XB } from "./fight/exchange.js";
 import { driveExchange } from "../drive/run.js";
+import { drawnDx, drawnDy, drawnAt } from "../drive/sway.js";
 import { createHands } from "./fight/hands.js";
 import { createRoom, measure } from "./fight/room.js";
 import { eyeOf, endOn, openBy, wayOf } from "./fight/stage.js";
@@ -281,7 +282,7 @@ export function runBlock(spec) {
     if (s) {
       const now = s.t || 0, L = dir(C.axis.x + Math.PI / 2);
       const r = (now0 = recordOf(s, sim.a.id, sim.b.id, now) || now0);
-      const sideTo = (h) => ((h.x - sim.a.x) * L[0] + (h.y - sim.a.y) * L[1] > 0 ? 1 : -1);
+      const sideTo = (h) => (drawnDx(s, sim.a, h) * L[0] + drawnDy(s, sim.a, h) * L[1] > 0 ? 1 : -1);
       let h = null;
       if (r) {
         const q = partnerOf(s, r, now);
@@ -297,7 +298,7 @@ export function runBlock(spec) {
       pal = h;
       if (helper && lookAt === null && t > 0.6 && s.defense) {
         const m = job ? (job.next != null && s.byId[job.next]) || null : backerAhead(s, sim.a, 7);
-        if (m) lookAt = Math.atan2(m.y - sim.a.y, m.x - sim.a.x);
+        if (m) lookAt = Math.atan2(drawnDy(s, sim.a, m), drawnDx(s, sim.a, m));
       }
       const rs = sim.b.rush;
       if (sure) {
@@ -408,7 +409,8 @@ export function runBlock(spec) {
     palAt = null;
     if (pal && !out) {
       let best = 1.1 * size;
-      for (const n of around) { const e = n.feet ? 9 : hypot2(n.x - pal.x / scale, n.y - pal.y / scale); if (e < best) { best = e; palAt = n; } }
+      const q = drawnAt(stateOf(spec), pal), qx = q.x / scale, qy = q.y / scale;
+      for (const n of around) { const e = n.feet ? 9 : hypot2(n.x - qx, n.y - qy); if (e < best) { best = e; palAt = n; } }
     }
     for (const n of around) {
       // The man beside him on a double team belongs there.
@@ -538,7 +540,7 @@ export function runBlock(spec) {
     // On a double team the defender stands between the two blockers.
     let sh0 = 0, fo0 = 0;
     if (pal && line && !out) {
-      const [A, Bm] = inp, mx = (A.x + (pal.x / scale)) / 2 - C.x.x, my = (A.y + (pal.y / scale)) / 2 - C.y.x;
+      const [A, Bm] = inp, q = drawnAt(stateOf(spec), pal), mx = (A.x + (q.x / scale)) / 2 - C.x.x, my = (A.y + (q.y / scale)) / 2 - C.y.x;
       // A guessed partner stays near his own spot, and so does he.
       const most = pal === mate ? 0.12 : 0.45;
       sh0 = clamp((mx * L0[0] + my * L0[1]) * 0.9 + ((Bm.x - C.x.x) * L0[0] + (Bm.y - C.y.x) * L0[1]) * 0.1, -most, most);

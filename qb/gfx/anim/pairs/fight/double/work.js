@@ -7,6 +7,7 @@ import { createReader } from "../rep/read.js";
 import { mateOf, mateNow, dropMate } from "../rep/mate.js";
 import { hash } from "../../math.js";
 import { driveJob, helpReach } from "../../drive/double.js";
+import { drawnAt } from "../../drive/sway.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 
 // Seconds after the snap from which an inside man and an outside one go
@@ -108,7 +109,7 @@ export function createWork(host, claims) {
       const a = holder(s, d);
       if (!a || !a.block.engaged || !shown.get(d.id) || !shown.get(a.id) || !look(d.id)) continue;
       if (hipAt(s, d) > 0.2) continue;
-      const g = hypot2(d.x - x, d.y - y) / scale;
+      const D = drawnAt(s, d), g = hypot2(D.x - x, D.y - y) / scale;
       // Not round the far side of another pair.
       let cost = g + (a.pos === "OL" ? 0 : 1) + (r.edge ? 0.4 : 0);
       if (blocked(W.p, a, d, x, y)) cost += 1.5;
@@ -117,11 +118,11 @@ export function createWork(host, claims) {
     return best;
   }
   function blocked(p, a, d, x, y) {
-    const dx = d.x - x, dy = d.y - y, l2 = dx * dx + dy * dy || 1;
+    const D = drawnAt(s, d), dx = D.x - x, dy = D.y - y, l2 = dx * dx + dy * dy || 1;
     for (const o of s.offense) {
       if (o === p || o === a || o === s.qb || !o.block) continue;
-      const u = ((o.x - x) * dx + (o.y - y) * dy) / l2;
-      if (u > 0.1 && u < 0.95 && hypot2(x + dx * u - o.x, y + dy * u - o.y) / scale < 0.7) return true;
+      const O = drawnAt(s, o), u = ((O.x - x) * dx + (O.y - y) * dy) / l2;
+      if (u > 0.1 && u < 0.95 && hypot2(x + dx * u - O.x, y + dy * u - O.y) / scale < 0.7) return true;
     }
     return false;
   }
@@ -164,7 +165,7 @@ export function createWork(host, claims) {
       if (!r || !a || (r.phase !== "engaged" && r.phase !== "approach")) release(W, live ? "shed" : "over");
       else if (!look(cur.id) || (r.phase === "engaged" && !shown.get(cur.id))) release(W, "over");
       else if (live && want && want !== cur.id) release(W, "swap");
-      else if (live && hypot2(cur.x - x, cur.y - y) / scale > (J.given ? 4 : helpReach(s, p, cur, REACH[W.role] + 0.8, false, true))) release(W, "far");
+      else if (live && hypot2(drawnAt(s, cur).x - x, drawnAt(s, cur).y - y) / scale > (J.given ? 4 : helpReach(s, p, cur, REACH[W.role] + 0.8, false, true))) release(W, "far");
       else if (live) {
         if (rec === cur.id) J.given = true;
         const f = !rec && W.role !== "back" && s.t - W.since > 0.5 ? loose(W, x, y, look) : null;
@@ -197,7 +198,7 @@ export function createWork(host, claims) {
       J.side = J.given && k.dbl === d.id && k.dblSide ? k.dblSide : 0;
       J.far = W.role === "back" ? 1.1 : J.given ? 1.7 : J.mode === "meet" ? 1.3 : 1.6;
       if (J.mode === "help") {
-        const a = (W.by = (after && W.by) || holder(s, d)), A = look(a.id) || a;
+        const a = (W.by = (after && W.by) || holder(s, d)), A = look(a.id) || drawnAt(s, a);
         J.A = at(a.id);
         J.ax = A.x / scale; J.ay = A.y / scale;
         J.held = (after || d.rush.phase === "engaged") && !!J.P;
@@ -215,7 +216,8 @@ export function createWork(host, claims) {
       if (!works(st) || st.phase !== "live" || st.t < EARLY || !spare(st, p) || gone(st)) return false;
       const k = p.block, d = k.dbl && st.byId[k.dbl];
       if (!d || !d.rush || setOf(p, st) !== "guard" || !look(d.id)) return false;
-      return hypot2(d.x - L.x, d.y - L.y) / scale < 3.5;
+      const D = drawnAt(st, d);
+      return hypot2(D.x - L.x, D.y - L.y) / scale < 3.5;
     },
     drop(id) { const W = readers.get(id); if (W) { if (s) release(W, ""); readers.delete(id); } },
     reset() { for (const W of readers.values()) if (s) release(W, ""); readers.clear(); claims.clear(); s = null; },
