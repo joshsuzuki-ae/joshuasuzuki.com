@@ -15,14 +15,15 @@ import { TURN, leaveFor, farFor, topFor, swing } from "./watch-turn.js";
 
 // `seat` is how far off the middle the bubble man is held, as a share of
 // the half width; `most` the furthest the head opens; `widen` the share
-// added to the lens. On a shovel the head leans `lean` of the way to the
-// defender read. `home` is the fastest an offset is given back.
-export const OPEN = Object.freeze({ from: 0.1, seat: 0.7, most: 42 * DEG, widen: 0.1, pace: 95 * DEG, push: 5, lean: 0.3, home: 100 * DEG, own: 0.2, speed: 24 });
+// added to the lens. On a shovel the defender read is held `read` off the
+// middle at most, by leaning up to `lean` his way. `home` is the fastest
+// an offset is given back.
+export const OPEN = Object.freeze({ from: 0.1, seat: 0.7, most: 42 * DEG, widen: 0.1, pace: 95 * DEG, push: 5, read: 0.72, lean: 12 * DEG, home: 100 * DEG, own: 0.2, speed: 24 });
 
 const AT = { x: 0, y: 0 };
 
 export function createOpen() {
-  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0 };
+  return { of: null, kind: "", man: null, side: 0, k: { x: 0, v: 0, a: 0 }, wide: 0, look: 0, own: false, queued: null, leave: 0, top: TURN.top, live: false, page: 0, back: 0, held: 0 };
 }
 
 function clear(o) {
@@ -32,10 +33,6 @@ function clear(o) {
   o.k.x = o.k.v = o.k.a = o.wide = 0;
   o.own = o.live = false;
   o.queued = null;
-}
-
-export function dropOpen(o) {
-  if (o) clear(o);
 }
 
 // Half the width of the picture through lens `fov`, as view.js widens it
@@ -58,7 +55,7 @@ function begin(o, s, ctx, look) {
   o.of = s.offense || s;
   o.look = look;
   o.page = ctx.look ? ctx.look.yaw : look;
-  o.back = 0;
+  o.back = o.held = 0;
   const d = s.drop;
   if (!ctx.opens || !d || !d.rpo || d.run || s.noPass || !s.reads || !s.byId || s.t > 0.3) return;
   if (Math.abs(look) > OPEN.own) return;
@@ -142,13 +139,26 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
       wide = o.wide;
     } else {
       o.queued = null;
+      if (o.kind && o.own && o.held && !gone(s, ctx)) {
+        // Taken over by the player: turning the same way uses the offset
+        // up, so the picture holds while his own look catches it, and
+        // turning away gives it back sooner.
+        const by = o.side * (look - o.page);
+        want = o.side * clamp(Math.abs(o.held) - Math.abs(by) * (by < 0 ? 2 : 1), 0, Math.abs(o.held));
+        if (Math.abs(want) < 0.01) o.held = want = 0;
+        else wide = (OPEN.widen * want) / o.held;
+        top = OPEN.pace;
+      }
       if (o.kind && !o.own) {
         // The player has taken the look himself. (On a shovel the page
         // turns the look away from the defender read in the first moments;
         // that much is the page's.)
         const asked = ctx.look ? ctx.look.yaw : look;
         if (o.kind === "shovel" && s.t < 0.6 && Math.abs(asked) <= 0.46 && Math.abs(asked) >= Math.abs(o.page) - 1e-6) o.page = asked;
-        if (Math.abs(asked - o.page) > 0.06 || gone(s, ctx)) o.own = true;
+        if (Math.abs(asked - o.page) > 0.06 || gone(s, ctx)) {
+          o.own = true;
+          o.held = o.kind === "bubble" && !gone(s, ctx) ? k.x : 0;
+        }
       }
       if (o.kind === "shovel" && !o.own) {
         // What the page has turned is taken straight back off.
@@ -165,7 +175,11 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
           const r = roomOf(fovOf(tanOf(view.fov) * (1 + wide)), ctx.aspect);
           const seat = Math.atan(OPEN.seat * Math.tan(r));
           want = o.side * clamp(o.side * at - seat, 0, OPEN.most) - look;
-        } else want = clamp(at * OPEN.lean, -0.3, 0.3) - look;
+        } else {
+          // Only as far toward him as keeps him well inside the picture.
+          const seat = Math.atan(OPEN.read * Math.tan(room));
+          want = o.side * clamp(o.side * at - seat, 0, OPEN.lean) - look;
+        }
         top = OPEN.pace * (ctx.calm ? 0.7 : 1);
       }
     }
@@ -190,13 +204,14 @@ export function openOn(o, view, out) {
 
 // Hands the offset to the view as watch() takes over. Returns the speed it
 // was turning at.
-export function takeOpen(o, view) {
-  if (!o || (!o.live && !o.k.v)) return 0;
+export function takeOpen(o, view, s) {
+  if (!o || o.of !== (s.offense || s) || (!o.live && !o.k.v)) return 0;
   view.yaw += o.k.x;
   if (o.wide) view.fov = fovOf(tanOf(view.fov) * (1 + o.wide));
   const v = o.k.v;
   o.k.x = o.k.v = o.k.a = o.wide = 0;
   o.live = false;
   o.own = true;
+  o.held = 0;
   return v;
 }

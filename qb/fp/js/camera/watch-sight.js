@@ -10,11 +10,15 @@ export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.1
 // The lean: `most` yards either way, tried in `steps`; `cost` per yard
 // keeps it small. (His hands stay with a camera this close to his eyes.)
 export const LEAN = Object.freeze({ most: 0.55, steps: 5, cost: 0.15, least: 0.05, quick: 0.45, slow: 1.1 });
-// Easing aside: `most` yards, `pace` yards a second out and `back` home.
-export const ASIDE = Object.freeze({ most: 1.0, pace: 2.4, back: 0.7, room: 0.72, ahead: 1.2, keep: 2.8, many: 8 });
+// Easing aside: `most` yards, out at `pace` yards a second when the catch
+// is near (`easy` with time to spare) and home at `back`.
+export const ASIDE = Object.freeze({ most: 1.0, pace: 2.4, easy: 1.4, back: 0.7, room: 0.75, ahead: 1.0, keep: 2.8, many: 8 });
 
 const isBig = (p) => p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE";
 const HEIGHTS = [1.2, 1.55, 1.9];
+// How much of `ahead` seconds a man is taken to hold his pace for: men at
+// the line stop and start.
+const carry = (p, ahead) => (isBig(p) || p.block ? Math.min(ahead, 0.5) * 0.5 : Math.min(ahead, 1) * 0.85);
 const WIDTHS = [-0.2, 0, 0.2];
 
 // How much of a man at (x, y) is hidden from (ex, ey, ez), 0..1, with
@@ -34,8 +38,9 @@ export function hidden(s, ex, ey, ez, x, y, skip, ahead = 0) {
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       if (p === s.qb || p.id === skip || p.down > 0) continue;
-      const px = p.x + (p.vx || 0) * ahead - ex;
-      const py = p.y + (p.vy || 0) * ahead - ey;
+      const on = ahead > 0 ? carry(p, ahead) : 0;
+      const px = p.x + (p.vx || 0) * on - ex;
+      const py = p.y + (p.vy || 0) * on - ey;
       const along = px * ux + py * uy;
       if (along < SIGHT.from || along > d - SIGHT.gap) continue;
       const off = px * uy - py * ux;
@@ -97,7 +102,7 @@ export function leanFor(s, ex, ey, ez, x, y, skip, ahead, was = 0, most = LEAN.m
 // ------------------------------------------------------------ the lean, moving
 
 export function createSight() {
-  return { lean: 0, want: 0, k: createTrack(0), rx: 1, ry: 0, men: [], n: 0, out: [], on: false };
+  return { lean: 0, want: 0, k: createTrack(0), rx: 1, ry: 0, men: [], n: 0, out: [], of: null };
 }
 
 // Sets the way a lean goes: across the look at (x, y).
@@ -122,9 +127,9 @@ export function stepLean(o, dt) {
 
 const kept = new WeakMap(); // view -> the sight of the camera watching through it
 
-export function keepSight(view, o) {
-  if (o) kept.set(view, o);
-  else kept.delete(view);
+export function keepSight(view, o, of) {
+  o.of = of;
+  kept.set(view, o);
 }
 
 function slot(o, id) {
@@ -163,8 +168,14 @@ function mateOf(s, id) {
 
 // Where a man will be across and along the look.
 const G = { ux: 0, uy: 0, ex: 0, ey: 0, look: 0 };
-const alongOf = (p) => (p.x + (p.vx || 0) * G.look - G.ex) * G.ux + (p.y + (p.vy || 0) * G.look - G.ey) * G.uy;
-const offOf = (p) => (p.x + (p.vx || 0) * G.look - G.ex) * G.uy - (p.y + (p.vy || 0) * G.look - G.ey) * G.ux;
+const alongOf = (p) => {
+  const on = carry(p, G.look);
+  return (p.x + (p.vx || 0) * on - G.ex) * G.ux + (p.y + (p.vy || 0) * on - G.ey) * G.uy;
+};
+const offOf = (p) => {
+  const on = carry(p, G.look);
+  return (p.x + (p.vx || 0) * on - G.ex) * G.uy - (p.y + (p.vy || 0) * on - G.ey) * G.ux;
+};
 
 // Decides who steps aside from the look from (ex, ey, ez) at (x, y) and
 // moves them on. `on` false lets everyone back. Two men locked in a block
@@ -197,7 +208,7 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         const under = smooth((top + 0.2 - (ez + (1.15 - ez) * t)) / 0.35);
         const across = (p.vx || 0) * uy - (p.vy || 0) * ux;
         // (A man crossing the look briskly is through it in a moment.)
-        const k = under * smooth((d - ASIDE.keep - along) / 1.2) * gain * (1 - smooth((Math.abs(across) - 3) / 2));
+        const k = under * smooth((d - ASIDE.keep - along) / 1.2) * gain * (big ? 1 : 1 - smooth((Math.abs(across) - 3.5) / 2));
         if (k <= 0.01) continue;
         const mate = mateOf(s, p.id);
         let q = mate && mate !== skip && mate !== s.carrier && s.byId ? s.byId[mate] : null;
@@ -206,12 +217,18 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         const mid = (off + off2) / 2;
         let m = slot(o, p.id);
         let mm = q ? slot(o, q.id) : null;
-        const way = m ? m.way : mm ? mm.way : Math.abs(across) > 0.8 && Math.abs(mid) < 0.3 ? Math.sign(across) : mid < 0 ? -1 : 1;
-        // The furthest in of the two sets how far both go. A pair that
-        // would have to cross the whole look is left alone.
-        const u = Math.min(off * way, off2 * way);
+        let way = m ? m.way : mm ? mm.way : mid < 0 ? -1 : 1;
+        // Barely moved and now on the other side, he goes that way instead.
+        if (mid * way < -0.15 && (!m || m.by < 0.12) && (!mm || mm.by < 0.12)) {
+          way = -way;
+          if (m) { m.way = way; m.by = m.v = 0; }
+          if (mm) { mm.way = way; mm.by = mm.v = 0; }
+        }
+        // The one further in sets how far both go. Left well across the
+        // look, they are let back.
+        const u = Math.max(Math.min(off * way, off2 * way), mid * way - 0.25);
         const need = room - u;
-        const want = Math.min(ASIDE.most, Math.max(0, need)) * k * (1 - smooth((need - ASIDE.most - 0.3) / 0.4));
+        const want = Math.min(ASIDE.most, Math.max(0, need)) * k * (1 - smooth((need - ASIDE.most - 0.5) / 0.4));
         if (want <= 0.01) continue;
         m = m || take(o, p.id, way);
         if (!m) continue;
@@ -229,10 +246,11 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
       }
     }
   }
+  const pace = lerp(ASIDE.pace, ASIDE.easy, smooth((ahead - 0.6) / 0.8));
   for (let i = 0; i < o.n; i++) {
     const m = o.men[i];
     const e = m.want - m.by;
-    const sp = clamp(e * 6, -ASIDE.back, ASIDE.pace);
+    const sp = clamp(e * 6, -ASIDE.back, pace);
     m.v += (sp - m.v) * ease(dt, 12);
     m.by = Math.max(0, m.by + m.v * dt);
     m.x = m.rx * m.way * m.by;
@@ -246,12 +264,12 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
 }
 
 // Moves the men eased aside for one draw. Returns what restoreNearLens()
-// in view.js puts back, added to `shifts`.
-export function easeAside(view, s, shifts = null) {
+// in view.js puts back, or null.
+export function easeAside(view, s) {
   const o = kept.get(view);
-  if (!o || !o.on || !o.n || view.mode === "sky" || !s || !s.byId || s.phase === "live" || s.phase === "presnap") return shifts;
-  const out = shifts || o.out;
-  if (!shifts) out.length = 0;
+  if (!o || !o.n || view.mode === "sky" || !s || !s.byId || s.offense !== o.of || s.phase === "live" || s.phase === "presnap") return null;
+  const out = o.out;
+  out.length = 0;
   for (let i = 0; i < o.n; i++) {
     const m = o.men[i];
     const p = s.byId[m.id];
@@ -263,5 +281,5 @@ export function easeAside(view, s, shifts = null) {
     p.x += m.x;
     p.y += m.y;
   }
-  return out.length ? out : shifts;
+  return out.length ? out : null;
 }
