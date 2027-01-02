@@ -320,7 +320,7 @@ function ride(state, d, x, y, vx, vy, top, dt, look) {
   x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
   y = Math.min(y, END_LINE_OPP - 1.5);
   if (state.solid) {
-    const q = spotFor(state, d, JOB.fake, state.byId[d.ai.pc.on], x, y, dt);
+    const q = spotFor(state, d, JOB.fake, state.byId[d.ai.pc.on], x, y);
     x = q.x;
     y = q.y;
   }
@@ -390,7 +390,7 @@ function meet(state, d, p, P, lead, from, along, up, top, dt) {
   let x = clamp(q.x + u.ux * (along - lag), 1.5, FIELD_WIDTH - 1.5);
   let y = Math.min(END_LINE_OPP - 1.5, Math.max(state.los + 5, q.y + u.uy * (along - lag) + up));
   if (state.solid) {
-    const o = spotFor(state, d, JOB.fake, state.byId[p.on], x, y, dt);
+    const o = spotFor(state, d, JOB.fake, state.byId[p.on], x, y);
     x = o.x;
     y = o.y;
   }
