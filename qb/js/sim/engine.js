@@ -5124,7 +5124,7 @@ function runRoute(state, r, dt) {
     pickWindow(state, r);
   } else if (L.end === "sit" && !route.windowPicked && !run.thrown && hypot(L.bx - r.x, L.by - r.y) < WINDOW_LOOK + 2 && !windowHere(state, { x: L.bx, y: L.by })) {
     // A defender sits in his window: he carries on through it.
-    if (!nextWindow(state, r)) runOn(r);
+    if (!nextWindow(state, r)) runOn(r, state);
   }
   const res = runStep(r, state.t, dt);
   if (run.wall && (!route.sideline || route.sideline.phase !== run.wall)) {
@@ -5134,7 +5134,7 @@ function runRoute(state, r, dt) {
   } else if (run.wall === "back") r.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (res === "run" || res === "wait") return;
   if (res === "sit" && !route.windowPicked && !windowHere(state, r)) {
-    if (!nextWindow(state, r)) runOn(r);
+    if (!nextWindow(state, r)) runOn(r, state);
     runStep(r, state.t, dt);
     return;
   }

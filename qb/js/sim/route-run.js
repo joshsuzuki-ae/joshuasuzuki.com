@@ -18,6 +18,7 @@ import { FIELD_WIDTH, END_LINE_OPP, CENTER_X } from "./field.js";
 import { moveDir, brake, speedOf, timeToCover, curveS0, S0_OVER_TOP } from "./players.js";
 import { createRng } from "./rng.js";
 import { ROUTES, ROUTE_DEPTH, buildRoutePath } from "./routes.js";
+import { ORDER, orderRoutes, matesNear, orderOn } from "./route-order.js";
 
 export const RUN = {
   start: [0.2, 0.38], // seconds from the snap to his first step
@@ -969,9 +970,11 @@ export function nextWindow(state, r) {
   const least = Math.max(0, (r.x - wp.x) * dir) + (v * v) / (2 * r.attrs.decel * RUN.brakeSit);
   let best = null;
   let top = 0;
+  const mates = state.solid && ORDER.on ? matesNear(state, r, KIT) : null;
   for (let s = Math.max(2.5, least); s <= K.next; s += 0.75) {
     const x = wp.x + dir * s;
     if (Math.min(x, FIELD_WIDTH - x) < 8) break;
+    if (mates && mates.some((m) => hypot(m.x - x, m.y - wp.y) < ORDER.spot)) continue;
     let g = 9;
     for (const d of state.defense) {
       if (d.rush && d.rush.phase !== "dropped") continue;
@@ -986,11 +989,12 @@ export function nextWindow(state, r) {
   route.windowPicked = true;
   route.pts[L.i] = { ...wp, x: best.x };
   relayRoute(r);
+  if (mates) orderOn(state, r, KIT);
   return true;
 }
 
 // He doesn't sit after all: on down the route.
-export function runOn(r) {
+export function runOn(r, state = null) {
   const run = r.route.run;
   run.sits = false;
   const L = run.legs.find((q, k) => k >= run.k && q.end === "sit") || run.legs[run.k];
@@ -1000,6 +1004,7 @@ export function runOn(r) {
     b.made = false;
   }
   relayRoute(r);
+  if (state && state.solid && ORDER.on) orderOn(state, r, KIT);
 }
 
 // Coming to a window he may move (a back's angle against zone), he reads
@@ -1021,9 +1026,11 @@ export function pickWindow(state, r) {
     if ((d.rush && d.rush.phase !== "dropped") || d.y - state.los >= 12) continue;
     under.push({ x: d.x + d.vx * W.ahead, y: d.y + d.vy * W.ahead });
   }
+  const mates = state.solid && ORDER.on ? matesNear(state, r, KIT) : [];
   const gap = (x, y) => {
     let g = 99;
     for (const d of under) g = Math.min(g, hypot(d.x - x, d.y - y));
+    for (const m of mates) g = Math.min(g, hypot(m.x - x, m.y - y) - 0.5);
     return g;
   };
   const here = gap(wp.x, wp.y);
@@ -1192,6 +1199,8 @@ export function runStep(r, t, dt) {
   let dy = L.uy;
   let lat = L.lat;
   let want = paceAt(run, L, run.d);
+  // Easing off to let a teammate cross in front.
+  if (run.ease && run.d < run.ease.to) want *= run.ease.k;
   let dec = L.dec;
   let feet = 0;
   let off = (r.x - L.ax) * -L.uy + (r.y - L.ay) * L.ux; // left of the line
@@ -2098,6 +2107,7 @@ function closest(A, B, from) {
 // A man whose route begins later stands where it begins, with `run.pre`
 // { t, xs, ys }: the way he comes until t, a sample every tick.
 export function spaceRoutes(state) {
+  if (state.solid && ORDER.on && !(state.drop && (state.drop.rpo || state.drop.option || state.drop.run || state.drop.shovel))) return orderRoutes(state, KIT);
   const rs = state.receivers.filter((r) => r.route && r.route.run);
   if (rs.length < 2) return;
   // Only men whose paths come near each other's need a dry run.
@@ -2257,6 +2267,87 @@ function giveWay(r, tr, m, o, t, i, from) {
   schedule(r, run.pre ? run.pre.t : 0);
   return bestD >= RUN.space * 0.8;
 }
+
+// What route-order.js plans with.
+const KIT = {
+  rank: yields,
+  top,
+  // A track every 0.1 s for n samples from t0: { at: [x, y, s, ...], end }
+  // with `end` the sample he stopped at, or -1.
+  track(r, t0, n) {
+    const run = r.route.run;
+    const g = ghostOf(r);
+    const at = [g.x, g.y, alongOf(g)];
+    const h = 1 / 20;
+    const pre = run.pre;
+    const n0 = pre && t0 === 0 ? Math.round(pre.t / h) : 0;
+    if (n0) {
+      at[0] = pre.xs[0];
+      at[1] = pre.ys[0];
+      at[2] = -1;
+      for (let k = 2; k <= n0; k += 2) {
+        const i = Math.min(pre.xs.length - 1, Math.round((k * h) / H));
+        at.push(pre.xs[i], pre.ys[i], -1);
+      }
+    }
+    let end = -1;
+    for (let k = n0 + 1; at.length < (n + 1) * 3; k++) {
+      if (end < 0) {
+        const res = runStep(g, t0 + k * h, h);
+        if (res !== "run" && res !== "wait") end = Math.ceil(k / 2);
+      }
+      if (end >= 0) brake(g, h);
+      g.x += g.vx * h;
+      g.y += g.vy * h;
+      if (k % 2 === 0) at.push(g.x, g.y, alongOf(g));
+    }
+    return { at, end };
+  },
+  // Everything a plan may change, to put back.
+  keep(r) {
+    const run = r.route.run;
+    return { pts: r.route.pts, legs: run.legs, idle: run.idle, aim: run.aim, around: run.around, rel: run.rel, ease: run.ease || null, startAt: r.startAt };
+  },
+  put(r, K) {
+    const run = r.route.run;
+    r.route.pts = K.pts;
+    run.legs = K.legs;
+    run.idle = K.idle;
+    run.aim = K.aim;
+    run.around = K.around;
+    run.rel = K.rel;
+    run.ease = K.ease;
+    r.startAt = K.startAt;
+  },
+  // Moves waypoints i0..i1 by (dx, dy), the ones before i0 by `lead` of it.
+  bend(r, i0, i1, dx, dy, lead = 0) {
+    const route = r.route;
+    const run = route.run;
+    const edge = run.outlet ? run.edge : 1.5;
+    const last = route.pts.length - 1;
+    const mv = (p, w) => ({ ...p, x: clampX(p.x + dx * w, Math.min(edge, p.x, FIELD_WIDTH - p.x)), y: clamp(p.y + dy * w, Math.min(p.y, run.los + 0.8), Math.max(p.y, top())) });
+    route.pts = route.pts.map((p, i) => (i < i0 ? (lead ? mv(p, (lead * (i + 1)) / (i0 + 1)) : p) : i <= i1 ? mv(p, 1) : p));
+    if (run.idle && i1 >= last) {
+      run.idle = mv(run.idle, 1);
+      run.aim = mv(run.aim, 1);
+    }
+    run.legs = layout(r, route, run, r.x, r.y, 0);
+  },
+  around(r, B) {
+    const run = r.route.run;
+    const was = run.around;
+    run.around = aroundOf(was ? [...was.bumps, B] : [B], was ? was.step : null);
+  },
+  done(r, t0) {
+    const run = r.route.run;
+    r.startAt = r3(r.startAt);
+    if (t0 === 0 || run.pre) {
+      r.breaks = [];
+      for (const L of run.legs) L.b = -1;
+    }
+    schedule(r, run.pre ? run.pre.t : t0);
+  },
+};
 
 // ------------------------------------------------------------ after the catch
 
