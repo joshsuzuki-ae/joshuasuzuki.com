@@ -632,7 +632,7 @@ export function roundAim(state, b, tx, ty, skip) {
       // A held pair is gone round as one.
       const mate = n ? (o.heldBy ? state.byId[o.heldBy] : null) : o.screenBlock && o.screenBlock.engaged ? state.byId[o.screenBlock.engaged] : null;
       const key = mate && !n ? mate.id : o.id;
-      const kept = mem.by === key && mem.byAt > t - 0.4;
+      const kept = mem.past === key && mem.pastAt > t - 0.4;
       if (Math.abs(c) > want + (kept ? 0.3 : 0)) continue;
       by = o;
       byKey = key;
@@ -645,15 +645,15 @@ export function roundAim(state, b, tx, ty, skip) {
   if (by) {
     let way;
     const mid = (off + off2) / 2;
-    if (mem.by === byKey && mem.byAt > t - 0.4) way = mem.byWay;
+    if (mem.past === byKey && mem.pastAt > t - 0.4) way = mem.pastWay;
     else {
       way = Math.abs(mid) > 0.12 ? -Math.sign(mid) : b.id < by.id ? 1 : -1;
       const px = by.x + -uy * way * need;
       if (px < 1 || px > FIELD_WIDTH - 1) way = -way;
     }
-    mem.by = byKey;
-    mem.byWay = way;
-    mem.byAt = t;
+    mem.past = byKey;
+    mem.pastWay = way;
+    mem.pastAt = t;
     const across = (way > 0 ? Math.max(off, off2) : Math.min(off, off2)) + way * need;
     const on = Math.max(along, 1.2) + 0.4;
     ROUND.x = b.x + ux * on - uy * across;

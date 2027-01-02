@@ -1,0 +1,181 @@
+// Screens on solid bodies (qb/js/sim/screen-space.js, solid-screens.js).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { step } from "../qb/js/sim/engine.js";
+import { copySnap } from "../qb/js/sim/oracle-replay.js";
+import { gapOf } from "../qb/js/sim/solid-read.js";
+import { createPair, clearPair } from "../qb/js/sim/solid-rules.js";
+import { SCREEN_SPACE, spaced, roundAim } from "../qb/js/sim/screen-space.js";
+import { SCREENS_RULES, screensRule } from "../qb/js/sim/solid-screens.js";
+import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
+import { screenSetup, screenSnap, playScreen, optionSetup, optionSnap } from "./qb-sim/screen-snaps.mjs";
+
+const plain = (setup) => {
+  const su = { ...setup };
+  for (const k of [...Object.keys(SNAP_OPTIONS), "playerEyes"]) delete su[k];
+  return su;
+};
+const onTime = (s) => Math.max(s.screen.rules ? s.screen.rules.readyAt : 0, s.drop.setTime, 0.8) + 0.1;
+const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const BIG = new Set(["OL", "DL", "EDGE"]);
+
+function play(i, fp) {
+  const { setup } = screenSetup(i);
+  const s = screenSnap(fp ? setup : plain(setup), { extra: { throwSeed: 700 + i } });
+  const man = s.byId[s.screen.targetId];
+  const sc = s.screen;
+  const men = [...sc.ol, ...sc.stalk].map((id) => s.byId[id]);
+  const skill = [...s.offense, ...s.defense].filter((p) => !BIG.has(p.pos));
+  const backs = s.offense.filter((p) => p.passWay || (p.screenBlock && p.screenBlock.passWay));
+  const row = { s, man, kind: sc.kind, qb: 99, shared: 0, looks: 0, close: 0, stack: 0, pile: 0, backs: backs.length, split: 0, spread: null };
+  const run = new Map();
+  playScreen(s, onTime, {
+    each: (q) => {
+      if (q.tackle) return;
+      const post = q.phase === "yac";
+      if (!post) row.qb = Math.min(row.qb, apart(man, q.qb));
+      if (backs.length === 2 && q.t > 1 && q.t < 1.5) row.split = Math.max(row.split, Math.abs(backs[0].x - backs[1].x));
+      if (q.phase === "live" || post) {
+        const after = men.filter((b) => b.screenBlock.released && !b.screenBlock.engaged && b.screenBlock.after).map((b) => b.screenBlock.after);
+        row.looks++;
+        if (new Set(after).size < after.length) row.shared++;
+      }
+      if (post && row.spread === null) {
+        row.caught = true;
+        const xs = sc.ol.map((id) => q.byId[id].x);
+        row.spread = xs.length > 1 ? Math.max(...xs) - Math.min(...xs) : -1;
+      }
+      if (post) {
+        let n = 0;
+        for (const p of [...q.offense, ...q.defense]) {
+          if (p === man) continue;
+          const g = apart(p, man);
+          if (g < 3) n++;
+          if (g < 0.55 && (p.side === "O" || p.heldBy)) row.close++;
+        }
+        row.pile = Math.max(row.pile, n);
+      }
+      for (let a = 0; a < skill.length; a++) for (let b = a + 1; b < skill.length; b++) {
+        const x = skill[a], y = skill[b];
+        if (x.side !== y.side) continue;
+        const k = a * 100 + b;
+        const v = apart(x, y) < 1 ? (run.get(k) || 0) + 1 : 0;
+        run.set(k, v);
+        row.stack = Math.max(row.stack, v / 60);
+      }
+    },
+  });
+  return row;
+}
+
+const PLAYED = [];
+for (let i = 0; i < 12; i++) for (const fp of [true, false]) PLAYED.push(play(i, fp));
+const CAUGHT = PLAYED.filter((r) => r.caught);
+
+test("called screens make room only on solid bodies", () => {
+  for (const { s } of PLAYED) {
+    assert.equal(s.solid, 1);
+    assert.ok(spaced(s));
+  }
+  SCREEN_SPACE.on = false;
+  try {
+    const s = screenSnap(screenSetup(2).setup);
+    assert.ok(!s.screen.space && !spaced(s));
+    assert.ok(!s.byId[s.screen.targetId].route.clear);
+  } finally {
+    SCREEN_SPACE.on = true;
+  }
+  const o = optionSnap(optionSetup(0).setup);
+  assert.ok(!spaced(o));
+});
+
+test("the back clears the quarterback and two backs in file split round him", () => {
+  for (const r of PLAYED) if (r.kind === "rb") assert.ok(r.qb > 1, `${r.qb} yd from the quarterback`);
+  const pairs = PLAYED.filter((r) => r.backs === 2);
+  assert.ok(pairs.length >= 2);
+  for (const r of pairs) {
+    const ways = r.s.offense.map((p) => p.passWay || (p.screenBlock && p.screenBlock.passWay)).filter(Boolean);
+    assert.equal(ways[0], -ways[1]);
+    assert.ok(r.split > 1.5, `${r.split} yd apart`);
+  }
+});
+
+test("each blocker has a man of his own and the convoy spreads", () => {
+  const shared = PLAYED.reduce((n, r) => n + r.shared, 0);
+  const looks = PLAYED.reduce((n, r) => n + r.looks, 0);
+  assert.ok(shared <= looks * 0.02, `${shared} of ${looks} steps with two blockers after one man`);
+  const spread = CAUGHT.filter((r) => r.spread >= 0).map((r) => r.spread);
+  assert.ok(spread.length >= 6);
+  assert.ok(mean(spread) > 3, `convoy ${mean(spread)} yd wide`);
+});
+
+test("the carrier picks his way through traffic and keeps off his own men", () => {
+  assert.ok(CAUGHT.length > PLAYED.length * 0.6, `${CAUGHT.length} of ${PLAYED.length} caught`);
+  for (const r of CAUGHT) {
+    const lanes = r.s.carryLanes.filter((l) => l.id === r.man.id);
+    assert.ok(lanes.length > 0);
+    for (const l of lanes) {
+      assert.ok(["press", "cut", "bounce", "bend"].includes(l.kind));
+      assert.ok(Number.isFinite(l.x) && Number.isFinite(l.y) && typeof l.closed === "boolean");
+    }
+  }
+  assert.ok(CAUGHT.filter((r) => r.close > 3).length <= 2);
+  assert.ok(mean(CAUGHT.map((r) => r.pile)) < 4.2, `${mean(CAUGHT.map((r) => r.pile))} men round the carrier`);
+  const long = PLAYED.filter((r) => r.stack > 1.5).length;
+  assert.ok(long <= 3, `${long} screens with teammates stacked over 1.5 s`);
+});
+
+test("a free blocker aims round a teammate in his way", () => {
+  const s = screenSnap(screenSetup(2).setup);
+  const [b, o] = s.screen.stalk.map((id) => s.byId[id]);
+  s.offense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 90, vx: 0, vy: 0 }));
+  s.defense.forEach((p, i) => Object.assign(p, { x: 5 + i * 4, y: 100, vx: 0, vy: 0 }));
+  Object.assign(b, { x: 20, y: 50 });
+  assert.equal(roundAim(s, b, 20, 60, null).bent, false);
+  Object.assign(o, { x: 20.3, y: 52.5 });
+  const to = roundAim(s, b, 20, 60, null);
+  assert.ok(to.bent);
+  assert.ok(to.x < 20, "by the nearer side");
+  o.x = 19.9;
+  assert.ok(roundAim(s, b, 20, 60, null).x < 20, "and keeps that side");
+});
+
+test("pair rules keep free bodies apart and let a blocker meet his man", () => {
+  const s = screenSnap(screenSetup(2).setup);
+  while (s.t < 0.5) step(s);
+  const b = s.byId[s.screen.stalk[0]];
+  const [d, e] = s.defense.filter((p) => !p.rush);
+  const ask = (x, y) => {
+    const out = clearPair(createPair(), gapOf(x, y));
+    return screensRule(s, x, y, "play", out) ? out : null;
+  };
+  b.screenBlock.after = d.id;
+  const meet = ask(b, d);
+  assert.ok(meet && !meet.avoid && meet.kind === "");
+  const by = ask(b, e);
+  assert.ok(by && by.avoid && by.gap * by.squeeze >= SCREENS_RULES.least - 1e-9);
+  const other = s.byId[s.screen.stalk[1]];
+  const mates = ask(b, other);
+  assert.ok(mates && mates.gap * mates.squeeze >= SCREENS_RULES.least - 1e-9);
+  const man = s.byId[s.screen.targetId];
+  assert.equal(ask(man, other).give, SCREENS_RULES.manGive);
+  assert.equal(ask(other, man).give, 1 - SCREENS_RULES.manGive);
+  SCREENS_RULES.on = false;
+  try {
+    assert.equal(ask(b, e), null);
+  } finally {
+    SCREENS_RULES.on = true;
+  }
+});
+
+test("a snap copied mid-play goes on the same", () => {
+  const { setup } = screenSetup(4);
+  const s = screenSnap(setup, { extra: { throwSeed: 704 } });
+  while (s.t < 1.2) step(s);
+  const c = copySnap(s, s.setup);
+  playScreen(s, onTime);
+  playScreen(c, onTime);
+  assert.equal(c.result.kind, s.result.kind);
+  assert.equal(c.result.yards, s.result.yards);
+});
