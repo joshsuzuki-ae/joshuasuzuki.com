@@ -334,3 +334,21 @@ test("on a read under center the quarterback lets the jet man cross before going
   }
   assert.ok(off(ROOM.jet, () => run("rpo", 1)).slow < 4);
 });
+
+test("on a read out of the I the fullback goes round the quarterback", () => {
+  const run = (concept, dir) => {
+    const s = snap({ seed: 11, knobs: KNOBS, dir, formation: "iPro", concept, coverage: "cover3" });
+    const f = s.byId.o_F;
+    let near = 99;
+    until(s, s.mesh.at, () => (near = Math.min(near, gap(f, s.qb))));
+    const mesh = gap(s.byId[s.mesh.rb], s.qb);
+    until(s, s.mesh.at + 0.2);
+    assert.ok(mesh < 1.05 && s.mesh.given, `${concept}: the back takes it ${mesh} yd off him`);
+    return near;
+  };
+  for (const [concept, dir] of [["rpo", 1], ["rpoSlants", -1], ["zoneRead", 1]]) {
+    const near = run(concept, dir);
+    assert.ok(near > 0.95, `${concept}: ${near} yd off him`);
+  }
+  assert.ok(off(ROOM.rpo, () => run("rpo", 1)) < 0.8);
+});
