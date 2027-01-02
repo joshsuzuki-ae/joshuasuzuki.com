@@ -14,7 +14,7 @@ const has = (file) => fs.existsSync(path.join(root, file));
 const DT = 1 / 60, UP = Math.PI / 2;
 let M;
 test.before(async () => {
-  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", a: "drive/pass-a.js", b: "drive/pass-b.js",
+  const files = { read: "drive/read.js", run: "drive/run.js", dbl: "drive/double.js", space: "drive/space.js", a: "drive/pass-a.js", b: "drive/pass-b.js", room: "drive/room.js", rec: "replay.js",
     ex: "runblock/fight/exchange.js", rhythm: "fight/double/rhythm.js", rep: "fight/rep/index.js", pair: "runblock/index.js", hold: "cover/hold.js", math: "math.js" };
   if (has("fight/rep/pass-beats.js")) files.beats = "fight/rep/pass-beats.js";
   else { files.grapple = "fight/rep/pass-grapple.js"; files.plan = "fight/rep/plan.js"; }
@@ -184,4 +184,57 @@ test("the solvers draw the driven fight with bodies apart and leave the record a
     assert.ok(lean[0] / n[0] > lean[1] / n[1], `${kind}: drawn lean follows`);
     assert.equal(JSON.stringify(f), keep);
   }
+});
+
+test("neighbouring blocks are held apart and a released pair parts after the whistle", () => {
+  const g = stage(null), c = M.rep.rep(g.spec);
+  for (let i = 0; i < 30; i++) { g.s.t += DT; c.step(g.A, g.B, null); }
+  const poseAt = (i, x, y) => { const P = c.poses[i].twin(); return P.shift([x - P.p[1][0], y - P.p[1][1], 0]); };
+  const run = (fights) => {
+    const man = (id, side, x, y) => ({ id, pos: side === "O" ? "OL" : "DL", side, x, y });
+    const [a, b, d, e] = [man("a", "O", 20, 40), man("b", "D", 20, 40.9), man("d", "O", 21, 40), man("e", "D", 21, 40.9)];
+    const s = { phase: "live", t: 1, byId: { a, b, d, e }, carrier: null };
+    if (fights) s.fights = [fightOf(TRADE, { by: "a", on: "b" }), fightOf(TRADE, { by: "d", on: "e" })];
+    const pairs = new Map(), live = new Map(), recording = M.rec.createRecording(1);
+    recording.layer = true;
+    const add = (p, q, x) => { const key = `${p.id}|${q.id}`, o = { key, kind: "block", a: p, b: q, n: 50, x, c: { leaving: false, share: 1 } }; pairs.set(key, o); return o; };
+    const one = add(a, b, 20.8), two = add(d, e, 21);
+    const own = (id) => { const p = s.byId[id]; return poseAt(p.side === "O" ? 0 : 1, p.x, id === "b" ? 40.2 : p.y); };
+    const R = M.room.createRoom({ scale: 1, pairs, live, edits: new Map(), recording, watch: null, raw: own, own, taken: () => false, man: (p) => p });
+    let tick = 0, jump = 0, was = 0;
+    const step = (n) => {
+      for (let i = 0; i < n; i++) {
+        recording.tick(++tick); R.begin(); live.clear();
+        for (const o of pairs.values()) [o.a, o.b].forEach((p, j) => {
+          const P = poseAt(j, o.x, 40 + j * 0.9), meta = { key: o.key, kind: "block", role: "block", partner: (j ? o.a : o.b).id };
+          recording.pose(tick, p.id, meta, P, o.c.share);
+          live.set(p.id, { P, of: P, meta, share: o.c.share, mix: o.c.share });
+        });
+        R.step(s, tick, null);
+        const x = R.men.has("a") ? R.men.get("a").x : 0;
+        jump = Math.max(jump, Math.abs(x - was)); was = x;
+      }
+    };
+    step(60);
+    const gap = live.get("d").P.p[1][0] - live.get("a").P.p[1][0];
+    const hold = live.get("b").P.p[1][0] - live.get("a").P.p[1][0];
+    const gave = 20.8 - live.get("a").P.p[1][0];
+    pairs.delete(two.key);
+    s.phase = "dead"; one.c.leaving = true; one.c.share = 0.5;
+    step(20); pairs.clear(); step(40);
+    const off = (id) => (live.get(id) ? live.get(id).edit.dy : 0);
+    const apart = off("b") - off("a"), back = recording.at(tick / 60, true).get("a");
+    const replayed = back ? (back.edit || back.onto).dy : 0, shown = off("a");
+    step(200);
+    return { gap, hold, gave, apart, jump, shown, replayed, left: R.men.size };
+  };
+  const r = run(true);
+  assert.ok(r.gap > 0.4, `gap ${r.gap}`);
+  assert.ok(Math.abs(r.hold) < 0.01 && r.gave > 0.1, "the pair drawn off its spot gives as one");
+  assert.ok(r.jump < 0.05, `jump ${r.jump}`);
+  assert.ok(r.apart > 0.1, `apart ${r.apart}`);
+  assert.ok(Math.abs(r.shown - r.replayed) < 0.01);
+  assert.equal(r.left, 0);
+  const plain = run(false);
+  assert.ok(Math.abs(plain.gap - 0.2) < 1e-6 && plain.apart === 0);
 });

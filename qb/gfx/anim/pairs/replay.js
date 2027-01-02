@@ -139,7 +139,7 @@ export function createRecording(scale = 1) {
         if (j < 0) continue;
         let tail = 1;
         if (j >= tr.n && !tr.holds) {
-          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || (following(tr) && !(tr.carried && tr.aside && following(tr).edit))) continue;
+          if (!soft || j >= tr.n + TAIL || tr.from + tr.n > last || (following(tr) && !(tr.carried && following(tr).edit))) continue;
           const Z = tr.rows[tr.n - 1];
           if (tr.edit ? Z[0] < 0.05 && hypot2(Z[5], Z[6]) < 0.05 : tape.weight(Z) < 0.05) continue;
           tail = 1 - smoother((x - tr.from - tr.n + 1) / TAIL);
@@ -180,7 +180,6 @@ export function createRecording(scale = 1) {
             const P1 = (!end ? tr.aside[j + 1] : !next ? P0 : next.edit ? [next.rows[0][5], next.rows[0][6]] : next.aside && next.aside[0]) || NONE;
             const h = end && !next ? 0 : f;
             if (P0 !== NONE || P1 !== NONE) o.aside = [lerp(P0[0], P1[0], h) * tail, lerp(P0[1], P1[1], h) * tail, 0];
-            if (tr.carried && next && next.edit) o.aside = [P0[0], P0[1], 0];
           }
           if (lone) o.w *= 1 - f;
           if (tr.over && x - tr.from < cross) {
@@ -191,7 +190,8 @@ export function createRecording(scale = 1) {
         }
         if (this.layer) {
           if (was && was.tail && o.edit && (tr.kind === "space" || was.carried)) { was.onto = o.edit; continue; }
-          if (o.pose && tail < 1 && (tr.kind === "set" || (tr.carried && following(tr)))) { o.tail = true; if (tr.carried && following(tr)) { o.carried = true; o.aside = null; } }
+          if (o.pose && tail < 1 && tr.carried && following(tr)) { o.tail = o.carried = true; o.aside = null; }
+          else if (o.pose && tail < 1 && tr.kind === "set") o.tail = true;
         }
         out.set(tr.id, o);
       }

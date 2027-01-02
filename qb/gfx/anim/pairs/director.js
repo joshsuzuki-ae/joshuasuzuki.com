@@ -612,13 +612,13 @@ export function createDirector(approach, { clips, seed = "", scale = 1, clock = 
   function once() {
     tick++;
     recording.tick(tick);
-    if (room) room.begin();
     if (bridge) bridge = tick < due ? { from: bridge.from, left: (due - tick) / (due - bridge.from) } : null;
     if (s.phase !== "dead") for (const p of everyone()) last.set(p.id, man(p));
     const now = new Set();
     spans.clear();
     if (watch) watch.begin(s, blind ? null : bridge && look ? looked : look, tick, bridge ? undefined : showing);
     if (takedown) down = s.tackle ? takedown.of(s, tick * DT) : null;
+    if (room) room.begin();
     if (down) { recording.asWas = true; seize(); }
     const locked = down ? findBlocks(s).filter((q) => !taken(q.a.id) && !taken(q.b.id)) : findBlocks(s);
     if (runBlocks && extras && runPlay(s)) {

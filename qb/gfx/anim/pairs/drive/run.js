@@ -5,10 +5,10 @@ import { clamp, lerp, smooth } from "../math.js";
 import { MOVES } from "../runblock/fight/moves.js";
 import { DRIVE, DT, driveOf, kindOf, pickMove } from "./read.js";
 
-const SURGE = 0, SWAY = 1, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
+const SURGE = 0, SWAY = 1, SLIP = 2, TWIST = 3, OPEN = 4, A = 5, B = 9, N = 13;
 const KEYS = ["surge", "sway", "slip", "twist", "open"];
 const SIDED = [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1];
-const SETTLE = 0.75, ROCK = 0.22, ROCK_T = 0.5;
+const SETTLE = 0.75, ROCK = 0.25, ROCK_T = 0.5, SWAY_K = 1.4;
 
 // Moves for each kind of beat, by who makes it. The second list fills
 // the beat out.
@@ -49,7 +49,7 @@ export function driveExchange(spec, make, name, R, o = {}) {
   };
   const space = name === "stalk" || name === "screen";
   let t = 0, t0 = 0, span = 0.2, start = 0, last = "", struck = !(hit > 0), held = false, spent = false, broke = 0;
-  let rockAt = -9, rockBy = 0, rockFrom = 0, w = 0, i0 = Math.floor(D.R() * 6);
+  let then = null, rockAt = -9, rockBy = 0, rockFrom = 0, w = 0, i0 = Math.floor(D.R() * 6);
 
   function hands(h0, h1) {
     for (let m = 0; m < 2; m++) {
@@ -84,7 +84,7 @@ export function driveExchange(spec, make, name, R, o = {}) {
   }
   function begin(n, dir, k, lead, sway, along) {
     const M = MOVES[n];
-    X.name = n; X.count++; start = t;
+    X.name = n; X.count++; start = t; then = null;
     aim(M, dir, k, M.hit || 0.16, lead, sway, along);
     hands(M.hand[0], M.hand[1]);
     if (n !== "strike") { last = n; if (log) log.push(n); }
@@ -98,9 +98,21 @@ export function driveExchange(spec, make, name, R, o = {}) {
   function play() {
     const ex = D.ex, k = gain * ex.k * DRIVE.run, K = kindOf(ex.kind);
     const n = choose(ex), along = 0.6 + 0.4 * Math.min(1, Math.abs(K.go));
-    begin(n, ex.dir, k, ex.lead, D.swayOf() * 1.15, along);
-    // The gap gives as the simulation's does.
+    // Doubled, the defender keeps within reach of the second man.
+    const two = !!D.helper || name === "double";
+    begin(n, ex.dir, k, ex.lead, D.swayOf() * (two ? 1 : SWAY_K), two ? along * 0.6 : along);
+    // The gap gives as the simulation's does, and from one exchange to
+    // the next.
     goal[OPEN] += 0.06 * K.open * k;
+    if (!two) {
+      const g = Math.min(1.1, k);
+      goal[SWAY] = ex.dir * Math.max(0.16 * g, goal[SWAY] * ex.dir);
+      goal[TWIST] = ex.dir * Math.max(0.16 * g, goal[TWIST] * ex.dir);
+      goal[SLIP] = (ex.n % 2 ? 0.1 : -0.08) * g;
+      goal[OPEN] = ex.n % 2 ? Math.max(goal[OPEN], 0.07 * g) : Math.min(goal[OPEN], -0.07 * g);
+    } else {
+      goal[OPEN] = Math.min(goal[OPEN], 0.02);
+    }
     if (ex.kind === "pull") {
       // Pulled on past him, the blocker stumbles forward.
       goal[A] = 0.24 * k; goal[A + 1] = 6 * k; goal[B] = -0.1 * k; goal[B + 1] = -4 * k; goal[OPEN] = 0.1 * k;
@@ -110,15 +122,25 @@ export function driveExchange(spec, make, name, R, o = {}) {
     if (ex.part && !ex.turned) {
       // Hands fight on while the same man keeps the ground.
       goal[SURGE] *= 0.7; goal[A] *= 0.8; goal[B] *= 0.8;
-      goal[OPEN] += (ex.n % 2 ? 0.1 : -0.06) * k;
       if (ex.by > 0) { X.hands[0].kind = ex.n % 2 ? "punch" : "wrench"; X.hands[1].kind = "ride"; }
       else { X.hands[0].kind = "hold"; X.hands[1].kind = ex.kind === "swim" ? "swim" : ex.n % 2 ? "punch" : "slide"; }
+    }
+    if (two) {
+      // Doubled, he stays in over his feet with a hand free for the second man.
+      goal[B] = clamp(goal[B] + 0.06 * k, 0, 0.2 * k); goal[B + 1] = Math.max(goal[B + 1], 2 * k);
+      goal[B + 2] = clamp(goal[B + 2], -0.2, 0.2); goal[B + 3] = clamp(goal[B + 3], -0.15, 0.15);
+      goal[TWIST] *= 0.5; goal[OPEN] = Math.min(goal[OPEN], 0);
+      if (X.hands[1].kind !== "ride") X.hands[1].kind = "hold";
     }
   }
   function strike() {
     struck = true;
     const ex = D.ex, k = hit * D.jolt * 1.1;
-    if (ex.lead > 0 || !MOVES.press) begin(MOVES.strike ? "strike" : choose(ex), ex.dir, k, 1, 1, 1.4);
+    if (ex.lead > 0 || !MOVES.press) {
+      begin(MOVES.strike ? "strike" : choose(ex), ex.dir, k, 1, 1, 1.4);
+      // The defender digs back in.
+      if (MOVES.strike && MOVES.strike.then) then = { M: MOVES.strike.then, at: t + MOVES.strike.then.at, dir: ex.dir, k };
+    }
     else {
       // The defender won the meeting.
       begin("press", ex.dir, k * 1.2, -1, 1, 1.4);
@@ -137,6 +159,7 @@ export function driveExchange(spec, make, name, R, o = {}) {
       begin("break", D.ex.win && D.ex.told ? D.ex.dir : toward || D.ex.dir, gain * Math.max(1, D.ex.k), -1, DRIVE.sway);
     } else if (X.breaking && (!soon || t - broke > 0.9)) { X.breaking = false; spent = !!soon; held = true; }
     else if (!X.breaking && held && (t - start > 0.16 || !X.count)) { held = false; play(); }
+    else if (then && t >= then.at) { aim(then.M, then.dir, then.k, then.M.hit || 0.13, 1, 1, 1); then = null; }
     X.age = t - start;
     const u = throwTo((t - t0) / span), ease = lerp(1, SETTLE, smooth((t - t0 - span) / 0.4));
     for (let i = 0; i < N; i++) cur[i] = from[i] + (goal[i] * ease - from[i]) * u;
@@ -145,13 +168,13 @@ export function driveExchange(spec, make, name, R, o = {}) {
 
     // How the fight stands underneath the exchanges.
     if (X.count) w = Math.min(1, w + DT * 4);
-    const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain, st = D.strain * w;
+    const p = D.push * w * gain, l = D.lev * w * gain, s = D.side * w * gain * (D.helper ? 0.4 : 1), st = D.strain * w;
     for (let i = 0; i < N; i++) now[i] = cur[i];
-    now[SURGE] += 0.06 * p;
+    now[SURGE] += (D.helper ? 0.03 : 0.06) * p;
     now[SWAY] += 0.1 * s;
     now[TWIST] += 0.12 * s;
     now[OPEN] -= 0.01 * st;
-    now[A] += 0.12 * p + 0.03 * l; now[B] -= 0.12 * p + 0.03 * l;
+    now[A] += 0.12 * p + 0.03 * l; now[B] -= (D.helper || name === "double" ? 0.03 : 0.12) * p + 0.03 * l;
     now[A + 1] += 6 * l + 2 * st; now[B + 1] += -6 * l + 2 * st;
     now[A + 2] += 0.08 * s; now[B + 2] += 0.1 * s;
     now[A + 3] = clamp(now[A + 3] + 0.1 * s, -0.4, 0.4); now[B + 3] = clamp(now[B + 3] + 0.1 * s, -0.4, 0.4);

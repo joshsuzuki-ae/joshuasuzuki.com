@@ -15,8 +15,15 @@
 //   pools             { 1: blocker, -1: rusher }: kind -> [groups for the
 //                     beat, groups that fill it out]
 //   moves             [{ name, group, lead, v }]
+//   rock              least [roll, sway, hip, off] each exchange swings across
+//   answer            how far the other man answers in the trunks while
+//                     one keeps the ground: [share of his own move, lean]
+//   reload            how far the man keeping the ground gathers before
+//                     he goes again
 import { clamp, sat, smooth } from "../math.js";
 import { DRIVE, DT, driveOf, kindOf } from "./read.js";
+
+const LOAD = 0.12; // seconds spent gathering
 
 // `home()`: the blocker's side the rusher shows on. `start`: seconds
 // after contact before the first exchange. `taken()`: moves neighbours
@@ -27,20 +34,20 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
   const N = L.n, x = new Float64Array(N), v = new Float64Array(N), g = new Float64Array(N), was = new Float64Array(N), U = new Float64Array(N);
   const P = { D, x, u: U, g, move: null, n: 0, t0: -9, len: 0, k: 1, began: false, fill: false, by: 1, strain: 0, rush, step };
   const { off: OFF, sway: SWAY, surge: SURGE, open: OPEN, stall: STALL, a: A, b: B } = L;
-  let owed = false, t = 0, w = 0, last = null, prev = null, lastWay = 1;
+  let owed = false, t = 0, w = 0, last = null, prev = null, lastWay = 1, swing = 1, led = 0, again = 0, gapUp = 1, answered = false;
   const i0 = Math.floor(D.R() * 12), ph = D.R() * 6.28;
   const wayOf = (m) => (Math.abs(m.v[L.way]) > 0.03 ? Math.sign(m.v[L.way]) : Math.sign(m.v[SWAY] || m.v[OFF] || m.v[B + 3] || 1));
 
   // The move that best fits the exchange: of its kind, going its way,
   // and unlike the one before.
-  function choose(ex, want, fill) {
-    const T = L.pools[ex.by], G = (T[ex.kind] || T.drive)[fill ? 1 : 0];
+  function choose(ex, want, fill, lead = ex.lead) {
+    const T = L.pools[lead === ex.lead ? ex.by : lead], G = (T[ex.kind] || T.drive)[fill ? 1 : 0];
     const busy = taken && !fill ? taken() || [] : [];
     const first = !P.n && ex.by < 0, M = L.moves;
     let best = null, top = -Infinity;
     for (let j = 0; j < M.length; j++) {
       const m = M[(i0 + ex.n + j) % M.length];
-      if (m.lead !== ex.lead) continue;
+      if (m.lead !== lead) continue;
       const at = G.indexOf(m.group);
       let sc = (at < 0 ? -4 : -at * 0.5) - j * 0.01;
       if (m === last) sc -= 8; else if (m === prev) sc -= 1.5;
@@ -48,7 +55,7 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
       if (busy.includes(m.name)) sc -= 1;
       if (wayOf(m) === want) sc += ex.told ? 1.6 : 1;
       const q = m.v;
-      sc += (Math.abs(q[A] - g[A]) + Math.abs(q[B] - g[B])) * 2.5 + Math.abs(q[A + 3] - g[A + 3]) * 1.5 + Math.abs(q[OFF] - g[OFF]) * 2;
+      sc += (Math.abs(q[A] - g[A]) + Math.abs(q[B] - g[B])) * 2.5 + Math.abs(q[A + 3] - g[A + 3]) * 2.5 + Math.abs(q[B + 3] - g[B + 3]) * 2 + Math.abs(q[OFF] - g[OFF]) * 2 + Math.abs(q[SWAY] - g[SWAY]) * 3;
       if (sc > top) { top = sc; best = m; }
     }
     return best || M[0];
@@ -85,10 +92,22 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
       const d = g[W] - g[O], least = (fill ? 0.08 : 0.16) * k;
       if (d < least) { g[W] += (least - d) / 2; g[O] -= (least - d) / 2; }
     }
+    // While one man keeps the ground the other digs back in for a moment.
+    answered = !!L.answer && !!P.n && led === ex.lead && !answered && !ex.win;
+    if (answered) {
+      const r = choose(ex, want, true, -ex.lead), [share, lean] = L.answer;
+      for (const i of [0, 1, 4]) { g[A + i] = r.v[A + i] * k * share; g[B + i] = r.v[B + i] * k * share; }
+      const d = g[O] - g[W], least = lean * k;
+      if (d < least) { g[O] += (least - d) / 2; g[W] -= (least - d) / 2; }
+    } else if (L.answer && ex.kind !== "pull" && ex.kind !== "swim") {
+      const d = g[W] - g[O], least = L.answer[1] * 1.6 * k;
+      if (d < least) { g[W] += (least - d) / 2; g[O] -= (least - d) / 2; }
+    }
     if (ex.kind === "reset" && !fill) g[OPEN] += 0.03 * k;
     if (fill) {
       // Hands fight on while the same man keeps the ground.
-      g[SURGE] *= 0.7; g[W] *= 0.85; g[O] *= 0.85;
+      g[SURGE] *= answered ? 0.3 : 0.7;
+      if (!answered) { g[W] *= 0.85; g[O] *= 0.85; }
       g[OPEN] += (ex.n % 2 ? L.breathe : -0.3 * L.breathe) * k;
       const G = L.grip;
       for (let h = 0; h < L.hands.length; h++) {
@@ -99,6 +118,24 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
         g[H[3]] += 0.3 * f;
       }
     }
+    // Each exchange rocks the pair back across the other way, or the way
+    // the beat names.
+    swing = ex.told ? want : -swing;
+    const [roll, sway, hip, off] = L.rock, kr = Math.min(1.25, k);
+    if (roll) {
+      const ra = g[A + 3] + g[B + 3];
+      if (ra * swing < 0) { g[A + 3] = -g[A + 3]; g[B + 3] = -g[B + 3]; g[A + 2] = -g[A + 2]; g[B + 2] = -g[B + 2]; }
+      g[A + 3] = swing * Math.max(roll * kr, g[A + 3] * swing);
+      g[B + 3] = swing * Math.max(roll * kr, g[B + 3] * swing);
+      if (hip) { g[A + 5] = swing * hip * kr; g[B + 5] = swing * hip * kr; }
+    }
+    if (sway) g[SWAY] = swing * Math.max(sway * kr, g[SWAY] * swing);
+    if (off) g[OFF] = swing * Math.max(off * kr, g[OFF] * swing);
+    // The gap opens and closes from one exchange to the next.
+    gapUp = -gapUp;
+    if (L.gape) g[OPEN] = gapUp > 0 ? clamp(g[OPEN], L.gape[0] * kr, L.gape[0] * 2 * kr) : clamp(g[OPEN], -L.gape[1] * 1.5 * kr, -L.gape[1] * kr);
+    if (L.handK) for (const H of L.hands) { g[H[0]] *= L.handK; g[H[1]] *= L.handK; }
+    again = P.n && led === ex.lead && !answered ? L.reload : 0; led = ex.lead;
     g[SURGE] *= DRIVE.surge;
     g[SWAY] *= D.swayOf() * L.swayK;
     if (STALL >= 0) g[STALL] *= DRIVE.stall;
@@ -116,8 +153,15 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
     if (!go) owed = false;
     else if (t >= start && (!P.n ? D.ex.n > 0 : owed && t - P.t0 > L.least)) { owed = false; begin(hm); }
     const u = t - P.t0, lag = L.lag ? smooth((u - 0.02) / 0.06) : 1, late = P.by ? A : B;
+    // Gathering for another shove the same way.
+    const load = again && u < LOAD ? again * Math.sin(Math.PI * u / LOAD) : 0;
     for (let i = 0; i < N; i++) {
       let goal = g[i];
+      if (load) {
+        if (i === SURGE) goal *= 1 - load;
+        else if (i === A || i === B) goal *= 1 - load;
+        else if (i === A + 1 || i === B + 1) goal -= 0.05 * load;
+      }
       if (lag < 1 && i >= late && i < late + 5) goal = was[i] + (goal - was[i]) * lag;
       const s = L.stiff[i], z = 2 * L.damp * s;
       for (let j = 0; j < 2; j++) { v[i] += ((goal - x[i]) * s * s - z * v[i]) * (DT / 2); x[i] += v[i] * (DT / 2); }
@@ -135,8 +179,9 @@ export function createPassDrive(spec, L, { start = 0.2, force = 1, rush = "power
     const e = w * L.under, p = D.push * e, l = D.lev * e, s = D.side * hm * e, st = D.strain * e;
     const tr = (0.015 + 0.025 * D.strain) * P.strain * L.tremble * Math.sin(t * 21 + ph);
     U[OFF] = 0.03 * s; U[SWAY] = 0.04 * s; U[SURGE] = 0.05 * p; U[OPEN] = -0.01 * st;
-    U[A] = 0.08 * p + 0.02 * l; U[A + 1] = -0.035 * l - 0.01 * st; U[A + 2] = 0.08 * s + tr * 0.8; U[A + 3] = 0.08 * s + tr;
-    U[B] = -0.08 * p - 0.02 * l; U[B + 1] = 0.035 * l - 0.01 * st; U[B + 2] = 0.1 * s; U[B + 3] = 0.08 * s - tr * 0.8;
+    const lean = L.answer ? 0.13 : 0.08;
+    U[A] = lean * p + 0.02 * l; U[A + 1] = -0.035 * l - 0.01 * st; U[A + 2] = 0.08 * s + tr * 0.8; U[A + 3] = 0.08 * s + tr;
+    U[B] = -lean * p - 0.02 * l; U[B + 1] = 0.035 * l - 0.01 * st; U[B + 2] = 0.1 * s; U[B + 3] = 0.08 * s - tr * 0.8;
     for (let h = 0; h < L.hands.length; h++) U[L.hands[h][2]] = 0.15 * st;
   }
   return P;

@@ -3,7 +3,8 @@
 //
 // A pair drawn off its simulated spots toward a neighbouring pair is held
 // back from it. The whole pair moves together, so hands stay where they
-// hold, and the one drawn further toward the other gives more. Once the
+// hold, and the one drawn further toward the other gives more. The
+// second man of a double team keeps beside his teammate. Once the
 // whistle has gone, the two men of a block step apart as they let go and
 // stay apart while their own poses would lean into each other.
 //
@@ -52,16 +53,16 @@ function need(A, B, ox, oy, fx, fy, R) {
 }
 const needBoth = (A, B, ox, oy, fx, fy, R) => Math.max(need(A, B, ox, oy, fx, fy, R), need(B, A, -ox, -oy, -fx, -fy, R));
 
-// host: { scale, pairs, live, edits, recording, watch, raw(id), taken(id), man(p) }
+// host: { scale, pairs, live, edits, recording, watch, raw(id), own(id), taken(id), man(p) }
 export function createRoom(host) {
   const { scale, pairs, live, edits, recording, watch } = host;
-  const men = new Map(), ties = new Map(), groups = [];
+  const men = new Map(), ties = new Map(), ways = new Map(), groups = [];
   const list = [], byId = new Map();
   let s = null, tick = 0, look = null, dead = -1;
 
   function manOf(id) {
     let M = men.get(id);
-    if (!M) men.set(id, (M = { id, p: null, x: 0, y: 0, vx: 0, vy: 0, gx: 0, gy: 0, A: axis(), E: axis(), U: axis(), K: axis(), Z: axis(), lx: 0, ly: 0, rx: 0, ry: 0, k: 1, g: null, o: null, held: false, wasHeld: false, set: false, share: 0, meta: null, with: null, last: -1, seen: -1, carried: false, fresh: false }));
+    if (!M) men.set(id, (M = { id, p: null, x: 0, y: 0, vx: 0, vy: 0, gx: 0, gy: 0, hx: 0, hy: 0, on: null, sx: 0, sy: 0, raw: null, wasMeta: null, mx: 0, my: 0, ux: 0, uy: 0, helps: false, holds: false, side: 0, A: axis(), E: axis(), U: axis(), K: axis(), Z: axis(), lx: 0, ly: 0, rx: 0, ry: 0, k: 1, g: null, o: null, held: false, wasHeld: false, set: false, share: 0, meta: null, with: null, last: -1, seen: -1, carried: false, fresh: false }));
     return M;
   }
   function group(tied) { const g = { men: [], x: 0, y: 0, tied }; groups.push(g); return g; }
@@ -77,8 +78,9 @@ export function createRoom(host) {
   // Where a man is drawn this tick, before anything is moved here.
   function place(id, p) {
     const M = manOf(id), L = live.get(id), r = host.man(p);
-    M.p = p; M.rx = r.x; M.ry = r.y; M.g = null; M.gx = M.gy = 0; M.set = false; M.with = null; M.o = null;
+    M.p = p; M.rx = r.x; M.ry = r.y; M.g = null; M.gx = M.gy = M.hx = M.hy = 0; M.helps = M.holds = false; M.side = 0; M.set = false; M.with = null; M.o = null;
     M.held = !!L && !L.edit && HELD.has(L.meta.kind);
+    const ran = M.seen === tick - 1;
     M.seen = tick;
     if (M.held) {
       axisOf(M.A, L.P); M.k = L.P.k;
@@ -97,6 +99,11 @@ export function createRoom(host) {
       M.E.set(M.A); M.U.set(M.A); M.share = 0;
       if (P) note(M);
     }
+    // How his trunk travels, for a look ahead.
+    const mx = (M.A[0] + M.A[3]) / 2, my = (M.A[1] + M.A[4]) / 2;
+    if (ran && hyp(mx - M.mx, my - M.my) < 0.25) { M.ux += ((mx - M.mx) / DT - M.ux) * 0.4; M.uy += ((my - M.my) / DT - M.uy) * 0.4; }
+    else M.ux = M.uy = 0;
+    M.mx = mx; M.my = my;
     list.push(M); byId.set(id, M);
     return M;
   }
@@ -148,7 +155,7 @@ export function createRoom(host) {
         const O = byId.get(on);
         tie(id, on);
         if (O && O.with) tie(id, O.with);
-        M.with = on;
+        M.with = on; M.helps = true; M.holds = !D || D.id === on; M.side = D && D.going === on ? D.side || 0 : 0;
         // With hold of a rusher he goes where that pair goes.
         if (O && O.g.tied && D && D.id === on) { join(O.g, M); continue; }
       }
@@ -161,7 +168,11 @@ export function createRoom(host) {
       if (!f || f.on !== M.id) continue;
       const T = ties.get(keyOf(f.by, f.on)), h = fightHelpAt(f, t);
       tie(f.by, f.on, T ? T.o : null);
-      if (h) { tie(h, f.on); tie(h, f.by); }
+      if (h) {
+        tie(h, f.on); tie(h, f.by);
+        const H = byId.get(h);
+        if (H && !H.o && !H.helps) { H.with = f.on; H.helps = true; }
+      }
     }
   }
 
@@ -179,20 +190,97 @@ export function createRoom(host) {
 
   function push(M, x, y) { M.g.x += x; M.g.y += y; }
 
+  // Keeps the way out of one contact steady while it lasts, so that
+  // nobody is sent through the other man to his far side.
+  const F = [0, 0];
+  function steady(k, fx, fy) {
+    let W = ways.get(k);
+    if (W && tick - W.at < 15) {
+      if (fx * W.x + fy * W.y < 0.2) { fx = W.x; fy = W.y; }
+      else { fx = lerp(W.x, fx, 0.15); fy = lerp(W.y, fy, 0.15); const l = hyp(fx, fy) || 1; fx /= l; fy /= l; }
+    } else if (!W) ways.set(k, (W = { x: 0, y: 0, at: 0 }));
+    W.x = F[0] = fx; W.y = F[1] = fy; W.at = tick;
+    return F;
+  }
+
+  // What it takes to clear B of A now, or a moment on at the pace they close.
+  function soonOf(A, B, ox, oy, fx, fy, C, both) {
+    let d = needBoth(A.A, B.A, ox, oy, fx, fy, C);
+    if (both) d = Math.max(d, needBoth(A.E, B.E, ox, oy, fx, fy, C));
+    const h = DRIVE.room.look;
+    if (h > 0) {
+      let px = (B.ux - A.ux) * h, py = (B.uy - A.uy) * h;
+      const l = hyp(px, py);
+      if (l > 0.02) {
+        if (l > 0.3) { px *= 0.3 / l; py *= 0.3 / l; }
+        d = Math.max(d, needBoth(A.A, B.A, ox + px, oy + py, fx, fy, C * 0.95));
+      }
+    }
+    return d;
+  }
+
+  // ---- The second man of a double team, beside his teammate and off the
+  // rusher. He alone gives here.
+  function helpers() {
+    const R = DRIVE.room;
+    if (!(R.mate > 0)) return;
+    for (const H of list) {
+      if (!H.helps) continue;
+      const O = byId.get(H.with);
+      if (!O || !O.o) continue;
+      const A = byId.get(O.with);
+      for (let it = 0; it < 2; it++) for (let j = 0; j < 2; j++) {
+        const B = j ? O : A;
+        if (!B) continue;
+        if (j && !(R.rusher > 0)) continue;
+        let fx = (H.A[0] + H.A[3] - B.A[0] - B.A[3]) / 2, fy = (H.A[1] + H.A[4] - B.A[1] - B.A[4]) / 2;
+        if (!j) {
+          // Across the pair, out to his own side of it.
+          let ax = (O.A[0] + O.A[3] - A.A[0] - A.A[3]) / 2, ay = (O.A[1] + O.A[4] - A.A[1] - A.A[4]) / 2;
+          const al = hyp(ax, ay) || 1; ax /= al; ay /= al;
+          let sd = H.side;
+          if (!sd) {
+            sd = -fx * ay + fy * ax;
+            if (Math.abs(sd) < 0.15) sd = -(H.rx - A.rx) * ay + (H.ry - A.ry) * ax;
+            sd = sd < 0 ? -1 : 1;
+          }
+          const along = clamp(fx * ax + fy * ay, -0.5, 0.3) * 0.6;
+          fx = -ay * sd + ax * along; fy = ax * sd + ay * along;
+        }
+        let l = hyp(fx, fy);
+        if (l < 0.05) { fx = H.rx - B.rx; fy = H.ry - B.ry; l = hyp(fx, fy); if (l < 1e-3) continue; }
+        const C = clearOf(H, B, j ? R.rusher : R.mate);
+        let d = soonOf(B, H, H.hx, H.hy, fx / l, fy / l, C, false);
+        if (d <= 0) continue;
+        const W = steady(keyOf(B.id, H.id), fx / l, fy / l);
+        d = soonOf(B, H, H.hx, H.hy, W[0], W[1], C, false);
+        if (d <= 0) continue;
+        H.hx += W[0] * d; H.hy += W[1] * d;
+        const most = H.holds ? R.mateMost : R.most, m = hyp(H.hx, H.hy);
+        if (m > most) { H.hx *= most / m; H.hy *= most / m; }
+      }
+    }
+  }
+
   // ---- Neighbours.
   function neighbours() {
     const R = DRIVE.room, n = list.length;
-    for (let it = 0; it < 2; it++) for (let i = 0; i < n; i++) {
+    for (let it = 0; it < 3; it++) for (let i = 0; i < n; i++) {
       const A = list[i];
       for (let j = i + 1; j < n; j++) {
         const B = list[j];
         if (A.g === B.g || Math.abs(A.A[0] - B.A[0]) > 2 || Math.abs(A.A[1] - B.A[1]) > 2) continue;
-        if (A.set && B.set && !R.sets) continue;
-        if ((A.set || B.set) && !R.set) continue;
+        if (!R.set && ((A.set && !A.helps) || (B.set && !B.helps))) continue;
         const k = keyOf(A.id, B.id), T = ties.get(k);
-        if (T && (dead >= 0 || tick - T.at < R.grace * 60)) continue;
-        const C = clearOf(A, B, R.clear);
-        const ox = B.g.x - A.g.x, oy = B.g.y - A.g.y;
+        let ease = 1;
+        if (T) {
+          if (dead >= 0 || T.at === tick) continue;
+          // Just parted, they are given a moment before they count as neighbours.
+          ease = ramp((tick - T.at) * DT, R.grace * 0.4, R.grace);
+          if (ease <= 0) continue;
+        }
+        const C = clearOf(A, B, R.clear) * ease;
+        const ox = B.g.x + B.hx - A.g.x - A.hx, oy = B.g.y + B.hy - A.g.y - A.hy;
         // They part the way their simulated spots lie, turned a little
         // toward the way their bodies do.
         let rx = B.rx - A.rx, ry = B.ry - A.ry, rl = hyp(rx, ry);
@@ -201,15 +289,32 @@ export function createRoom(host) {
         if (rl >= 0.05) { rx /= rl; ry /= rl; } else { rx = dx / dl; ry = dy / dl; }
         if (dl > 1e-3) { dx /= dl; dy /= dl; }
         const w = ramp(dl, 0.1, 0.4) * ramp(dx * rx + dy * ry, 0, 0.6) * 0.6;
-        let fx = rx + (dx - rx) * w, fy = ry + (dy - ry) * w, fl = hyp(fx, fy) || 1;
-        fx /= fl; fy /= fl;
-        let d = needBoth(A.A, B.A, ox, oy, fx, fy, C);
-        if (A.share < 1 || B.share < 1) d = Math.max(d, needBoth(A.E, B.E, ox, oy, fx, fy, C));
+        let wx = rx + (dx - rx) * w, wy = ry + (dy - ry) * w;
+        const fl = hyp(wx, wy) || 1, sg = A.id < B.id ? 1 : -1, was = ways.get(k);
+        wx /= fl; wy /= fl;
+        let fx = wx, fy = wy;
+        const kept = was && tick - was.at < 15;
+        if (kept) { fx = was.x * sg; fy = was.y * sg; }
+        const both = A.share < 1 || B.share < 1;
+        let d = soonOf(A, B, ox, oy, fx, fy, C, both);
         if (d <= 0) continue;
+        // Where their bodies have crossed over, they part the shorter way.
+        if (dl > 0.15 && w < 0.5 && d > 0.1) {
+          let bx = dx + rx * 0.25, by = dy + ry * 0.25;
+          const bl = hyp(bx, by) || 1; bx /= bl; by /= bl;
+          if (kept ? bx * fx + by * fy > 0.2 : soonOf(A, B, ox, oy, bx, by, C, both) < d * 0.6) { wx = bx; wy = by; }
+        }
+        if (!was || was.at !== tick) {
+          const W = steady(k, sg * wx, sg * wy);
+          fx = W[0] * sg; fy = W[1] * sg;
+          d = soonOf(A, B, ox, oy, fx, fy, C, both);
+          if (d <= 0) continue;
+        }
         // How far each is drawn off his spot toward the other.
-        const ta = Math.max(0, ((A.A[0] + A.A[3]) / 2 - A.rx) * fx + ((A.A[1] + A.A[4]) / 2 - A.ry) * fy + A.g.x * fx + A.g.y * fy);
-        const tb = Math.max(0, -(((B.A[0] + B.A[3]) / 2 - B.rx) * fx + ((B.A[1] + B.A[4]) / 2 - B.ry) * fy + B.g.x * fx + B.g.y * fy));
-        const ca = Math.min(R.most, ta + R.spare), cb = Math.min(R.most, tb + R.spare);
+        const ta = Math.max(0, ((A.A[0] + A.A[3]) / 2 - A.rx + A.g.x) * fx + ((A.A[1] + A.A[4]) / 2 - A.ry + A.g.y) * fy);
+        const tb = Math.max(0, -(((B.A[0] + B.A[3]) / 2 - B.rx + B.g.x) * fx + ((B.A[1] + B.A[4]) / 2 - B.ry + B.g.y) * fy));
+        const ca = Math.max(0, Math.min(R.most + A.g.x * fx + A.g.y * fy, ta + R.spare)), cb = Math.max(0, Math.min(R.most - B.g.x * fx - B.g.y * fy, tb + R.spare));
+        if (ca + cb <= 0) continue;
         // A man alone in his set gives more readily than a held pair.
         const wa = (ta + 0.1) * (A.g.tied ? 1 : 1.6), wb = (tb + 0.1) * (B.g.tied ? 1 : 1.6);
         d = Math.min(d, ca + cb);
@@ -284,20 +389,22 @@ export function createRoom(host) {
     if (L && !L.edit) {
       const e = edits.get(id), was = !L.of && e && e.aside && e.now ? e.now : null;
       const d = [dx, dy, 0];
-      L.of = null; L.P.shift(d);
+      L.of = null; L.P.shift(d); M.on = L; M.sx = dx; M.sy = dy;
       // The poses a fresh takeover is blended from.
       if (M.o && M.o.n === 1 && M.o.pre) {
         const q = M.o.pre[M.o.a.id === id ? 0 : 1];
         if (q && M.carried) {
           if (q.sync) q.sync.rows[0] = q.sync.rows[0].twin().shift(d);
           if (L.was === q.P) L.was = q.P.twin().shift(d);
+          if (L.older && L.older === q.older) L.older = q.older.twin().shift(d);
         }
-      } else if (M.carried && L.was && !L.older && M.fresh) L.was = L.was.twin().shift(d);
+      } else if (M.carried && L.was && (M.fresh || (M.wasMeta && M.wasMeta !== L.meta))) { L.was = L.was.twin().shift(d); if (L.older) L.older = L.older.twin().shift(d); }
       recording.aside(id, ((was ? was.dx : 0) + dx) * scale, ((was ? was.dy : 0) + dy) * scale, true);
       M.meta = null;
       return;
     }
     if (L && L.edit) {
+      M.on = L; M.raw = L.edit;
       L.edit = { ...L.edit, dx: L.edit.dx + dx, dy: L.edit.dy + dy };
       recording.nudge(id, tick, dx * scale, dy * scale);
       M.meta = null;
@@ -311,17 +418,29 @@ export function createRoom(host) {
 
   return {
     men,
-    // Before the tick's poses are made.
-    begin() { for (const M of men.values()) if (M.meta) { const L = live.get(M.id); if (L && L.room) live.delete(M.id); } },
+    // Before the tick's poses are made. Whatever a man taken into a
+    // tackle keeps underneath is handed over unmoved.
+    begin() {
+      for (const M of men.values()) {
+        const L = live.get(M.id);
+        if (L && L.room) live.delete(M.id);
+        else if (L && L === M.on && host.taken(M.id)) {
+          if (L.edit) L.edit = M.raw;
+          else L.P = L.P.twin().shift([-M.sx, -M.sy, 0]);
+        }
+        M.on = M.raw = null;
+      }
+    },
     step(state, now, seen) {
       if (!DRIVE.room.on || !driven(state) || !state.byId) return;
       s = state; tick = now; look = seen;
       if (s.phase === "dead" && dead < 0) dead = tick;
       if (!pairs.size && !live.size && !men.size && dead < 0) return;
       gather();
+      helpers();
       neighbours();
       if (dead >= 0) parting();
-      for (const g of groups) for (const M of g.men) { M.gx = g.x; M.gy = g.y; }
+      for (const g of groups) for (const M of g.men) { M.gx = g.x + M.hx; M.gy = g.y + M.hy; }
       for (const [id, M] of men) {
         if (M.seen !== tick) {
           M.gx = M.gy = 0; M.o = null;
@@ -335,9 +454,14 @@ export function createRoom(host) {
         follow(M);
         if (M.x || M.y) show(M);
         else M.meta = null;
+        const L = live.get(id);
+        M.wasMeta = L && !L.edit ? L.meta : null;
       }
-      if (dead < 0 && tick % 60 === 0) for (const [k, T] of ties) if (tick - T.at > 120) ties.delete(k);
+      if (dead < 0 && tick % 60 === 0) {
+        for (const [k, T] of ties) if (tick - T.at > 120) ties.delete(k);
+        for (const [k, W] of ways) if (tick - W.at > 60) ways.delete(k);
+      }
     },
-    reset() { men.clear(); ties.clear(); list.length = 0; groups.length = 0; byId.clear(); dead = -1; },
+    reset() { men.clear(); ties.clear(); ways.clear(); list.length = 0; groups.length = 0; byId.clear(); dead = -1; },
   };
 }

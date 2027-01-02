@@ -40,13 +40,14 @@ function layoutOf(CH, EX) {
     }
   }
   const stiff = new Float64Array(N).fill(24);
-  stiff[CH.ang] = 17; stiff[CH.sway] = 16; stiff[CH.surge] = 14; stiff[CH.gap] = 20;
-  for (let i = 0; i < 6; i++) { stiff[A + i] = 17; stiff[B + i] = 19; }
+  stiff[CH.ang] = 18; stiff[CH.sway] = 18; stiff[CH.surge] = 15; stiff[CH.gap] = 22;
+  for (let i = 0; i < 6; i++) { stiff[A + i] = 16; stiff[B + i] = 17; }
   stiff[A + 4] = stiff[B + 4] = 14;
   const hands = ["ao", "ai", "bo", "bi"].map((h) => [CH[h + "u"], CH[h + "v"], CH[h + "e"], CH[h + "w"]]);
   L = { n: N, off: CH.ang, sway: CH.sway, surge: CH.surge, open: CH.gap, stall: -1, way: CH.ang, a: A, b: B, hands,
     sided: [CH.ang, CH.sway, A + 2, A + 3, A + 5, B + 2, B + 3, B + 5], stiff, damp: 0.8, lag: false, pools: POOLS, moves,
-    gain: 1.15, every: 0.25, least: 0.15, swayK: 1.2, offMost: 0.24, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.2, tremble: 0.8 };
+    gain: 1.2, every: 0.22, least: 0.14, swayK: 1.2, offMost: 0.26, breathe: 0.03, grip: [0.15, 0.12, 0.6, 0.5], under: 1.1, tremble: 0.8,
+    rock: [0.22, 0.09, 0.06, 0.14], reload: 0.6, gape: [0.01, 0.07], answer: [1, 0.18], handK: 0 };
   layouts.set(EX, L);
   return L;
 }

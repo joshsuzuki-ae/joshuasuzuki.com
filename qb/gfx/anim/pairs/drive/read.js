@@ -43,11 +43,17 @@ export const DRIVE = {
   room: {
     on: true, clear: 0.46, bulk: 0.4,
     // Furthest a pair is held back, and how far past its own spot.
-    most: 0.6, spare: 0.12,
-    // Whether men in their set count, and two of them against each other.
-    set: true, sets: true,
-    // Seconds two men who blocked each other are left alone.
-    grace: 0.8,
+    most: 0.6, spare: 0.15,
+    // Seconds looked ahead at the pace two men close.
+    look: 0.1,
+    // Whether a man alone in his set counts too. The guard on drawn
+    // bodies moves him; the second man of a double team always counts.
+    set: false,
+    // Seconds over which two men who blocked each other come to count.
+    grace: 0.6,
+    // Room the second man of a double team keeps from his teammate and
+    // from the rusher, and the furthest he gives while he holds on.
+    mate: 0.38, rusher: 0, mateMost: 0.2,
     // After the whistle: the same room, what is asked ahead of it, the
     // furthest each steps, seconds it comes on over, how lately a block
     // must have held, and when it is let go.
