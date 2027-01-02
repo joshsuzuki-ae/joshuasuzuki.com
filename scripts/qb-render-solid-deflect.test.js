@@ -110,6 +110,18 @@ test("a loose ball leaves as it was sent, bounces and comes to rest", () => {
   assert.deepEqual({ ...again }, { ...run.at(1.3, {}) });
 });
 
+test("even a high pop-up lies still before the incompletion tail ends", () => {
+  const end = M.tail.INCOMPLETION_TAIL_SEC;
+  assert.ok(end > 1);
+  for (const z of [0.3, 1.2, 2, 2.8]) for (const vz of [-5, 0, 2.5, 4.5, 6]) for (const late of [-0.1, 0, 0.016]) {
+    const run = M.loose.looseRun({ ...TOUCH, z, out: { vx: 5, vy: 9, vz } }, null, late), what = JSON.stringify({ z, vz, late });
+    assert.ok(run.hits.length >= 2 && run.lands < 0.8, `${what}: lands ${run.lands}`);
+    const a = { ...run.at(end - DT, {}) }, b = run.at(end + 5, {});
+    assert.ok(a.z < 0.13 && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6, `${what}: still moving at ${end}`);
+    assert.ok(Math.abs(Math.sin(a.tumble)) < 1e-6, `${what}: lies flat`);
+  }
+});
+
 test("the flight clock is continuous and can be read both ways", () => {
   const { flownAt, shownAt } = M.loose;
   let was = 0;

@@ -1,9 +1,10 @@
 // A pass knocked loose on a snap with solid bodies. It leaves from where
 // it was touched with the velocity the simulation gave it (s.ballTouch.out),
 // tumbles end over end, bounces and kicks off its points, and skids to a
-// stop. The whole run follows from the touch alone, so deadBall, the
-// incompletion tail, the sound of its bounces and the new renderer's ball
-// all agree, live and on a replay.
+// stop inside the time an incompletion is shown for. A high pop-up comes
+// down sooner than it would. The whole run follows from the touch alone,
+// so deadBall, the incompletion tail, the sound of its bounces and the
+// new renderer's ball all agree, live and on a replay.
 import { GRAVITY, FIELD_WIDTH, END_LINE_OWN, END_LINE_OPP } from "../sim/field.js";
 import { isSolid, touchAt } from "../sim/solid-read.js";
 import { FLIGHT_BODY } from "../sim/ball-body.js";
@@ -11,17 +12,23 @@ import { FLIGHT_BODY } from "../sim/ball-body.js";
 const REST = 0.12;
 const TAU = Math.PI * 2;
 const WALL = [-12, FIELD_WIDTH + 12, END_LINE_OWN - 13, END_LINE_OPP + 13];
-const SKID = 4.5; // rate the last skid dies at
 
 export const LOOSE = {
   on: true,
-  bounce: [0.4, 0.52], // share of its fall a bounce gives back
-  least: 1.9, // least upward speed off the first bounce
-  most: 3.8, // most off any bounce
-  keep: [0.55, 0.72], // share of ground speed kept through a bounce
+  bounce: [0.36, 0.46], // share of its fall a bounce gives back
+  least: 1.6, // least upward speed off the first bounce
+  most: 3, // most off any bounce
+  keep: [0.45, 0.6], // share of ground speed kept through a bounce
   kick: 0.7, // radians a bounce may turn it
-  fastest: 10, // most ground speed off a bounce
-  spin: [1.6, 3.2], // turns a second end over end
+  fastest: 7, // most ground speed off a bounce
+  spin: [1.8, 3.2], // turns a second end over end
+  // It is down and still before the 1.15 s an incompletion is shown for
+  // are up (INCOMPLETION_TAIL_SEC). Seconds after the whistle:
+  hang: [0.52, 0.74], // a longer first fall is eased in under the second
+  down: 1.03, // last bounce over
+  rest: 1.13, // lying still
+  heavy: 1.2, // most a shortened fall is hurried, as a share of pace
+  lively: 1.25, // how much quicker than true a bounce comes back down
   regain: 0.6, // seconds the drawn ball takes to make up its late start
   lag: 0.1, // as RELEASE in motion.js
 };
@@ -80,6 +87,16 @@ export function looseRun(k, from = null, late = 0) {
   return run;
 }
 
+// The first fall, brought down within `most` seconds: some of its rise
+// goes, and what is left of it comes down a little sooner.
+function shorten(vz, h, most) {
+  const fall = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * h)) / GRAVITY;
+  if (fall <= most) return { vz, g: GRAVITY, fall };
+  const c = clamp(fall / most, 1, LOOSE.heavy), g = GRAVITY * c * c;
+  const v = Math.min(vz * c, (0.5 * g * most * most - h) / most);
+  return { vz: v, g, fall: Math.max(0, (v + Math.sqrt(v * v + 2 * g * h)) / g) };
+}
+
 function build(k, from, late) {
   const r = diceOf(k.t, k.x, k.y, k.z, k.out.vx, k.out.vy);
   const force = clamp(Number.isFinite(k.force) ? k.force : 0.5, 0, 1);
@@ -88,31 +105,54 @@ function build(k, from, late) {
   let dir = Math.hypot(vx, vy) > 0.3 ? Math.atan2(vy, vx) : from ? Math.atan2(k.y - from.y, k.x - from.x) : r() * TAU;
   // Harder hits turn it over faster. A ball popped up may go over backwards.
   const pace = Math.hypot(vx, vy, vz);
-  let spin = TAU * (LOOSE.spin[0] + (LOOSE.spin[1] - LOOSE.spin[0]) * clamp(0.5 * force + pace / 24, 0, 1)) * (0.9 + 0.2 * r());
+  let spin = TAU * (LOOSE.spin[0] + (LOOSE.spin[1] - LOOSE.spin[0]) * clamp(0.5 * force + pace / 24, 0, 1)) * (0.9 + 0.15 * r());
   const way = vz > 1.5 && r() < 0.5 ? -1 : 1;
+  const h0 = z - REST, free = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * h0)) / GRAVITY;
+  const [soft, hard] = LOOSE.hang, over = Math.max(0, free - late - soft);
+  const first = shorten(vz, h0, over > 0 ? soft + (hard - soft) * (1 - Math.exp(-over / (hard - soft))) + late : Infinity);
+  vz = first.vz;
+  let g = first.g;
+  const last = LOOSE.down + late;
   const segs = [], hits = [];
   let t = 0, turned = 0;
-  for (let n = 0; n < 6; n++) {
-    const fall = Math.max(0, (vz + Math.sqrt(vz * vz + 2 * GRAVITY * (z - REST))) / GRAVITY);
-    segs.push({ t, dur: fall, x, y, z, vx, vy, vz, dir, spin, turned, lean: (r() - 0.5) * (n ? 1.4 : 0.8), way: n && r() < 0.2 ? -way : way });
+  for (let n = 0; n < 5; n++) {
+    const fall = Math.max(0, (vz + Math.sqrt(vz * vz + 2 * g * (z - REST))) / g);
+    const S = { t, dur: fall, x, y, z, vx, vy, vz, g, dir, spin, turned, lean: (r() - 0.5) * (n ? 1.4 : 0.8), way: n && r() < 0.2 ? -way : way };
+    segs.push(S);
     x += vx * fall; y += vy * fall; z = REST; t += fall; turned += spin * fall;
-    const down = GRAVITY * fall - vz;
+    const down = g * fall - vz;
     hits.push({ t: t - late, x, y, hard: clamp(down / 7, 0.3, 1) });
     let up = Math.min(LOOSE.most, down * between(r, LOOSE.bounce));
-    if (n === 0) up = Math.max(up, LOOSE.least + 0.7 * r());
+    if (n === 0) up = Math.max(up, LOOSE.least + 0.5 * r());
+    // No longer in the air than is left for it.
+    const room = last - t;
+    g = GRAVITY * LOOSE.lively;
+    up = Math.min(up * Math.sqrt(LOOSE.lively), (0.5 * g) * Math.max(0, n === 0 && room > 0.42 ? room * 0.68 : room));
     let hs = Math.min(LOOSE.fastest, Math.hypot(vx, vy) * between(r, LOOSE.keep));
     // Off its point even a ball that dropped straight down kicks away.
     if (hs < 1 && n < 2) hs = 1 + 0.8 * r();
     dir += (r() - 0.5) * 2 * LOOSE.kick * (n < 2 ? 1 : 0.5);
     vx = Math.cos(dir) * hs; vy = Math.sin(dir) * hs; vz = up;
     spin = clamp(spin * 0.45 + down * 0.9 + hs * 0.6, 5, 14);
-    if (up < 0.9 || n === 4) break;
+    if (up < (n === 0 ? 0.5 : 0.8) || n === 4) break;
   }
   const ground = t;
-  const flat = Math.ceil(turned / Math.PI) * Math.PI;
+  // It comes off its last hop nearly flat, and skids to a stop.
+  const goal = Math.max(Math.PI, Math.round(turned / Math.PI) * Math.PI);
+  const S = segs[segs.length - 1], fit = S.dur > 0.05 ? (goal - S.turned) / S.dur : 0;
+  if (fit > 3 && fit < 22) { S.spin = fit; turned = goal; }
+  else if (turned > 0.5) {
+    const f = goal / turned;
+    for (const q of segs) { q.spin *= f; q.turned *= f; }
+    turned = goal;
+  }
+  const flat = Math.round(turned / Math.PI) * Math.PI;
+  const slide = clamp(LOOSE.rest + late - ground, 0.08, 0.4);
+  const hs = Math.hypot(vx, vy), most = Math.min(4, 9 * slide);
+  if (hs > most) { vx *= most / hs; vy *= most / hs; }
   const run = {
     x: k.x, y: k.y, z: k.z, vx: k.out.vx, vy: k.out.vy, vz: k.out.vz, late,
-    segs, hits, lands: hits[0].t, ground: ground - late, end: ground - late + 1.2, turned,
+    segs, hits, lands: hits[0].t, ground: ground - late, end: ground - late + slide, turned,
     skid: { x, y, vx, vy, dir },
     rest: [0, 0, REST],
     // Where it is `since` seconds in. Fills and returns o.
@@ -124,14 +164,14 @@ function build(k, from, late) {
       if (u < ground) {
         const e = u - S.t;
         o.x = S.x + S.vx * e; o.y = S.y + S.vy * e;
-        o.z = Math.max(REST, S.z + S.vz * e - 0.5 * GRAVITY * e * e);
-        o.vx = S.vx; o.vy = S.vy; o.vz = S.vz - GRAVITY * e;
+        o.z = Math.max(REST, S.z + S.vz * e - 0.5 * S.g * e * e);
+        o.vx = S.vx; o.vy = S.vy; o.vz = S.vz - S.g * e;
         o.dir = S.dir; o.tumble = S.turned + S.spin * e; o.seg = i; o.still = 0;
       } else {
-        const e = u - ground, c = Math.exp(-e * SKID), g = (1 - c) / SKID;
-        o.x = x + vx * g; o.y = y + vy * g; o.z = REST;
+        const e = u - ground, w = Math.min(1, e / slide), c = 1 - w, f = slide * (w - 0.5 * w * w);
+        o.x = x + vx * f; o.y = y + vy * f; o.z = REST;
         o.vx = vx * c; o.vy = vy * c; o.vz = 0;
-        o.dir = dir; o.tumble = turned + (flat - turned) * (1 - c); o.seg = segs.length; o.still = e;
+        o.dir = dir; o.tumble = turned + (flat - turned) * w; o.seg = segs.length; o.still = e;
       }
       o.x = clamp(o.x, WALL[0], WALL[1]); o.y = clamp(o.y, WALL[2], WALL[3]);
       o.loose = true;

@@ -230,12 +230,25 @@ function tumbleOf(run, p0) {
     segs.push(S);
     p = spin(S, g.dur);
   });
+  // Over the last hop it turns so as to come down nearly flat.
+  const S = segs[segs.length - 1], g = run.segs[run.segs.length - 1];
+  if (g.dur > 0.05) {
+    let best = S.rate, low = Infinity;
+    for (let i = -8; i <= 8; i++) {
+      const rate = S.rate * (1 + i * 0.07), up = Math.abs(spin({ ...S, rate }, g.dur).nose[2]) + 0.03 * Math.abs(i);
+      if (up < low) { low = up; best = rate; }
+    }
+    S.rate = best;
+    p = spin(S, g.dur);
+  }
   const flat = unit([p.nose[0], p.nose[1], 0], [Math.cos(run.skid.dir), Math.sin(run.skid.dir), 0]);
   const rest = poseOf(flat, mix(square(flat, p.lace), UP, 0.5));
+  // Still by the time it has skidded to a stop.
+  const lie = clamp(run.end - run.ground, 0.1, 0.4);
   return (q, u) => {
     if (q.seg < segs.length) return spin(segs[q.seg], Math.max(0, u - run.segs[q.seg].t));
-    const e = q.still, k = smooth(e / 0.3), base = blendPose(p, rest, k);
-    const fade = Math.exp(-e * 6) * (1 - smooth((e - 0.5) / 0.3)) * k;
+    const e = q.still, k = smooth(e / Math.min(0.2, lie)), base = blendPose(p, rest, k);
+    const fade = Math.exp(-e * 7) * (1 - smooth(e / lie)) * k;
     if (fade < 1e-3) return base;
     const across = unit(cross(base.nose, UP), [1, 0, 0]), rock = 0.2 * fade * Math.sin(e * 17);
     const nose = turn(base.nose, across, rock);

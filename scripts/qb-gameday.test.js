@@ -748,8 +748,13 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   assert.ok(pass.ball.releaseZ > 2);
 });
 
-test("an incompletion: the ball comes down to the turf, bounces and lies still, instead of hanging where it was missed", async () => {
+test("an incompletion: the ball comes down to the turf, bounces and lies still, instead of hanging where it was missed", async (t) => {
   const m = await load();
+  // The fall drawn without solid bodies; the next test has the other.
+  const { SOLID } = await js("sim/solid.js");
+  const solid = SOLID.on;
+  SOLID.on = false;
+  t.after(() => { SOLID.on = solid; });
   const { deadBall } = m.motion;
   const WHYS = ["off target", "overthrown", "broken up", "dropped"];
   const ended = {};
@@ -860,6 +865,52 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   // Off a hand it drops near him; one nobody touched keeps going.
   assert.ok(far.dropped < 2.5 && far["broken up"] < 2.5, JSON.stringify(far));
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
+});
+
+test("an incompletion off a touch: the ball leaves the way the touch sent it, bounces and lies still", async () => {
+  const m = await load();
+  const { deadBall } = m.motion;
+  const calls = [
+    { formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" },
+    { formation: "gunDoubles", concept: "smash", kill: "stick", coverage: "cover1" },
+    { formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3" },
+  ];
+  let seen = 0;
+  for (let n = 0; n < 120 && seen < 4; n++) {
+    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...calls[n % 3], seed: 1 + n }));
+    m.engine.command(state, { type: "snap" });
+    const press = pressOnce(m, { at: 1.7, read: n % 4 });
+    const mem = {};
+    for (let i = 0; i < 900 && state.phase !== "dead"; i++) { press(state, mem); m.engine.step(state); }
+    const k = state.ballTouch;
+    if (!state.result || state.result.kind !== "incomplete" || !k || !k.out) continue;
+    seen++;
+    const b = state.ball, what = `${k.kind} (snap ${n})`;
+    const at0 = { ...deadBall(state, 0) };
+    assert.ok(at0.loose, `${what}: loose at once`);
+    assert.ok(Math.hypot(at0.x - b.x, at0.y - b.y, at0.z - b.z) < 0.25, `${what}: leaves from where it was touched`);
+    const on = { ...deadBall(state, 0.1) };
+    const pace = Math.hypot(k.out.vx, k.out.vy);
+    assert.ok(Math.hypot(on.x - at0.x - k.out.vx * 0.1, on.y - at0.y - k.out.vy * 0.1) < 0.02 + 0.01 * pace, `${what}: goes the way it was sent`);
+    let prev = at0, landed = null, hopped = false;
+    for (let i = 1; i <= 300; i++) {
+      const since = i / 60, d = { ...deadBall(state, since) };
+      assert.ok(d.z >= 0.12 - 1e-9, "never under the turf");
+      assert.ok(Math.hypot(d.x - prev.x, d.y - prev.y, d.z - prev.z) < 0.5, `${what}: no jump at ${since.toFixed(2)} s`);
+      assert.ok(Math.abs(d.tumble - prev.tumble) < 0.4, `${what}: nor in how it has turned`);
+      if (landed === null && d.z <= 0.2) landed = since;
+      if (landed !== null && d.z > prev.z + 1e-6) hopped = true;
+      prev = d;
+    }
+    assert.ok(landed !== null && landed < 1, `${what}: down in ${landed} s`);
+    assert.ok(hopped, `${what}: bounces`);
+    const rest = { ...deadBall(state, 1.15) }, later = { ...deadBall(state, 9) };
+    assert.ok(Math.abs(rest.z - 0.12) < 1e-6);
+    assert.ok(Math.hypot(rest.x - later.x, rest.y - later.y) < 1e-3, `${what}: still by the end of the tail`);
+    assert.ok(Math.abs(Math.sin(rest.tumble)) < 1e-3, "it settles flat");
+    assert.ok(Math.hypot(rest.x - b.x, rest.y - b.y) < 12, `${what}: comes to rest nearby`);
+  }
+  assert.ok(seen >= 3, `found ${seen} touches`);
 });
 
 // Calls on which men settle before the rush gets home.
