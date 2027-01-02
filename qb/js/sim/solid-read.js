@@ -111,3 +111,79 @@ export function fightHelpAt(f, t) {
   if (f.helpT0 !== undefined && t < f.helpT0) return null;
   return f.helpT1 != null && t > f.helpT1 ? null : f.help;
 }
+
+export const createFightSway = () => ({ x: 0, y: 0, vx: 0, vy: 0 });
+
+// How far off his simulated spot the fight in his block shows `id` at `t`
+// (yards), and how fast that is changing (yd/s). Drawn only: the engine
+// judges him at p.x, p.y. Zero when there is none.
+export function fightSway(s, id, t = s.t, out = createFightSway()) {
+  out.x = out.y = out.vx = out.vy = 0;
+  const L = s && s.fights;
+  if (!L) return out;
+  for (let i = L.length - 1; i >= 0; i--) {
+    const f = L[i];
+    const W = f.sway;
+    if (!W || t < f.t0) continue;
+    for (let j = 0; j < W.length; j++) {
+      const w = W[j];
+      if (w.id === id && t >= w.t0 && (w.t1 == null || t < w.t1)) addSway(w, t, out);
+    }
+  }
+  return out;
+}
+
+// Adds stretch `w` of a fight's sway at `t` to `out`.
+export function addSway(w, t, out) {
+  const K = w.path;
+  const n = K.length >> 2;
+  if (n < 2) return out;
+  const x = (t - w.t0) / w.dt;
+  if (!(x >= 0)) return out;
+  if (x >= n - 1) {
+    const a = (n - 1) * 4;
+    out.x += K[a];
+    out.y += K[a + 1];
+    return out;
+  }
+  const i = Math.floor(x);
+  const u = x - i;
+  const a = i * 4;
+  const dt = w.dt;
+  const v = 1 - u;
+  const s1 = u * u * (3 - 2 * u);
+  const s0 = 1 - s1;
+  const m0 = u * v * v * dt;
+  const m1 = -u * u * v * dt;
+  const d1 = (6 * u * v) / dt;
+  const e0 = v * (1 - 3 * u);
+  const e1 = u * (3 * u - 2);
+  out.x += s0 * K[a] + m0 * K[a + 2] + s1 * K[a + 4] + m1 * K[a + 6];
+  out.y += s0 * K[a + 1] + m0 * K[a + 3] + s1 * K[a + 5] + m1 * K[a + 7];
+  out.vx += d1 * (K[a + 4] - K[a]) + e0 * K[a + 2] + e1 * K[a + 6];
+  out.vy += d1 * (K[a + 5] - K[a + 1]) + e0 * K[a + 3] + e1 * K[a + 7];
+  return out;
+}
+
+// The same for everyone at once, for a view that draws them all each
+// frame: fills `into`, a Map of id to { x, y, vx, vy }, with the men who
+// have any at `t`, and returns it. A copy of a snap stripped of its
+// records (no `physics`) has none.
+export function fightSways(s, t, into = new Map()) {
+  into.clear();
+  const L = s && s.physics === 2 && s.phase !== "presnap" ? s.fights : null;
+  if (!L) return into;
+  for (let i = 0; i < L.length; i++) {
+    const f = L[i];
+    const W = f.sway;
+    if (!W || t < f.t0) continue;
+    for (let j = 0; j < W.length; j++) {
+      const w = W[j];
+      if (t < w.t0 || (w.t1 != null && t >= w.t1)) continue;
+      let o = into.get(w.id);
+      if (!o) into.set(w.id, (o = createFightSway()));
+      addSway(w, t, o);
+    }
+  }
+  return into;
+}
