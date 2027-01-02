@@ -25,14 +25,15 @@ function qbHit(s) {
   return T && s.qb && T.carrier === s.qb.id ? T : null;
 }
 
-// The helmet view goes down with the drawn body. A body that stays on its
-// feet until the whistle keeps the view it always had until then. Only the
-// drawn eye's height says which: ctx.sacker may be given from contact on.
-const FALLING = 1.5; // yards: an eye this low is on its way to the turf
+// The helmet view goes down from contact on (down-fall.js), whatever
+// height the drawn body still has. A tackle that ends over the goal line
+// brings nobody down.
 const falls = new WeakSet();
 export function seeFall(s, ctx) {
   const T = s && s.tackle && s.phase === "live" ? qbHit(s) : null;
-  if (T && ctx.eye && ctx.eye[2] < FALLING) falls.add(T);
+  if (!T || ctx.taped || falls.has(T)) return;
+  const y = Array.isArray(T.spot) ? T.spot[1] : T.spot.y;
+  if (!(y >= 100)) falls.add(T);
 }
 
 // Live play only: a replay keeps its result aside after the whistle, so a

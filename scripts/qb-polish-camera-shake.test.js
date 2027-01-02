@@ -142,7 +142,8 @@ test("acceleration is read from the snap on, however long he stood at the line",
 });
 
 test("phases and events of a scramble", () => {
-  const s = snap("2026-12-28", "shanahan");
+  // (On the shanahan snap of this day he is met as he crosses the line.)
+  const s = snap("2026-12-28", "reid");
   const phases = new Set(), kinds = [];
   const h = createShake(() => ({ reset() {}, step(i) { phases.add(i.phase); kinds.push(...i.events.map((e) => e.kind)); } }));
   const c = camera();

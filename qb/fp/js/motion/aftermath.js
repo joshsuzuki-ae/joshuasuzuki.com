@@ -6,6 +6,8 @@
 // runs off the end of the tape. Scrubbing there shows the tape.
 
 import { asPlayed } from "../../../js/gameday/screen-picture.js";
+import { markHold } from "../camera/hold-mark.js";
+import { DOWN_HOLD } from "../camera/down-hold.js";
 
 // The longest the end of the tape is held for a fall, in real seconds.
 export const LONGEST = 1.5;
@@ -17,6 +19,11 @@ const ends = (s) => {
   const r = s && s.phase === "dead" ? asPlayed(s.result) : null;
   // An interception ends in a fall only where the struggle was played out.
   return !!r && (KINDS.has(r.kind) || (r.kind === "int" && !!s.tackle && !r.pick6)) && !r.fumble && !r.oob && !r.td && !s.incompleteTail;
+};
+// A carrier run out of bounds runs on over the sideline.
+const runsOut = (s) => {
+  const r = s && s.phase === "dead" ? s.result : null;
+  return !!r && !!r.oob && !r.td && !r.fumble && (r.kind === "complete" || r.kind === "run") && !!s.carrier && !s.incompleteTail;
 };
 const pace = (lp) => (lp.speed > 0 ? lp.speed : 1);
 
@@ -38,18 +45,17 @@ function all22(view) {
 
 // Whether the picture now in use draws the men in `s.tackle` going down
 // before the whistle, so that they lie on the turf at `s.tackle.t1`.
-// False with the earlier renderer, and for a sack seen from the helmet,
-// whose fall still follows the whistle.
+// False with the earlier renderer.
 function earlyIn(game, s) {
   if (!s || !s.tackle || !game) return false;
   const a = sideOf(game);
-  if (!a || typeof a.drawnEarly !== "function" || !a.drawnEarly(s)) return false;
-  const view = game.view, r = asPlayed(s.result);
-  return !(view && view.mode === "helmet" && (s.tackle.kind === "sack" || (r && r.kind === "sack")));
+  return !!a && typeof a.drawnEarly === "function" && !!a.drawnEarly(s);
 }
-let asking = null;
+let asking = null, looking = null;
 // The same for the page's own aftermath, for game flow and sound to ask.
 export const drawnEarly = (s) => (asking ? asking(s) : false);
+// Whether the page is showing live play from the helmet.
+export const fromHelmet = () => (looking ? looking() : false);
 
 export function createAftermath(game) {
   let off = false, side = null, told = false;
@@ -58,13 +64,15 @@ export function createAftermath(game) {
     try { return earlyIn(game, s); } catch (err) { return false; }
   };
   asking = early;
+  looking = () => !!game.view && game.view.mode === "helmet";
+  let out = null, outOf = null; // the run-out asked for, and whose
   let on = null; // { lp, s, id, len, real, own, set, onward }
   let seen = null; // the loop last looked at
   let rolling = false; // it was playing short of its end
   let liveOf = null; // the play whose live aftermath the film camera showed
   let count = 0;
-  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false, frames: null };
-  const keep = { state: null, keep: true, frames: null };
+  const news = { state: null, id: 0, dt: 0, last: 0, onward: false, keep: false, frames: null, out: null };
+  const keep = { state: null, keep: true, frames: null, out: null };
 
   const tell = (n) => { told = !!n; return side.tell(n); };
   const show = () => { news.frames = game.app.frames || null; const len = tell(news); news.state = news.frames = null; return len; };
@@ -97,7 +105,10 @@ export function createAftermath(game) {
     const now = sideOf(game);
     if (now !== side) { end(); side = now; told = false; }
     const calm = typeof game.calm === "function" && !!game.calm();
-    if (!side || calm || !ends(s) || app.runFilm || app.sitSnap || app.sideline) {
+    const runs = runsOut(s);
+    if (runs && outOf !== s) { outOf = s; out = markHold(s) || true; }
+    news.out = keep.out = runs ? out : null;
+    if (!side || calm || !(runs || ends(s)) || app.runFilm || app.sitSnap || app.sideline) {
       end(); quiet();
       seen = lp; rolling = false; liveOf = null;
       return;
@@ -125,7 +136,9 @@ export function createAftermath(game) {
       }
     } else if (rests && open && !carried && !lp.paused && (fresh || rolling)) {
       Object.assign(news, { state: s, id: ++count, dt: step, last, onward: fresh && liveOf === s });
-      const len = show();
+      let len = show();
+      // Already down when the tape ends, there is less left to watch.
+      if (len > 0) len = Math.min(len, runs ? DOWN_HOLD.out : early(s) ? DOWN_HOLD.down : len);
       if (len > 0) {
         on = { lp, s, id: count, len, real: 0, own: lp.hold, set: 0, onward: news.onward };
         hold();
