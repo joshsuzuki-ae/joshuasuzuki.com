@@ -17,6 +17,9 @@ export const STEADY = {
 
 const STEP = 1 / 60;
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
+// The pace of the spot he is drawn on, with what is left of a fight's sway.
+const paceX = (it) => (it.p.vx || 0) + (it.swayV ? it.swayV[0] : 0);
+const paceY = (it) => (it.p.vy || 0) + (it.swayV ? it.swayV[1] : 0);
 
 export function createSteady() {
   const men = new Map();
@@ -29,7 +32,7 @@ export function createSteady() {
 
   function step(c, it, dt, may, scale) {
     const S = STEADY, x = it.x, y = it.y, dx = x - c.x, dy = y - c.y;
-    const p = it.p, svx = p.vx || 0, svy = p.vy || 0, rx = it.ox ?? x, ry = it.oy ?? y;
+    const svx = paceX(it), svy = paceY(it), rx = it.ox ?? x, ry = it.oy ?? y;
     if (hyp(dx, dy) > Math.max(0.6, 16 * dt)) { start(c, it, svx, svy); return; }
     // How the spot he is put on moves. Frames shorter than a step of the
     // simulation take its pace, and what the spot hops beyond that.
@@ -82,11 +85,12 @@ export function createSteady() {
       for (let i = 0; i < list.length; i++) {
         const it = list[i], id = it.p.id;
         let c = men.get(id);
-        if (!c) men.set(id, (c = start({ tick }, it, it.p.vx || 0, it.p.vy || 0)));
+        if (!c) men.set(id, (c = start({ tick }, it, paceX(it), paceY(it))));
         else if (dt > 1e-5) step(c, it, dt, may(it), scale);
         c.tick = tick;
         if (!c.on) continue;
         it.x += c.ox; it.y += c.oy;
+        // The sway's pace is added to this later.
         if (pace && STEADY.pace && !it.v) {
           const v = it.joltV;
           it.joltV = [(v ? v[0] : it.p.vx || 0) + c.wx, (v ? v[1] : it.p.vy || 0) + c.wy];

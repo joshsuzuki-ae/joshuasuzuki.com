@@ -22,7 +22,7 @@ test.before(async () => {
     core: "gfx/anim/core.js", drawn: "gfx/anim/solid-drawn.js", room: "gfx/anim/solid-room.js", sk: "gfx/anim/skeleton.js", gltf: "gfx/anim/gltf.js",
     lib: "gfx/anim/locomotion/library.js", cap: "js/gameday/captured.js", teams: "js/render/teams.js",
     guard: "js/gameday/solid-drawn.js", steady: "js/gameday/solid-steady.js", tail: "fp/js/incompletion-tail.js",
-    engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", field: "js/sim/field.js",
+    solid: "js/sim/solid-read.js", engine: "js/sim/engine.js", knobs: "js/sim/knobs.js", field: "js/sim/field.js",
   };
   await Promise.all(Object.entries(files).map(async ([k, f]) => (M[k] = await load(f))));
   const builds = M.core.describeBuilds({ receiver: await M.gltf.parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, M.lib.parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin")));
@@ -135,6 +135,23 @@ test("a sudden stop is eased over a few frames and ordinary running is not", () 
   }
 });
 
+test("the sway of a fight passes through untouched and is added once", () => {
+  for (const fps of [60, 144]) {
+    const S = M.steady.createSteady(), dt = 1 / fps, p = { id: "a", vx: 0, vy: 0 };
+    for (let t = 0; t < 1; t += dt) {
+      const y = 0.2 * Math.sin(t * 6), it = { p, x: 0, y, ox: 0, oy: y, swayV: [0, 1.2 * Math.cos(t * 6)] };
+      S.update([it], 1, dt, t === 0, () => true);
+      assert.equal(it.y, y);
+    }
+    // Easing a stop leaves the sway's pace to whoever adds it.
+    const it = { p, x: 0, y: 0.3, ox: 0, oy: 0.3, swayV: [0, 1] };
+    S.update([it], 1, dt, false, () => true);
+    const next = { p, x: 0, y: 0.3, ox: 0, oy: 0.3, swayV: [0, 1] };
+    S.update([next], 1, dt, false, () => true);
+    assert.ok(next.joltV && Math.abs(next.joltV[1] - (next.y - it.y) / dt) < 1e-6);
+  }
+});
+
 test("a step aside stops short of a neighbour", () => {
   const [dx, dy] = M.room.shortOf(0, 0, 0.5, 0, [0.8, 0], 0.55);
   assert.ok(Math.abs(dx - 0.25) < 1e-6 && dy === 0, `${dx}`);
@@ -158,12 +175,19 @@ test("after an incompletion two men closing on one spot stay apart", () => {
 test("a whole snap draws without errors and leaves the simulation alone", () => {
   const s = snap(), twin = snap(), c = make();
   assert.ok(M.drawn.solidDrawn(s) && M.guard.solidDrawn(s));
-  let now = 1;
+  let now = 1, swayed = 0;
   for (let i = 0; i < 150 && s.phase !== "dead"; i++) {
     M.engine.step(s, DT); M.engine.step(twin, DT); now += DT;
     const d = c.update({ state: s, now, cut: i === 0, scale: 1.14 });
-    for (const m of d.men) assert.ok(Number.isFinite(m.fk.gp[3] + m.fk.gp[5]));
+    for (const m of d.men) {
+      assert.ok(Number.isFinite(m.fk.gp[3] + m.fk.gp[5]));
+      const o = M.solid.fightSway(s, m.id);
+      if (hyp(o.x, o.y) < 0.05) continue;
+      swayed++;
+      assert.ok(hyp(m.it.ox - m.it.p.x - o.x, m.it.oy - m.it.p.y - o.y) < 1e-6, "sway added once");
+    }
   }
+  assert.ok(swayed > 0);
   assert.deepEqual(c.layerErrors, []);
   assert.deepEqual(s.defense.map((p) => [p.x, p.y]), twin.defense.map((p) => [p.x, p.y]));
 });

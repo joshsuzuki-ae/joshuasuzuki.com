@@ -105,6 +105,7 @@ export function createGuard(posed = false) {
       m.qb = p.id === qid; m.eyes = !!it.fixed || (eyes != null && p.id === eyes);
       m.down = p.down > 0 && !(q && q.beaten);
       m.vx = p.vx || 0; m.vy = p.vy || 0;
+      if (it.swayV) { m.vx += it.swayV[0]; m.vy += it.swayV[1]; }
       byId.set(p.id, m);
     }
     const L = s.blocks, tail = posed ? 0 : GUARD.tail;

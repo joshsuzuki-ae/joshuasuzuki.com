@@ -13,8 +13,12 @@ import { tackleAt, meshOf } from "./sim-read.js";
 
 export const DRAWN = {
   on: true,
-  skill: 0.205, // radius kept round a trunk's axis, in yards at scale 1
+  skill: 0.205, // radius kept round a trunk's axis, front to back, in yards at scale 1
   big: 0.235, // and round a lineman's
+  pads: 0.26, // half width kept across the shoulders, where the pads reach further
+  bigPads: 0.3, // and a lineman's
+  belly: 0.03, // how far a lineman's bulk sits ahead of his spine
+  loose: 1.15, // times that spacing after the whistle, where nobody needs to touch
   most: 0.45, // furthest one man is moved
   alone: 0.7, // and when the other man cannot give
   ahead: 0.12, // seconds ahead a closing pair is judged
@@ -26,7 +30,7 @@ export const DRAWN = {
   out: 4, // yards a second out at most
   back: 1.3, // and back
   accel: 70, // yards a second each second
-  firm: 0.85, // share of the spacing held more firmly
+  firm: 0.85, // share of the front-to-back spacing held more firmly
   rush: 6, // yards a second that firmer hold may reach
   grip: 110, // and its acceleration
   rise: 2, // yards a second the spacing grows once two men let go
@@ -45,7 +49,7 @@ export const solidDrawn = (s) => DRAWN.on && isSolid(s) && on(s);
 // outside what the eye guard enforces, a helmet's radius and its margin.
 export const LENS_CLEAR = Object.freeze({ room: 0.42, soft: 0.12, ahead: 0.1, most: 0.35, out: 3, back: 1.5, accel: 30, rise: 0.2, turn: 5, aside: 0.4 });
 
-const HIP = B.pelvis * 3, NECK = B.neck_01 * 3, HEAD = B.head * 3;
+const HIP = B.pelvis * 3, NECK = B.neck_01 * 3, HEAD = B.head * 3, SL = B.upperarm_l * 3, SR = B.upperarm_r * 3;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
@@ -54,12 +58,12 @@ const within = (r, t, after) => t >= r.t0 - 1e-6 && (r.t1 == null || t <= r.t1 +
 const keyOf = (A, B2) => (A.slot < B2.slot ? A.slot * 256 + B2.slot : B2.slot * 256 + A.slot);
 
 const makeMan = (slot) => ({
-  slot, m: null, id: "", tick: -9, side: "", k: 1, r: 0.2, mass: 100,
+  slot, m: null, id: "", tick: -9, side: "", k: 1, r: 0.2, w: 0.3, px: 1, py: 0, mass: 100,
   ax: 0, ay: 0, az: 0, ux: 0, uy: 0, uz: 0, cx: 0, cy: 0, rx: 0, ry: 0, vx: 0, vy: 0,
   give: 1, cap: 0, lim: 0, held: 0, rest: 0, pile: false, qb: false, ball: false, duel: null, eyes: false, low: false, fresh: false, mate: null, hand: null,
   gx: 0, gy: 0, ox: 0, oy: 0, wx: 0, wy: 0, tx: 0, ty: 0, hard: false, lx: 0, lz: 0, c: 1, s: 0,
 });
-const makePair = () => ({ A: null, B: null, tick: -9, nx: 0, ny: 0, R: 0, full: 0, tied: false, live: false, side: 0, sa: 0.5, h: 0, ex: 0, ey: 0, lead: 0 });
+const makePair = () => ({ A: null, B: null, tick: -9, nx: 0, ny: 0, R: 0, full: 0, core: 0, tied: false, live: false, side: 0, sa: 0.5, h: 0, ex: 0, ey: 0, lead: 0 });
 
 // Vector from the nearest point of A's trunk to that of B's, with B moved
 // by (sx, sy).
@@ -91,6 +95,12 @@ function needOf(A, B2, sx, sy, nx, ny, R) {
   return need;
 }
 
+// How far his body reaches from its axis along (nx, ny).
+function girth(M, nx, ny) {
+  const a = M.px * nx + M.py * ny, b = M.px * ny - M.py * nx;
+  return hyp(M.w * a, M.r * b);
+}
+
 export function createTrunks() {
   const all = new Map(), pairs = new Map(), tied = new Set(), men = [], act = [];
   let tick = 0, n = 0, na = 0, of = null, meshA = null, meshB = null, under = false, moved = false;
@@ -107,11 +117,21 @@ export function createTrunks() {
     const c = Math.cos(f.face), sn = Math.sin(f.face), k = f.k, ck = c * k, sk = sn * k;
     M.m = m; M.id = m.id; M.tick = tick; M.side = p.side; M.k = k; M.c = c; M.s = sn; M.fresh = fresh;
     M.rx = f.x; M.ry = f.y;
-    const ax = f.x + g[HIP + 2] * ck - g[HIP] * sk, ay = f.y + g[HIP + 2] * sk + g[HIP] * ck, az = g[HIP + 1] * k;
+    let ax = f.x + g[HIP + 2] * ck - g[HIP] * sk, ay = f.y + g[HIP + 2] * sk + g[HIP] * ck;
+    const az = g[HIP + 1] * k;
     // Up to just under the helmet.
     const hx = g[NECK] + (g[HEAD] - g[NECK]) * 0.5, hy = g[NECK + 1] + (g[HEAD + 1] - g[NECK + 1]) * 0.5, hz = g[NECK + 2] + (g[HEAD + 2] - g[NECK + 2]) * 0.5;
-    M.ax = ax; M.ay = ay; M.az = az;
     M.ux = f.x + hz * ck - hx * sk - ax; M.uy = f.y + hz * sk + hx * ck - ay; M.uz = hy * k - az;
+    // Across his shoulders, to his left.
+    const lx = g[SL] - g[SR], lz = g[SL + 2] - g[SR + 2];
+    let px = lz * c - lx * sn, py = lz * sn + lx * c;
+    const pl = hyp(px, py);
+    if (pl > 0.05) { px /= pl; py /= pl; } else { px = -sn; py = c; }
+    M.px = px; M.py = py;
+    const big = m.build === "lineman";
+    M.r = (big ? K.big : K.skill) * k; M.w = Math.max(M.r, (big ? K.bigPads : K.pads) * k);
+    if (big) { ax += py * K.belly * k; ay -= px * K.belly * k; }
+    M.ax = ax; M.ay = ay; M.az = az;
     const cx = ax + M.ux * 0.5, cy = ay + M.uy * 0.5;
     if (fresh) {
       M.gx = M.gy = M.ox = M.oy = M.wx = M.wy = 0;
@@ -125,7 +145,6 @@ export function createTrunks() {
       M.vx += (vx - M.vx) * e; M.vy += (vy - M.vy) * e;
     }
     M.cx = cx; M.cy = cy;
-    M.r = (m.build === "lineman" ? K.big : K.skill) * k;
     M.mass = bulkOf(p).mass;
     M.eyes = !!I.eyes; M.qb = !!s.qb && s.qb.id === m.id;
     M.pile = false; M.duel = null; M.held = 0;
@@ -148,7 +167,9 @@ export function createTrunks() {
       }
     }
     M.hand = q && q.handTarget && q.handTarget.role !== "sackReach" && !dead && !pre ? q.handTarget.id : null;
-    if (M.eyes || I.down || I.rising > 0 || M.low) M.give = 0;
+    // A tackler going down on a miss is posed clear of the carrier already.
+    const X = m.pursuit && m.pursuit.miss, falls = !!X && X.on && X.fall > 0 && !!X.by && X.by.on;
+    if (M.eyes || I.down || I.rising > 0 || M.low || falls) M.give = 0;
     else M.give = 1 - smooth(0.35, 0.75, M.held);
 
     if (M.give > 0 && !pre) {
@@ -262,14 +283,16 @@ export function createTrunks() {
           P.A = A; P.B = B2; P.tick = tick; P.tied = true; P.live = false; P.side = 0; P.R = 0;
           continue;
         }
-        const full = (A.r + B2.r) * share;
+        const core = (A.r + B2.r) * share, rl = hyp(rx, ry);
+        // Wider shoulder to shoulder than chest to back.
+        const full = pre ? core : (rl > 1e-3 ? girth(A, rx / rl, ry / rl) + girth(B2, rx / rl, ry / rl) : A.w + B2.w) * share * (dead && share === 1 ? K.loose : 1);
         const sx = B2.gx - A.gx, sy = B2.gy - A.gy;
         const wx = B2.vx - A.vx, wy = B2.vy - A.vy, w2 = wx * wx + wy * wy;
         const h = w2 > 0.25 && K.ahead > 0 ? clamp(-(rx * wx + ry * wy) / w2, 0, K.ahead) : 0;
         const far = full + 1.1 * scale, qx = rx + wx * h, qy = ry + wy * h;
         if (rx * rx + ry * ry > far * far && qx * qx + qy * qy > far * far) continue;
         if (!P) pairs.set(key, (P = makePair()));
-        P.A = A; P.B = B2; P.tick = tick; P.full = full;
+        P.A = A; P.B = B2; P.tick = tick; P.full = full; P.core = core;
         const was = known && P.live && !cut;
         const d = between(A, B2, sx, sy);
         if (known && P.tied) P.R = Math.min(full, d);
@@ -391,7 +414,7 @@ export function createTrunks() {
   function firm(dt, scale) {
     const K = DRAWN, soon = Math.max(dt, 0.05);
     for (let it = 0; it < 2; it++) for (let i = 0; i < na; i++) {
-      const P = act[i], A = P.A, B2 = P.B, R = P.R * K.firm;
+      const P = act[i], A = P.A, B2 = P.B, R = Math.min(P.R, P.core) * K.firm;
       const sx = B2.ox + B2.tx * dt - A.ox - A.tx * dt, sy = B2.oy + B2.ty * dt - A.oy - A.ty * dt;
       let nx = P.nx, ny = P.ny;
       const d = between(A, B2, sx, sy);
