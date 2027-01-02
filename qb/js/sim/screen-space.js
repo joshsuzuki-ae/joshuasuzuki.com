@@ -15,7 +15,11 @@ export const SCREEN_SPACE = {
   // his two spots are; `sooner`: seconds earlier he leaves; `pace` and
   // `show`: more yd/s on the way and once out; `outBy`: yards short of his
   // first spot that he can be thrown to.
-  wide: { first: 4.6, end: 8.5, sooner: 0.2, pace: 0.5, show: 0.6, outBy: 3.6 },
+  // `inside` stands for `ease.inside` on his screen.
+  wide: { first: 4.6, end: 8.5, sooner: 0.2, pace: 0.5, show: 0.6, outBy: 3.6, inside: 1.2 },
+  // The same for a back who starts behind the quarterback. `odds` and
+  // `pursue`: added to those below on his screen.
+  deepBack: { first: 3.5, end: 8.5, sooner: 0.2, pace: 0.5, show: 0.6, outBy: 3.6, inside: 0, odds: -0.35, pursue: 0.16 },
   // Yards beside the quarterback's line he passes at, and in front of him
   // when he starts on the far side.
   clear: { by: 1.6, rise: 1.5, front: 0.9, past: 3.2 },
@@ -173,19 +177,20 @@ export function planSpace(state, target) {
   const route = target.route;
   sc.space = { x: 0, y: 0, at: -1, stage: -1, n: 0 };
   if (sc.kind === "rb" && route.pts.length === 2) {
-    const W = G.wide;
+    const qb = state.qb;
+    const deep = target.y < qb.y - 0.8;
+    if (deep) sc.space.deep = true;
+    const W = deep ? G.deepBack : G.wide;
     const side = sc.side;
     const out = (p, least) => (Math.abs(p.x - state.ballX) < least || (p.x - state.ballX) * side < 0 ? inside(state.ballX + side * least, 4) : p.x);
     route.pts = [{ ...route.pts[0], x: out(route.pts[0], W.first) }, { ...route.pts[1], x: out(route.pts[1], W.end) }];
     route.quick = W.pace;
     route.quickOut = W.show;
-    const qb = state.qb;
     const off = (target.x - qb.x) * side;
     const C = G.clear;
     if (off < C.by && route.pts[0].y > target.y) {
       // From behind him he steps out first; from the far side he crosses in front.
-      const behind = target.y < qb.y - 0.8;
-      route.clear = behind
+      route.clear = deep
         ? { x: qb.x + side * C.by, y: target.y + C.rise, side, front: false }
         : { x: qb.x + side * C.past, y: Math.min(route.pts[0].y - 0.3, qb.y + C.front), side, front: true };
     }
@@ -810,6 +815,8 @@ function nudge(state, p, x, y, held) {
   }
 }
 
+const leanIn = (sc) => (sc.kind !== "rb" ? G.ease.inside : sc.space.deep ? G.deepBack.inside : G.wide.inside);
+
 // Just before the release: a lineman whose rusher won't reach him in time
 // to be met opens off that rusher's line, so the two pass cleanly.
 function openEarly(state, dt) {
@@ -846,7 +853,7 @@ function openEarly(state, dt) {
     let way;
     if (sb.by === r.id && sb.byAt > state.t - 0.4) way = sb.byWay;
     else {
-      const mid = soon - lx * sc.side * E.inside;
+      const mid = soon - lx * sc.side * leanIn(sc);
       way = Math.abs(mid) > 0.05 ? Math.sign(mid) : 1;
     }
     sb.by = r.id;
@@ -970,8 +977,8 @@ function easePast(state, b, o, kind, dx, dy, wx, wy, tc, gap, left, dt) {
     let mid = soon;
     if (m && m !== b) mid = (soon + off + (m.x - o.x) * lx + (m.y - o.y) * ly + lat * t) / 2;
     // A rusher let through goes by inside; the lineman releases outside him.
-    if (kind === 2) mid -= lx * sc.side * E.inside;
-    else if (kind === 3 && o.rush && state.phase !== "yac") mid -= lx * sc.side * E.inside;
+    if (kind === 2) mid -= lx * sc.side * leanIn(sc);
+    else if (kind === 3 && o.rush && state.phase !== "yac") mid -= lx * sc.side * leanIn(sc);
     way = Math.abs(mid) > 0.05 ? Math.sign(mid) : b.id < o.id ? 1 : -1;
     const px = b.x - lx * way;
     if (px < 1 || px > FIELD_WIDTH - 1) way = -way;

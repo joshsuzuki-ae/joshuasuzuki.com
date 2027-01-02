@@ -235,13 +235,14 @@ export function startScreenPlay(state, target) {
   planSpace(state, target);
   const roomy = spaced(state);
   const wider = roomy && route.quick != null;
+  const W = wider && sc.space.deep ? G.deepBack : G.wide;
   let ready = 0;
   if (route.key === "screen") {
-    route.delay = K.delay[line] - (wider ? G.wide.sooner : 0);
+    route.delay = K.delay[line] - (wider ? W.sooner : 0);
     // A back coming from depth is out, and can be thrown to, on the way to
     // his first spot. (The route keeps its waypoints.)
     const wp = route.pts[0];
-    const cut = wider ? G.wide.outBy : K.ready[line];
+    const cut = wider ? W.outBy : K.ready[line];
     if (route.pts.length > 1 && hypot(wp.x - target.x, wp.y - target.y) > cut) route.outBy = cut;
     ready = readyAt(target);
     const sooner = roomy ? G.sooner[line] : 0;
@@ -659,7 +660,7 @@ export function screenOdds(state, b, manDb, d = null) {
   const p = manDb ? K.manWin : K.win[b.pos] ?? 0.6;
   const kind = state.screen.kind;
   if (!kind) return p;
-  return p * K.odds[kind] * (spaced(state) ? G.odds[kind] : 1) * (b.screenBlock.last ? K.again : 1) * (d && d.shedBy ? K.beaten : 1) * lerp(1, K.held.odds, heldFor(state));
+  return p * K.odds[kind] * (spaced(state) ? G.odds[kind] + (state.screen.space.deep ? G.deepBack.odds : 0) : 1) * (b.screenBlock.last ? K.again : 1) * (d && d.shedBy ? K.beaten : 1) * lerp(1, K.held.odds, heldFor(state));
 }
 
 // Records a block made, in s.blocks.
@@ -1302,7 +1303,7 @@ function comeFor(d, tx, ty, want, dt) {
   go(d, dx, dy, want, dt, 1, 1, 1);
 }
 
-const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + (spaced(state) ? G.pursue[state.screen.kind] : 0) + K.held.pursue * heldFor(state) + K.hot * (state.screen.hot || 0) + K.pursueFar * clamp((g - 6) / 10, 0, 1));
+const pursuit = (state, d, g) => d.attrs.speed * Math.min(0.97, K.pursue[state.screen.kind] + (spaced(state) ? G.pursue[state.screen.kind] + (state.screen.space.deep ? G.deepBack.pursue : 0) : 0) + K.held.pursue * heldFor(state) + K.hot * (state.screen.hot || 0) + K.pursueFar * clamp((g - 6) / 10, 0, 1));
 
 // A defender chasing the screen man after the catch. False for any other run.
 export function screenChase(state, d, c, dt) {
