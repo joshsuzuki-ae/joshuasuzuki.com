@@ -34,8 +34,6 @@ export const LATE = {
   // Moving.
   gap: 0.9,
   drift: 1.2, // yd/s a held pair works toward the ball
-  follow: 3, // yd/s a free lineman follows the play at after the catch
-  followTo: 22, // yards from the ball beyond which he lets it go
 };
 
 const len = (x, y) => Math.sqrt(x * x + y * y);
@@ -263,6 +261,21 @@ export function afterThrowFoe(state, d, dt) {
   return true;
 }
 
+// Whether lineman `b` is going to cut off a free defender after the catch.
+export function afterThrowSeeks(state, b) {
+  const L = state.lateHolds;
+  if (!L || L.off || L.took >= LATE.each) return false;
+  for (let i = 0; i < L.line.length; i++) {
+    const m = L.line[i];
+    if (m.id !== b.id) continue;
+    const d = m.seek !== null ? state.byId[m.seek] : null;
+    if (!d || b.down > 0 || L.rest[b.id] > state.t || !freeFoe(state, d)) return false;
+    const g = dist(b, focusOf(state));
+    return g < LATE.look && g > LATE.clear;
+  }
+  return false;
+}
+
 // One step of a lineman holding a man he took up. False leaves him be.
 export function afterThrowMan(state, b, dt) {
   const h = holdBy(state.lateHolds, b.id);
@@ -329,15 +342,14 @@ export function afterThrowStep(state, dt) {
   if (H.length !== n) H.length = n;
   const scan = L.n++ % LATE.every === 0;
   const room = picks < LATE.most && L.took < LATE.each;
-  if (!room && !post) return;
+  if (!room) return;
   const goes = post || t - state.ball.releaseT > 0.3;
   let from = -1;
   for (let i = 0; i < L.line.length; i++) {
     const m = L.line[i];
-    if (!post && !scan && m.seek === null) continue;
+    if (!scan && m.seek === null) continue;
     const b = state.byId[m.id];
     if (b.screenBlock || holdBy(L, b.id)) continue;
-    if (post && b.down > 0) b.down = Math.max(0, b.down - dt);
     if (post && state.rpoRun && holds(state, b.id)) continue; // (line-engine.js has him)
     const g = dist(b, F) || 1;
     const open = picks < LATE.most && L.took < LATE.each && g < LATE.look && g > LATE.clear && !(b.down > 0) && !(L.rest[b.id] > t);
@@ -378,12 +390,7 @@ export function afterThrowStep(state, dt) {
       const ty = d.y + d.vy * h - 0.4 - b.y;
       const l = len(tx, ty) || 1;
       ease(b, (tx / l) * LATE.chase, (ty / l) * LATE.chase, 12, dt);
-      continue;
     }
-    if (!post || t === state.yacStart) continue;
-    // After the catch he follows the play.
-    const v = g > LATE.followTo ? 0 : Math.min(LATE.follow, Math.max(0, g - LATE.clear - 1) * 1.2);
-    if (v === 0 && b.vx === 0 && b.vy === 0) continue;
-    ease(b, ((F.x - b.x) / g) * v, ((F.y - b.y) / g) * v, 6, dt);
+    // (With nobody to take after the catch, after-catch.js pulls him up.)
   }
 }
