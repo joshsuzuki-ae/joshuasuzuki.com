@@ -11,7 +11,7 @@ import { fightStep, fightRule } from "./solid-fight.js";
 import { shaped } from "./pocket.js";
 import { GIVE } from "./route-run.js";
 import { catchStep, catchRule } from "./solid-catch.js";
-import { routesStep, routesRule } from "./solid-routes.js";
+import { routesRule } from "./solid-routes.js";
 
 export const RULES = {
   on: true,
@@ -840,5 +840,4 @@ export function rulesStep(state, dt, how) {
   carryStep(state, dt, how);
   fightStep(state, dt, how);
   catchStep(state, dt, how);
-  routesStep(state, dt, how);
 }

@@ -399,13 +399,13 @@ function mateAhead(P, s, p, Q, old, gain, plan = false) {
   // is not foreseen live.
   let ghost = !!runs && !!run && real && (old || (!run.left && (!run.covert || plan))), stopAt = -1;
   if (ghost) {
-    GHOST.run.left = GHOST.run.wallEnd = undefined;
+    GHOST.run.left = GHOST.run.wallEnd = GHOST.run.give = GHOST.run.ease = undefined;
     Object.assign(GHOST.run, run); GHOST.pts = pts; GHOST.idx = old ? 0 : r.idx;
     B.route = GHOST; B.startAt = start;
     if (old) {
       let j = 0;
       if (plan <= 1 && p.breaks) for (const b of p.breaks) { if (b.t > s.t) break; for (let q = j; q < run.legs.length - 1; q++) if (run.legs[q].i === b.idx) { j = q + 1; break; } }
-      GHOST.run.k = j; GHOST.run.cutT = -9;
+      GHOST.run.k = j; GHOST.run.cutT = -9; GHOST.run.give = null;
     }
     if (!old) for (let q = GHOST.run.k; q < run.legs.length; q++) { const L = run.legs[q]; if (L.end === "sit" || (run.sits && pts[L.i] && pts[L.i].window)) { stopAt = q; break; } }
     if (!run.legs[GHOST.run.k]) ghost = false;
