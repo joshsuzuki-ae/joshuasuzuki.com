@@ -568,7 +568,7 @@ export default function create() {
       const big = mode === STALK ? 1 : lerp(0.8, 1, o.heavy);
       const soon = foe ? Math.min(d, lerp(d, R.soon / k, mode === STALK || dbl ? 1 : 0.6)) : 9;
       // Beaten, he reaches after his man only for a moment.
-      const ch = clamp(go(o.chip, foe ? R.chip : 0, R.chip > o.chip.x ? 0.05 : 0.1, dt, fresh), 0, 1);
+      const ch = clamp(go(o.chip, foe ? R.chip : 0, R.chip > o.chip.x ? 0.05 : 0.07, dt, fresh), 0, 1);
       if (R.chip > 0 || fresh) go(o.brush, R.brush, 0.1, dt, fresh);
       const hit = Math.max(ch, foe ? (1 - smooth(K.near, K.far, soon)) * front * (R.idle && mode !== STALK ? 1 - smooth(0.3, 0.8, R.since) : 1) : 0);
       const gone = go(o.gone, mode === EASE ? 0 : R.gone, 0.2, dt, fresh);
@@ -612,11 +612,11 @@ export default function create() {
           sink += 0.02 * hit;
           if (R.loose) {
             // Pads down and hands ready in front, breaking down as he nears his man.
-            const set = go(o.set2, Math.max(1 - smooth(1.5, 4, v), foe ? 1 - smooth(2.5, 6, soon) : 0), 0.12, dt, fresh);
+            const set = go(o.set2, Math.max(1 - smooth(1.5, 4, v), foe ? 1 - smooth(3.5, 8, soon) : 0), 0.12, dt, fresh);
             const sway = Math.sin(t * 3.3 + o.j2 * 3);
-            lean = lerp(0.5, 0.62, set) + 0.1 * hit + 0.04 * o.j0;
-            sink = lerp(0.05, 0.1, set) + 0.02 * hit;
-            guard = Math.max(hit, lerp(0.55, 1, set));
+            lean = lerp(0.56, 0.68, set) + 0.1 * hit + 0.04 * o.j0;
+            sink = lerp(0.07, 0.12, set) + 0.02 * hit;
+            guard = Math.max(hit, lerp(0.8, 1, set));
             swing *= 0.6;
             chop = 0.8 * set * (1 - smooth(0.8, 2.2, v)); spread = 0.06 * set * (1 - move);
             aim = clamp(rel * 0.45, -0.45, 0.45) * see;
@@ -811,7 +811,7 @@ export default function create() {
         most = lerp(most, 0.93, chipW); out = lerp(out, 0.5, chipW); curl = lerp(curl, 0.45, chipW);
         const u1 = t * 8.5 + i * 2.4 + o.j0 * 4;
         jab = 0.05 * o.u * Math.sin(u1) * chipW; lift = 0.05 * o.u * Math.sin(u1 * 0.7 + 1) * chipW;
-      } else if (R.loose && mode === CONVOY) { hx += 0.08; hy += 0.06; hz += 0.06; out = 0.6; }
+      } else if (R.loose && mode === CONVOY) { hx += 0.14; hy += 0.1; hz += 0.1; out = 0.7; }
       if (o.on || fresh) hand(o, i, dt, fresh, hk, hx, hy, hz, on, out, bk, grip, most, curl);
       const Hd = C.hands[i], lat = o.lat.x * sg;
       Hd.wx = rx + nz * lat + nx * jab; Hd.wz = rz - nx * lat + nz * jab; Hd.wy = o.hy.x + lift;
