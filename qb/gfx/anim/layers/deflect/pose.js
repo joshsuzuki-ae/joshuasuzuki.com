@@ -3,6 +3,7 @@
 // down. Also the flinch of a man the ball strikes.
 import { P, Q, at, fkOf, toLocal, toWorld, socketQ, newPose, copy, handQ } from "../../skeleton.js";
 import { stepGrip, setSocket, BALL } from "../../grip.js";
+import { heldLength } from "../../../football/ball-size.js";
 import { add, sub, mul, mad, mix, dot, len, dist, norm, perp, qi, qm, qv, qa, qs, UP, LEFT, FWD } from "../../vec.js";
 import { clamp, lerp, wrap, smooth, damp, qnlerp } from "../../locomotion/math.js";
 import { ARM, midOf, hipYaw, chestYaw, sizeOf, layTrunk, lookAt, layHead, layClav, fitOf, poleOf, stash, layArm, clearBody } from "../catch/body.js";
@@ -114,7 +115,7 @@ export function begin(D, m, F, r, k, now, cut = false) {
   D.mode = "go"; D.live = 1; D.set = D.posed = D.looked = false; D.fresh = true; D.give = 0; D.way = 0; D.fix = D.fixed = D.took = D.holds = false; D.short = 0; D.rise = 0; D.at = D.pt.slice();
   D.face = I.face; D.look.yaw = D.look.pitch = 0; D.bend.b[0] = D.bend.b[1] = null;
   const o = D.trunk; o.twist = o.pitch = o.roll = o.hips = o.lift = o.knee = 0; o.shift[0] = o.shift[1] = o.shift[2] = 0;
-  D.size = (BALL * (F.ballK || 1) * 0.72) / m.frame.k;
+  D.size = heldLength(F.ballK || 1, F.scale || 1) / m.frame.k;
 
   D.views = viewsOf(D.pt, D.vel, FIELD_WIDTH / 2);
   D.round = !D.tied && !!(r && r.look); D.aimT = NaN; D.joined = NaN;
