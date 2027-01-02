@@ -34,8 +34,8 @@ import { afterThrowKeeps, afterThrowCaught, afterThrowFoe, afterThrowStep } from
 import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
 import { drillSpot } from "./route-free.js";
 import { needsClockStop } from "./series.js";
-import { studiedUntil } from "./unseen.js";
 import { snapKnown } from "./unseen.js";
+import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";

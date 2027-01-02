@@ -1,4 +1,4 @@
-import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanSnap, scannedSack, scanOnly } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanSnap, scanStep, scanDone, scannedSack, scanOnly } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -335,7 +335,7 @@ export function analyzeSnap(setup, opts = {}) {
   // the first the game allows).
   const snapAt = opts.snapAt === undefined ? SNAP_AT_CLOCK : opts.snapAt;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = opts.sackT === undefined ? scanSnap(() => freshSnap(setup, {}, snapAt, true)) : freshSnap(setup, {}, snapAt, true);
+  const scan = scanSnap(() => freshSnap(setup, {}, snapAt, true), opts.sackT === undefined, variants > 1 ? setup : null, snapAt, freshSnap);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -353,7 +353,7 @@ export function analyzeSnap(setup, opts = {}) {
   const trace = leadTrace(scan);
   const traceFrom = Math.max(earliestRelease(scan), scan.beats[0] - KEY_CLOCK.before + wind) - LEAD - 0.1;
   while (scan.phase !== "dead" && scan.t < horizon) {
-    step(scan);
+    scanStep(scan);
     if (scan.phase === "dead" || scan.tackle) {
       sackT = scan.tackle ? scan.tackle.t0 : scan.t;
       break;
@@ -370,6 +370,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
+  scanDone(scan);
   // (The first of these snaps also answers snapsInMotion.)
   const seen = { inMotion: null };
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
