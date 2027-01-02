@@ -208,6 +208,46 @@ test("on a shovel a pair making way turns back when he is going to cross beyond 
   assert.equal(pair.way, 1, "it keeps its side while he is short of it");
   run(25.5, 6);
   assert.equal(pair.way, -1);
+  // It goes back a short way and then stands, though he is still in front of it.
+  const from = d.x;
+  for (let n = 0; n < 80; n++) {
+    Object.assign(c, { x: d.x + 0.5, y: d.y - 2.5, vx: 0, vy: 3 });
+    step(s);
+  }
+  assert.equal(d.rush.phase, "engaged");
+  assert.ok(from - d.x > 0.3 && from - d.x < TRAFFIC.backMost + 0.3, `went back ${from - d.x}`);
+  assert.ok(Math.abs(d.vx) < 0.8, `still going at ${d.vx}`);
+});
+
+// Moves made on, and misses by, rushers the line still holds on shovels.
+function heldEscapes() {
+  let moves = 0;
+  let misses = 0;
+  for (let i = 0; i < 5; i++) {
+    const s = createSnap({ ...base, los: 35, seed: 900 + i * 71, dir: i % 2 ? -1 : 1, formation: "gunTrey", concept: "shovel", kill: "shovel", motion: null, runCredibility: 0.9 });
+    command(s, { type: "snap" });
+    const r = s.byId[s.rpoRun.flip];
+    const held = (d) => d.rush && d.rush.phase === "engaged" && d.rush.keepTo > s.t;
+    let thrown = false;
+    for (let n = 0; n < 900 && s.phase !== "dead" && !s.tackle; n++) {
+      if (!thrown && s.phase === "live" && s.t >= 0.8) thrown = command(s, { type: "throw", id: r.id, throwType: autoThrowType(s, r) });
+      const now = s.phase === "yac" ? s.defense.filter(held) : [];
+      const had = s.misses ? s.misses.length : 0;
+      step(s);
+      if (s.phase !== "yac" || !r.carry) continue;
+      if (r.carry.dodge !== null && now.includes(s.byId[r.carry.dodge])) moves++;
+      if (s.misses) for (const m of s.misses.slice(had)) if (now.includes(s.byId[m.id])) misses++;
+    }
+  }
+  return { moves, misses };
+}
+
+test("on a shovel the carrier makes no move on a rusher the line still holds", () => {
+  withSet(CONTACT, { escape: 3 }, () => {
+    const was = withSet(TRAFFIC, { heldEsc: true }, heldEscapes);
+    assert.ok(was.moves > 0, "without the rule he does");
+    assert.deepEqual(heldEscapes(), { moves: 0, misses: 0 });
+  });
 });
 
 test("pursuers running together spread apart and still reach the carrier", () => {
