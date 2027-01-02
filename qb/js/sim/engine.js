@@ -28,7 +28,7 @@ import { studiedUntil } from "./unseen.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { runThrough, spaceRoutes, afterCatch, settleSlide, runReady } from "./route-run.js";
 import { avoidPocket } from "./route-avoid.js";
-import { fakeHolds } from "./after-catch.js";
+import { fakeHolds, fakeBeaten } from "./after-catch.js";
 import { pickWindow } from "./route-run.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
@@ -5920,6 +5920,7 @@ function checkSack(state) {
     if (d > 0.85) continue;
     if (state.free && (freeClears(state, r) || freeSlips(state, r, d))) continue;
     if (state.pocket && heldOff(state, r)) continue;
+    if (state.throwQueue && fakeBeaten(state) && (releaseQueuedThrow(state), state.ball.state !== "held")) return;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
       return;

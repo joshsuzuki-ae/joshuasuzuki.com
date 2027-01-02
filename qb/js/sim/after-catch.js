@@ -302,14 +302,15 @@ export const FAKE_HOLD = {
   least: 40, // degrees turned away from which a throw waits
   speed: 340, // degrees a second he hurries round at
   most: 0.55, // seconds that takes at most
-  share: 0.85, // share of that turn made before the ball leaves
+  share: 0.95, // share of that turn made before the ball leaves
   windup: 0.15,
   step: 1 / 60,
-  // The ball goes at once when a rusher could be on him this soon.
-  rush: 0.35, // seconds by the pressure read
-  room: 1.6, // yards from a free rusher
-  close: 9, // yd/s a free rusher is given to close at
-  soon: 0.12, // seconds of that closing kept in hand
+  // No wait that ends within `clear` seconds of the earliest sack the key
+  // found. And the ball goes at once when a rusher is this near: a sack
+  // takes 0.85 yd, and nobody closes the rest inside one step.
+  clear: 0.5,
+  room: 1.5, // yards from any rusher who could sack him
+  soon: 0.15, // or seconds at the speed the two are closing
 };
 
 const smooth = (u) => {
@@ -336,15 +337,18 @@ export function turnedAway(state, t) {
 // Whether a rusher may reach him before a held ball is out.
 function rushed(state) {
   const H = FAKE_HOLD;
-  const P = state.pressure;
-  if (P && P.ttc < H.rush) return true;
   const qb = state.qb;
+  const pocket = !!state.pocket && !state.runBlocking;
   for (const r of state.rushers) {
     if (r.down > 0) continue;
-    const g = gapOf(r, qb);
-    if (g < 1.3) return true;
-    if (r.rush && r.rush.phase === "engaged") continue;
-    if (g < H.room || (g - 0.85) / (H.close + len(qb.vx, qb.vy)) < H.soon) return true;
+    // (In the shaped pocket a blocked rusher can't sack him: heldOff.)
+    if (pocket && r.rush && r.rush.phase === "engaged" && r.rush.blockerId) continue;
+    const dx = qb.x - r.x;
+    const dy = qb.y - r.y;
+    const g = len(dx, dy) || 1e-6;
+    if (g < H.room) return true;
+    const closing = ((r.vx - qb.vx) * dx + (r.vy - qb.vy) * dy) / g;
+    if (closing > 0 && (g - 0.85) / closing < H.soon) return true;
   }
   return false;
 }
@@ -369,7 +373,7 @@ function holdUntil(state, q) {
   if (off < H.least) return 0;
   const turn = Math.min(H.most, off / H.speed + 0.1) * H.share;
   let until = Math.min(q.t0 + turn, first + H.windup);
-  if (Number.isFinite(an.sackT)) until = Math.min(until, an.sackT - 0.5);
+  if (Number.isFinite(an.sackT)) until = Math.min(until, an.sackT - H.clear);
   until = q.t0 + Math.floor((until - q.t0) / H.step + 1e-6) * H.step;
   return until > q.releaseT + 1e-6 && !rushed(state) ? until : 0;
 }
@@ -395,5 +399,14 @@ export function fakeHolds(state, q) {
     } else q.releaseT = F.until = state.t;
     return false;
   }
+  return true;
+}
+
+// A rusher has reached him all the same while a held throw is past the
+// moment it would have left: the hold is over and the ball goes now.
+export function fakeBeaten(state) {
+  const q = state.throwQueue;
+  if (!q || !q.fakeHold || state.t < q.fakeHold.was - 1e-6) return false;
+  q.releaseT = q.fakeHold.until = state.t;
   return true;
 }

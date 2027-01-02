@@ -164,3 +164,22 @@ test("the hold never touches an on-time press or outlasts a closing rusher", () 
   step(s);
   assert.ok(s.throwInfo, "the ball is out");
 });
+
+test("a rusher who reaches him during the hold gets no sack", () => {
+  const { room, soon } = FAKE_HOLD;
+  const s = fake();
+  until(s, 1.2);
+  command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+  for (let i = 0; i < 12; i++) step(s);
+  assert.ok(s.throwQueue.fakeHold);
+  Object.assign(FAKE_HOLD, { room: 0, soon: 0 });
+  try {
+    const r = s.rushers[0];
+    Object.assign(r, { x: s.qb.x + 0.3, y: s.qb.y + 0.3, vx: 0, vy: 0, down: 0 });
+    Object.assign(r.rush, { phase: "free", blockerId: null, ridden: 0 });
+    step(s);
+    assert.ok(s.throwInfo && !s.struggle, "the ball is out");
+  } finally {
+    Object.assign(FAKE_HOLD, { room, soon });
+  }
+});
