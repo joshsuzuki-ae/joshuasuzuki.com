@@ -989,6 +989,7 @@ export const TRAFFIC = {
   check: 0.7, // share of his pace kept when there is no way round
   every: 3, // steps between looks for a body to bend round, and between spreads
   overrun: 0.3, // yards past a pair making way on a shovel at which it turns back
+  backMost: 0.9, // yards such a pair may go back before it stands
   // Pursuit.
   fan: 1.5, // yards beside the first pursuer's line the next ones take
   fanFrom: [3, 9], // yards from the carrier over which that opens up
@@ -1002,6 +1003,7 @@ export const TRAFFIC = {
   flank: 3.5, // yards beside him one with nobody to take runs
   // Misses.
   settleAt: 0.65, // seconds before contact an escape is settled
+  heldEsc: false, // whether he makes a move on a rusher the line still holds on a shovel
   lead: 0.25, // least seconds the move is under way before the miss
   pass: 0.92, // yards between them as the beaten man goes by
   passArm: 0.82, // and on a stiff arm or a spin
@@ -1622,9 +1624,21 @@ export function slideBy(state, d, c, dt) {
   return true;
 }
 
+// Whether a man is one the carrier makes no move on: a rusher the line
+// still holds on a shovel, who can't tackle him. Other holds let go before
+// he comes near.
+export function noEscape(state, c, d) {
+  if (T.heldEsc) return false;
+  const rs = d.rush;
+  if (!rs || rs.keepTo === undefined || rs.phase !== "engaged" || state.t >= rs.keepTo) return false;
+  const F = state.rpoRun && state.rpoRun.front;
+  return !!F && F.lane != null && trafficOn(state, c);
+}
+
 // On a shovel each held pair makes way for the carrier to one side, chosen
 // once (aside() in line-engine.js). When he is going to cross beyond it on
 // that side, it turns back the other way and doesn't slide along with him.
+// It goes back only so far, so it doesn't slide along that way either.
 function turnBack(state, c) {
   const P = state.rpoRun;
   const F = P && P.front;
@@ -1641,8 +1655,18 @@ function turnBack(state, c) {
     if ((d.x - x2) * f.way < -T.overrun && (b.x - x1) * f.way < 0) {
       f.way = -f.way;
       f.turned = true;
+      f.backFrom = d.x;
     }
   }
+}
+
+// The most pace across a pair that turned back may take now.
+export function backPace(f, d, most) {
+  if (f.backFrom === undefined || T.backMost < 0) return most;
+  const gone = (d.x - f.backFrom) * f.way;
+  // Still carrying on the old way as it pulls up.
+  if (gone < 0) f.backFrom = d.x;
+  return clamp((T.backMost - Math.max(0, gone)) * 5, 0, most);
 }
 
 // ------------------------------------------------------------ each step
