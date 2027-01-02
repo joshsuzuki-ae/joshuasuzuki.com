@@ -3,6 +3,7 @@
 // itself.
 import { blockAt, replayed, meshOf, tackleAt, measured } from "../../../sim-read.js";
 import { hash } from "../../math.js";
+import { drawnAt } from "../../drive/sway.js";
 import { screenRep, firesOut } from "../../cover/read.js";
 import { hypot2 } from "../../../../../js/gameday/hypot.js";
 import { freedState, showShed } from "../../../../../js/gameday/motion.js";
@@ -331,7 +332,8 @@ export function createReader(spec) {
         if (!r || r.kind !== "double" || r.on !== b.id || r.by === a.id || s.t < r.t0 || (r.t1 != null && s.t > r.t1)) continue;
         const h = s.byId[r.by];
         if (!h || !Number.isFinite(h.x)) return null;
-        mate[0] = h.x / scale; mate[1] = h.y / scale;
+        const q = drawnAt(s, h);
+        mate[0] = q.x / scale; mate[1] = q.y / scale;
         return mate;
       }
       return null;
@@ -363,12 +365,13 @@ export function createReader(spec) {
         if (!p || Math.abs(p.x - X) > far || Math.abs(p.y - Y) > far || p === a || p === s.qb || p.down > 0 || p.block || p.screenBlock) continue;
         if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
         const o = pool[passers.length] || (pool[passers.length] = {});
-        o.id = p.id; o.x = p.x / scale; o.y = p.y / scale; o.vx = (p.vx || 0) / scale; o.vy = (p.vy || 0) / scale; o.girth = girthOf(p);
+        const q = drawnAt(s, p);
+        o.id = p.id; o.x = q.x / scale; o.y = q.y / scale; o.vx = (q.vx || 0) / scale; o.vy = (q.vy || 0) / scale; o.girth = girthOf(p);
         o.track = null;
         if (foreseen(s, p)) {
           const T = trackOf(s, p), u = (s.t - T.t) / AHEAD.h, K = o.own || (o.own = new Float64Array(2 * (AHEAD.n + 1)));
           K[0] = o.x; K[1] = o.y;
-          for (let j = 2; j < K.length; j++) K[j] = (T.at[j] + (T.at[j + 2] - T.at[j]) * u) / scale;
+          for (let j = 2; j < K.length; j++) K[j] = (T.at[j] + (T.at[j + 2] - T.at[j]) * u + (j & 1 ? q.y - p.y : q.x - p.x)) / scale;
           o.track = K;
         }
         passers.push(o);

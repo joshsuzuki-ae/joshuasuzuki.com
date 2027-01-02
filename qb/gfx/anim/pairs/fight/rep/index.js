@@ -20,6 +20,9 @@ import { createStage } from "./pass-stage.js";
 import { spacing } from "./pass-shell.js";
 import { createGrip, strike, placeGrip, mateShort } from "./pass-grip.js";
 import { CH, createBeats } from "./pass-beats.js";
+import { EXCHANGES } from "./pass-beats.js";
+import { driveBeats } from "../../drive/pass-b.js";
+import { driveWay } from "../../drive/space.js";
 
 const DT = 1 / 60, UP = [0, 0, 1], PI = Math.PI;
 // Tuning: lean in radians, hip height in rest units, `gap` the room left
@@ -218,7 +221,7 @@ export function rep(spec) {
       h.due = at; h.until = at + 0.18 + 0.2 + R() * 0.12;
     }
   }
-  const beats = createBeats(R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
+  const beats = driveBeats(spec, () => side, CH, EXCHANGES, createBeats, R, rush.name, hitAt + (stage.brief ? 0.1 : 0.16) + R() * 0.06, onBeat, spec.others, (stage.brief ? 0.75 : 1) * tempo);
   const oddsNow = () => {
     const o = clamp(read.odds(due) * 2 - 1, -1, 1);
     return Number.isFinite(due) ? Math.max(o, clamp(1 - (due - 0.5) / 1.2, -1, 1)) : o;
@@ -343,7 +346,7 @@ export function rep(spec) {
     // thrown up and sideways.
     const u = t - hitAt; S.hard = 1;
     if (u < 0.7) {
-      const press = pulse(u, 0.07, 0.12), kick = pulse(u - 0.06, 0.08, 0.16), snap = pulse(u - 0.06, 0.07, 0.16);
+      const press = pulse(u, 0.07, 0.12) * (beats.jolt ?? 1), kick = pulse(u - 0.06, 0.08, 0.16) * (beats.jolt ?? 1), snap = pulse(u - 0.06, 0.07, 0.16) * (beats.jolt ?? 1);
       S.hard = 1 + 0.55 * (1 - ramp(t, 0.25, 0.4));
       S.open += 0.03 * (1 - smooth(u / 0.1)) - 0.1 * press - 0.06 * kick;
       S.a.rise += 0.18 * kick - 0.1 * press; S.a.pitch += 0.2 * (1 - smooth(u / 0.12)) - 0.24 * kick; S.a.roll -= 0.48 * sg * kick; S.a.turn -= 0.25 * sg * kick; S.a.nod += 0.5 * snap;
@@ -806,7 +809,7 @@ export function rep(spec) {
 
   // Off the path of men running past. `back0`, `back1` undo the turn made
   // for them, so that it is not taken for ground the rusher has lost.
-  const berth = createWay(size), trunks = new Float64Array(8), going = new Float64Array(4), spots = [0, 0, 0, 0, read.girth(0), read.girth(1)];
+  const berth = driveWay(spec, createWay, size), trunks = new Float64Array(8), going = new Float64Array(4), spots = [0, 0, 0, 0, read.girth(0), read.girth(1)];
   let mid0 = 0, mid1 = 0, back0 = 0, back1 = 0;
   function makeWay(around, A, B) {
     if (!spec.around || !spec.sim || !MA.was) return;

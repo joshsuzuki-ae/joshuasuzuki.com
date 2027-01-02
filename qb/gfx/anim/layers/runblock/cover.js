@@ -6,7 +6,7 @@ import { calledScreen, leads, releaseOf, spared, firesOut } from "../../pairs/co
 
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
 const sat = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
-const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0);
+const vxOf = (it) => (it.v ? it.v[0] : it.p.vx || 0) + (it.swayV ? it.swayV[0] : 0), vyOf = (it) => (it.v ? it.v[1] : it.p.vy || 0) + (it.swayV ? it.swayV[1] : 0);
 
 export const CHIP = { on: 1.35, off: 1.85, look: 0.2, most: 0.7 };
 // How near they will be in a moment, looking no further than `most`.
