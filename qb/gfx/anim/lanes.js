@@ -14,6 +14,7 @@ import { snapDuration, SNAP_TIME } from "../../js/gameday/ball.js";
 import { spareSide } from "../../js/gameday/laid-lane.js";
 import { clamp, smooth, wrap, damp } from "./locomotion/math.js";
 import { withTurnRoom, laidSide, leftFake } from "../camera/turn-room.js";
+import { withMeshRoom } from "./mesh/room.js";
 
 // Yards between the camera and his middle as he passes, and the furthest
 // he is moved.
@@ -136,7 +137,8 @@ function holdTo(list, it, nx, vx, vy, k, late) {
 // One for each picture. update() moves backs in `list` before they are
 // spaced and posed; get(id) is how far one was moved.
 // On a fake he turns his head for, backs keep a little further off (turn-room.js).
-export const createLanes = () => withTurnRoom(plainLanes(), (s) => snapDuration(s) <= SNAP_TIME.center);
+// Handoffs, options and screens out of the gun get room of their own (mesh/room.js).
+export const createLanes = () => withMeshRoom(withTurnRoom(plainLanes(), (s) => snapDuration(s) <= SNAP_TIME.center));
 function plainLanes() {
   const lanes = new Map(), off = [0, 0];
   let of = null, fresh = true, tick = 0;

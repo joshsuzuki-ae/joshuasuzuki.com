@@ -8,6 +8,7 @@ import { P, Q, at, toWorld, toLocal, dirWorld } from "./skeleton.js";
 import { mix, mul, mad, qv, UP } from "./vec.js";
 import { createTackleRoom } from "../camera/tackle-room.js";
 import { createFreeClear } from "./free-clear.js";
+import { createBystanders } from "./mesh/bystanders.js";
 
 const NEAR = 4; // yards; the guard looks at no one further off
 const SEATED = 0.2; // as world.js carries a camera seated in the eyes
@@ -33,13 +34,15 @@ export function createSeat() {
 }
 
 export function createDrawnGuard() {
-  const guard = createEyeGuard(), room = createTackleRoom(), moved = new Set(), aside = createFreeClear();
+  const guard = createEyeGuard(), room = createTackleRoom(), moved = new Set(), aside = createFreeClear(), by = createBystanders();
   // `me`: the id of the player seen from inside. `now`: seconds of play.
   // `view`, `lens`: given, defenders keep more room on a scramble.
   return function keepOut(men, me, now, eye, cut, view = null, lens = null) {
-    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); room.begin(null, me, null, cut); aside(men, me, null, cut, view); return; }
+    if (me === null || me === undefined || !eye) { moved.clear(); guard.clear([], undefined, now, null); room.begin(null, me, null, cut); aside(men, me, null, cut, view); by(men, me, null, cut, view); return; }
     const wide = room.begin(view, me, eye, cut);
-    const given = view && view.state && view.state.free ? aside(men, me, eye, cut, view) : aside(men, me, null, cut, view);
+    let given = view && view.state && view.state.free ? aside(men, me, eye, cut, view) : aside(men, me, null, cut, view);
+    const kept = by(men, me, eye, cut, view, lens);
+    if (kept) given = given ? new Map([...kept, ...given]) : kept;
     const list = [{ p: { id: me } }];
     for (const m of men) {
       if (m.id === me) continue;

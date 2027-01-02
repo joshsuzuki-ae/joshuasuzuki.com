@@ -39,6 +39,7 @@ import { nextGate, creditsWith, nextLevel, createNextPacer, createSplitGovernor,
 import { createShakeSetting } from "./camera/shake-setting.js";
 import { createStill } from "./camera/shake-still.js";
 import { laneOn, laneKeeps, laneHides } from "./camera/head-turn-lane.js";
+import { hidesNearLens } from "./camera/mesh-keep.js";
 import { createTurnSetting, turnAsked } from "./camera/head-turn-setting.js";
 import { createTurnTags } from "./camera/head-turn-tags.js";
 import { createView, updateView, ballAhead, cameraOf, stopShake, headTurn, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, pickVisibleTarget, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, sideOfEdge, edgeColumn, placeChips, tappedMan, createMouseLook, anchorMouseLook, openingYaw, escapeYaw, uprightness, playFootprint, carrierBlocked, frontalRush, flightScale } from "./view.js";
@@ -4507,7 +4508,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       }
     }
   }
-  if (helmet && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && (!!app.postPlay || incompletionTailActive(s)) && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
+  if (helmet && hidesNearLens(picture, replay, filmed) && (s.phase === "air" || s.phase === "yac" || (s.phase === "dead" && (!!app.postPlay || incompletionTailActive(s)) && !isSack(s) && !(s.result && s.result.kind === "scramble")))) {
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && laneHides(nearLensMem, p, cam)) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
