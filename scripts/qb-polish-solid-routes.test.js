@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnap, command, step, predictRoute, readyToSnap } from "../qb/js/sim/engine.js";
-import { GIVE, settleSlide } from "../qb/js/sim/route-run.js";
+import { GIVE, settleSlide, runStep, relayRoute } from "../qb/js/sim/route-run.js";
 import { ORDER, firstOf } from "../qb/js/sim/route-order.js";
 import { ROUTES_RULE } from "../qb/js/sim/solid-routes.js";
 import { FREE, drillSpot } from "../qb/js/sim/route-free.js";
@@ -116,6 +116,30 @@ test("prediction and planned breaks follow a knocked receiver, also on a copy", 
     until(s, plan + 0.4);
     assert.ok(b.made && Math.abs(b.t - plan) < 0.15, `${key}: broke at ${b.t}, planned ${plan}`);
   }
+});
+
+test("running a shallow copy of a route leaves the live offset alone", () => {
+  const { s, r } = solo("dig");
+  until(s, r.breaks[0].t - 1.2);
+  shove(r, 3, 0.5);
+  until(s, s.t + 0.05);
+  const run = r.route.run;
+  const live = run.give;
+  assert.ok(live);
+  const kept = JSON.stringify(live);
+  const copy = () => ({ x: r.x, y: r.y, vx: r.vx, vy: r.vy, attrs: r.attrs, fatigue: r.fatigue, held: 1, faceTarget: null, startAt: r.startAt, route: { pts: r.route.pts, idx: r.route.idx, run: { ...run } } });
+  const g = copy();
+  for (let i = 1; i <= 90; i++) {
+    runStep(g, s.t + i / 60, 1 / 60);
+    g.x += g.vx / 60;
+    g.y += g.vy / 60;
+  }
+  assert.ok(g.route.run.k > run.k, "the copy ran through his break"+JSON.stringify([run.k,g.route.run.k,run.legs,r.breaks,r.x,r.y,g.x,g.y,s.t]));
+  relayRoute({ ...copy(), breaks: [] });
+  assert.equal(run.give, live);
+  assert.equal(JSON.stringify(live), kept);
+  until(s, s.t + 1.5);
+  assert.ok(gap(g, r) < 0.3, `the copy ran ${gap(g, r)} yd from him`);
 });
 
 test("run into a body he didn't see, he steps round it", () => {

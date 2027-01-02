@@ -101,7 +101,8 @@ export const RUN = {
 // than `most`. A knock of `hard` yd/s shakes him fully: his pace drops by
 // `slow` and his drive by `soft` for `shake` seconds. Held up against a
 // body for `stuck` seconds he steps round by `slip` yards, or takes the cut
-// or the stop where he is when within `near` yards.
+// or the stop where he is when within `near` yards. The offset is replaced
+// whole, so a shallow copy of `run` can be run ahead without touching it.
 export const GIVE = {
   on: true,
   feel: 0.04, // yd/s of change he notices in one step
@@ -949,7 +950,7 @@ export function relayRoute(r) {
   const moved = along > 0.5;
   const next = layout(r, r.route, run, moved ? r.x : L.ax, moved ? r.y : L.ay, L.f ?? L.i, moved ? 0 : L.used);
   if (run.around) run.around = rebase(run.around, L.d0 + (moved ? along : 0), next[0].d0, moved);
-  if (run.give && moved) run.give.x = run.give.y = run.give.own = 0;
+  if (run.give && moved) run.give = { ...run.give, x: 0, y: 0, own: 0 };
   if (run.k > 0) {
     next[0].drive = L.drive;
     next[0].lat = Math.max(next[0].lat, L.lat);
@@ -1082,6 +1083,13 @@ function go(p, ux, uy, v, cruise, dt, drive, dec, lat, feet = 0) {
 // One step along the route at time t. Returns "wait", "run", "end" (at his
 // stop) or "sit" (at his window against zone).
 export function runStep(r, t, dt) {
+  const run = r.route.run;
+  if (run.give) run.give = { ...run.give };
+  return stepOn(r, t, dt);
+}
+
+// The same for a run whose offset is its own.
+function stepOn(r, t, dt) {
   const route = r.route;
   const run = route.run;
   const a = r.attrs;
@@ -1402,7 +1410,7 @@ function pushed(r, run, t) {
 // Before his step at t: takes in whatever moved him since the last one.
 export function feelPush(r, t, dt) {
   const run = r.route.run;
-  const G0 = run.give;
+  const G0 = run.give ? (run.give = { ...run.give }) : null;
   const how = pushed(r, run, t - dt);
   if (G0 && G0.due && (t - G0.planned > GIVE.again || (!how && t - G0.hit > GIVE.replan)) && run.cut == null && r.status === "route" && !run.chase) replan(r, run, G0, t - dt);
   if (!how) return;
@@ -1642,7 +1650,7 @@ function extend(c, n) {
       brake(g, H);
     } else {
       g.held = c.n * H < c.heldFor ? c.held : 1;
-      const res = runStep(g, c.t + (c.n + 1) * H, H);
+      const res = stepOn(g, c.t + (c.n + 1) * H, H);
       if (res !== "run" && res !== "wait") {
         c.over = true;
         brake(g, H);
@@ -1840,7 +1848,7 @@ function schedule(r, t0) {
     };
     while (t < 6.6 && left) {
       t += h;
-      const res = runStep(g, t, h);
+      const res = stepOn(g, t, h);
       const over = res !== "run" && res !== "wait";
       const v = speedOf(g);
       if (v >= peak - 0.02) {
@@ -1929,7 +1937,7 @@ function upTime(r) {
   let t = run.now;
   while (t < 6) {
     t += h;
-    const res = runStep(g, t, h);
+    const res = stepOn(g, t, h);
     g.x += g.vx * h;
     g.y += g.vy * h;
     if (res !== "run" && res !== "wait") break;
@@ -2019,7 +2027,7 @@ export function runTrack(r, t0, n, around = r.route.run.around, startAt = r.star
   let over = false;
   for (let i = 1; i <= n * 3; i++) {
     if (!over) {
-      const res = runStep(g, t0 + i * h, h);
+      const res = stepOn(g, t0 + i * h, h);
       over = res !== "run" && res !== "wait";
     }
     if (over) brake(g, h);
@@ -2180,7 +2188,7 @@ function dryRun(r) {
   }
   for (let n = n0 + 1; n <= 90; n++) {
     if (!over) {
-      const res = runStep(g, n * h, h);
+      const res = stepOn(g, n * h, h);
       over = res !== "run" && res !== "wait";
     }
     if (over) brake(g, h);
@@ -2299,7 +2307,7 @@ const KIT = {
     let end = -1;
     for (let k = n0 + 1; at.length < (n + 1) * 3; k++) {
       if (end < 0) {
-        const res = runStep(g, t0 + k * h, h);
+        const res = stepOn(g, t0 + k * h, h);
         if (res !== "run" && res !== "wait") end = Math.ceil(k / 2);
       }
       if (end >= 0) brake(g, h);
