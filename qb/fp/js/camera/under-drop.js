@@ -1,20 +1,23 @@
 // The view through an under-center drop. Before the snap it stands a step
 // behind him (UC_BACK in view.js). On a straight drop it sets off backward
-// with the snap, a little ahead of his feet, and gives that step back over
-// the drop, so the center recedes instead of growing in the picture. The
-// lens narrows over the same stretch. No DOM or WebGL here.
+// with the snap and gives that step back within the first second, so the
+// center recedes instead of growing in the picture. The lens narrows over
+// the whole drop. A throw asked for sooner brings his body back at once,
+// for the windup. No DOM or WebGL here.
 import { freeOn } from "../../../js/sim/free-scramble.js";
 import { heldBack, letGo } from "./free-scramble.js";
 import { clamp, smooth } from "./track.js";
 
 // lead: yards it gains on him over `push` seconds from the snap.
-// from, to: shares of the drop between which the gap closes.
+// from, to: seconds between which the gap closes.
 // lens, over: seconds after the snap the lens starts to narrow, and the
 // share of the drop it is done by.
+// hurry: yards a second the gap closes faster once a throw is asked for.
+// near: the gap within which his body, and so the windup, can be shown.
 // late: share of a faked drop after which the view may come forward with him.
 // close: seconds over which what is left at the top of the drop closes.
 // join: seconds over which the view settles from his body onto his eyes.
-export const DROP = Object.freeze({ lead: 0.3, push: 0.55, from: 0.2, to: 0.78, lens: 0.15, over: 0.8, late: 0.7, close: 0.45, join: 0.5, most: 1.6 });
+export const DROP = Object.freeze({ lead: 0.3, push: 0.45, from: 0.3, to: 1.0, lens: 0.45, over: 1, hurry: 3, near: 0.4, late: 0.7, close: 0.45, join: 0.5, most: 1.6 });
 
 const drops = new WeakMap();
 
@@ -25,11 +28,12 @@ export function straightDrop(s) {
   return !s.noPass && !s.mesh && !s.playAction && !s.bootSide;
 }
 
-// Yards the view rides behind him `t` seconds into a drop of `T`, having
-// stood `gap` behind him at the snap.
-export function dropGap(gap, t, T) {
+// Yards the view rides behind him `t` seconds into the drop, having stood
+// `gap` behind him at the snap.
+export function dropGap(gap, t) {
   const k = clamp(gap / 0.95, 0, 1);
-  return (gap + DROP.lead * k * smooth(t / DROP.push)) * (1 - smooth((t / T - DROP.from) / (DROP.to - DROP.from)));
+  const x = clamp((t - DROP.from) / (DROP.to - DROP.from), 0, 1);
+  return (gap + DROP.lead * k * smooth(t / DROP.push)) * (1 - 0.6 * x - 0.4 * smooth(x));
 }
 
 // How much of the pre-snap lens is kept, 1 to 0.
@@ -49,7 +53,7 @@ function begin(view, s, ctx, back) {
   const from = s.qbStart ? s.qbStart.y : s.qb.y;
   const gap = clamp(from - (s.los - back), 0, DROP.most);
   const fresh = s.t < 0.25 && !view.snapped;
-  const d = { of: s.offense || s, own: fresh && gap > 0.3 && straightDrop(s) && !taped(s, ctx), gap, T: (s.drop && s.drop.setTime) || 2, t: 0, left: 0, y: s.los - back, low: s.los - back, done: false, out: false, at: -1, rest: 0, join: -1, off: NaN, mine: false, paged: false };
+  const d = { of: s.offense || s, own: fresh && gap > 0.3 && straightDrop(s) && !taped(s, ctx), gap, T: (s.drop && s.drop.setTime) || 2, t: 0, left: 0, y: s.los - back, low: s.los - back, done: false, out: false, at: -1, rest: 0, join: -1, off: NaN, mine: false, paged: false, hurried: false, cut: 0, was: 0, keep: 0 };
   drops.set(view, d);
   return d;
 }
@@ -80,14 +84,28 @@ export function dropBack(view, s, ctx, out, back) {
       return letGo(view, s, ctx, out);
     }
     const body = s.qb.y + (s.qb.vy || 0) * (t - s.t);
+    const dt = clamp(t - d.was, 0, 0.1);
     d.t = s.t;
+    d.was = t;
     if (d.done) return join(d, out, body, t);
-    const gap = dropGap(d.gap, t, d.T);
+    if (s.throwQueue || ctx.holding || ctx.asked === "away") d.hurried = true;
+    let gap = dropGap(d.gap, t);
+    if (d.hurried) {
+      // Never lunging far forward for it.
+      d.cut += DROP.hurry * dt;
+      gap = Math.max(0, Math.min(gap, Math.max(gap - d.cut, body - (d.y + 2.5 * dt))));
+      d.cut = dropGap(d.gap, t) - gap;
+      d.y = body - gap;
+      out.y = d.y;
+      heldBack(view, s, out.y, was);
+      if (gap <= DROP.near) { d.done = true; d.join = t; d.keep = gap; }
+      return out;
+    }
     d.y = Math.min(d.y, body - gap);
     out.y = d.y;
     heldBack(view, s, out.y, was);
     // Past this the page shows his body.
-    if (gap < 0.04 && t > d.T * DROP.from) { d.done = true; d.join = t; }
+    if (gap < 0.04 && t > DROP.from) { d.done = true; d.join = t; }
     return out;
   }
   if (d.own) {
@@ -124,11 +142,12 @@ function join(d, out, body, t) {
   if (d.join < 0) return out;
   if (Number.isNaN(d.off)) {
     // The world has yet to say where his eyes are.
-    if (d.paged && !d.mine && t - d.join < 0.1) { out.y = d.y = Math.min(d.y, body); return out; }
-    d.off = clamp(out.y - body, -0.6, 0.6);
+    if (d.paged && !d.mine && t - d.join < 0.1) { out.y = d.y = d.hurried ? body - d.keep : Math.min(d.y, body); return out; }
+    d.off = clamp(out.y - (body - d.keep), -0.9, 0.9);
     d.join = t;
   }
-  const k = (t - d.join) / DROP.join;
+  // Shown early for a throw, it closes straight onto his eyes.
+  const k = (t - d.join) / (d.hurried ? DROP.close : DROP.join);
   if (k >= 1) { d.join = -1; return out; }
   out.y -= d.off * (1 - smooth(k));
   d.y = out.y;

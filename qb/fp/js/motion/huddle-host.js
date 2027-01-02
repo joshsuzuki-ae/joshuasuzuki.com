@@ -1,9 +1,9 @@
 // Draws the offense through the huddle and its break (huddle-break.js).
 // The simulation keeps the real alignment; only the picture moves.
-import { createBreak, breakClock, stepBreak } from "./huddle-break.js";
+import { HUDDLE_BREAK_ON, plainSpot, plainPlace, createBreak, breakClock, stepBreak } from "./huddle-break.js";
 
 // `before`: the element the dip goes under.
-export function createHuddleWalk({ app, view, before }) {
+export function createHuddleWalk({ app, view, before, led = HUDDLE_BREAK_ON }) {
   const saved = [];
   let B = null, of = null, on = null, dip = null, shown = 0;
 
@@ -25,8 +25,17 @@ export function createHuddleWalk({ app, view, before }) {
   return {
     // What the renderer is told while they are placed.
     get now() { return on; },
-    place(s) {
+    place(s, k) {
       const flow = app.flow;
+      if (!led) {
+        saved.length = 0;
+        const jog = flow.plan.jog || 1;
+        s.offense.forEach((p, i) => {
+          saved.push(p.x, p.y, p.facing, p.vx, p.vy);
+          plainPlace(p, i, k, jog, plainSpot(s, p));
+        });
+        return;
+      }
       if (!B || B.of !== s.offense || of !== flow) { B = createBreak(s, flow.plan.jog || 1, view.mode === "helmet"); of = flow; }
       const t = breakClock(flow, B);
       if (stepBreak(B, t)) {

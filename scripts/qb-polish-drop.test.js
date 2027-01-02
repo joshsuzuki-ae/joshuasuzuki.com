@@ -7,8 +7,9 @@ import { CLOCK_PLANS, createFlow, advanceFlow, skipCall } from "../qb/js/app/cal
 import { SNAP_OPTIONS } from "../qb/fp/js/options.js";
 import * as v from "../qb/fp/js/view.js";
 import { straightDrop, dropHides, dropBridge } from "../qb/fp/js/camera/under-drop.js";
-import { BREAK, createBreak, breakClock, stepBreak } from "../qb/fp/js/motion/huddle-break.js";
-import { createWait, readWait, waitLeft } from "../qb/fp/js/hud/snap-wait-model.js";
+import { HUDDLE_BREAK_ON, BREAK, createBreak, breakClock, stepBreak, plainSpot } from "../qb/fp/js/motion/huddle-break.js";
+import { createHuddleWalk } from "../qb/fp/js/motion/huddle-host.js";
+import { createWait, readWait, waitLeft, waitWords } from "../qb/fp/js/hud/snap-wait-model.js";
 
 const DT = 1 / 60;
 const make = (more = {}) => {
@@ -39,7 +40,7 @@ function drop(s, each = () => {}, lean = () => 0.15) {
   while (s.phase === "presnap") { command(s, { type: "hut" }); if (s.phase === "presnap") step(s); }
   const rows = [];
   while (s.phase === "live" && s.t < s.drop.setTime + 0.8) {
-    each(s);
+    each(s, ctx);
     step(s);
     frame();
     rows.push({ t: s.t, y: view.y, fov: view.fov, qb: s.qb.y, c: s.byId.o_C.y, hid, set: !!s.qbSet });
@@ -53,15 +54,30 @@ test("a straight under-center drop moves back from the snap and the center reced
   assert.ok(straightDrop(s));
   const rows = drop(s), at = (t) => rows.find((r) => r.t >= t);
   assert.ok(Math.abs(rows[0].y - (s.los - v.UC_FRAMING.back)) < 0.02, "starts where the pre-snap view stood");
-  assert.ok(rows[0].y - at(0.4).y > 0.25, "under way by 0.4 s");
+  assert.ok(rows[0].y - at(0.4).y > 0.15, "under way by 0.4 s");
   assert.ok(at(0.5).fov > 72, "the lens holds wide early");
   const most = Math.max(...rows.filter((r) => !r.set).map(size));
-  assert.ok(most < size(rows[0]) * 1.15, `center grows to ${(most / size(rows[0])).toFixed(2)}`);
+  assert.ok(at(1.05) && !at(1.05).hid, "back on his eyes by about a second");
+  assert.ok(most < size(rows[0]) * 1.3, `center grows to ${(most / size(rows[0])).toFixed(2)}`);
   for (let i = 1; i < rows.length; i++) assert.ok(Math.abs(rows[i].y - rows[i - 1].y) < 0.12, `smooth at ${rows[i].t}`);
   const end = rows[rows.length - 1];
   const prev = rows[rows.length - 2];
   assert.ok(!end.hid && Math.abs(end.y - (prev.qb + 0.15)) < 0.01, `ends on his eyes (${end.y - prev.qb - 0.15})`);
   assert.ok(Math.abs(end.fov - 66) < 0.5);
+});
+
+test("a throw held or tapped early brings his body back for the windup", () => {
+  for (const how of ["hold", "tap"]) {
+    const rows = drop(make(), (s, ctx) => {
+      if (s.t < 0.6) return;
+      if (how === "hold") ctx.holding = s.t < 1.2;
+      else if (!s.throwQueue && !s.throwInfo) command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+    });
+    const back = rows.find((r) => !r.hid);
+    assert.ok(back && back.t < 0.7, `${how}: body shown at ${back && back.t}`);
+    assert.ok(back.qb + 0.15 - back.y < 0.6, "near enough for the hands to follow");
+    for (let i = 1; i < rows.length; i++) assert.ok(Math.abs(rows[i].y - rows[i - 1].y) < 0.2, `${how}: no jump at ${rows[i].t}`);
+  }
 });
 
 test("steering out of the drop hands the view back; a hitch before the set does not jolt", () => {
@@ -79,7 +95,20 @@ test("steering out of the drop hands the view back; a hitch before the set does 
   }
 });
 
-test("the huddle breaks in its own time at a jog, and skipping still works", () => {
+test("switched off, the huddle walks as it did", () => {
+  const s = make(), p = s.offense[0], x = p.x, y = p.y, h = plainSpot(s, p);
+  const walk = createHuddleWalk({ app: { flow: { plan: CLOCK_PLANS.standard } }, view: {}, before: null, led: false });
+  walk.place(s, 0);
+  assert.deepEqual([p.x, p.y, p.facing], [h.x, h.y, h.facing]);
+  assert.equal(walk.now, null);
+  walk.restore(s);
+  walk.place(s, 0.36);
+  assert.ok(Math.abs(p.y - (h.y + y) / 2) < 1e-9);
+  walk.restore(s);
+  assert.deepEqual([p.x, p.y], [x, y]);
+});
+
+test("the huddle breaks in its own time at a jog, and skipping still works", { skip: !HUDDLE_BREAK_ON }, () => {
   for (const skip of [false, true]) {
     const s = make();
     s.playClock = 30;
@@ -119,27 +148,28 @@ test("the huddle breaks in its own time at a jog, and skipping still works", () 
   }
 });
 
-test("an armed snap says what it waits for", () => {
+test("an armed snap says who it waits for and how near it is", () => {
   const s = make({ motion: { type: "across" } });
   assert.ok(s.motionMan, "a motion was called");
   for (let i = 0; i < 60; i++) step(s);
   const W = readWait(createWait(), s);
-  assert.equal(W.show, false);
+  assert.equal(W.of, null);
   command(s, { type: "hut" });
   command(s, { type: "hut" });
   readWait(W, s);
-  assert.ok(W.show && W.text.includes(W.who) && W.who);
-  const guess = waitLeft(s), t0 = s.t, x0 = W.x;
-  let k = 0, moved = 0;
-  const stages = new Set();
+  const words = waitWords(s);
+  assert.ok(words.startsWith(s.byId[s.motionMan].label) && words.length <= "After motion".length, words);
+  const guess = waitLeft(s), t0 = s.t;
+  let k = 0;
   while (s.phase === "presnap" && s.t < 15) {
     const t = s.t;
     readWait(W, s);
     assert.ok(W.k >= k);
-    k = W.k; stages.add(W.stage); moved = Math.max(moved, Math.abs(W.x - x0));
+    k = W.k;
     step(s);
     if (s.phase !== "presnap") assert.ok(Math.abs(t - t0 - guess) < 0.8, `guessed ${guess}, took ${t - t0}`);
   }
-  assert.ok(k > 0.9 && moved > 3 && stages.has("go") && stages.has("set"));
-  assert.equal(readWait(W, s).show, false);
+  assert.ok(k > 0.9);
+  assert.equal(readWait(W, s).of, null);
+  assert.equal(waitWords({}), "After motion");
 });

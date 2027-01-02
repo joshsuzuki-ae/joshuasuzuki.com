@@ -4712,7 +4712,7 @@ const more = attachControls({
   isSituation, sitCtrl, situationHold, replayActive: postPlayAll22Active,
 });
 
-const snapWait = createSnapWait({ app, stage, marks: marksEl, layout: hudLayout, picture: () => picture, scale: () => hudScale, calm: () => reduceMotion.matches });
+const snapWait = createSnapWait({ app, actions });
 
 // Frame stamps' wobble is evened out before anything moves by them.
 const frameClock = createFrameClock();
@@ -4931,7 +4931,7 @@ function frame(now, paint = true) {
     }
     prevLineK = k;
     if (k === 1) firstHints(s);
-    if (k < 1) placeHuddle(s);
+    if (k < 1) placeHuddle(s, k);
     else huddleWalk.clear();
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = isReplaying ? replayViewState(s, activeTape, replayOverlay) : s;

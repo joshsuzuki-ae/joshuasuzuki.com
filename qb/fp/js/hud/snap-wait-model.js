@@ -2,7 +2,7 @@
 // runs is kept until it is over (callReady in js/sim/engine.js); these are
 // the engine's own timings, read only. No DOM here.
 
-export const WAIT = Object.freeze({ motionAt: 0.6, shiftAt: 0.3, shiftSet: 1.0, motionSet: 0.6, jet: 3, pace: Object.freeze({ across: 8.4, orbit: 8.6, return: 5, shift: 5.6, jet: 7.5 }), brake: 0.45, least: 0.5 });
+export const WAIT = Object.freeze({ motionAt: 0.6, shiftAt: 0.3, shiftSet: 1.0, motionSet: 0.6, jet: 3, pace: Object.freeze({ across: 8.4, orbit: 8.6, return: 5, shift: 5.6, jet: 7.5 }), brake: 0.45 });
 
 const paceOf = (type) => WAIT.pace[type] || WAIT.pace.across;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -46,45 +46,24 @@ export function waitLeft(s) {
   return Math.max(shiftLeft, d / paceOf(type) + (type === "jet" ? 0 : WAIT.brake) + hold);
 }
 
-export function createWait() {
-  return { of: null, from: 0, k: 0, stage: "", title: "", text: "", who: "", what: "", id: null, x: 0, y: 0, way: 0, lo: 0, hi: 0, a: 0, b: 0, known: false, show: false };
+// The line under "Snap armed": who it waits for. No longer than the
+// "After motion" it stands in for, so the button keeps its width.
+export function waitWords(s) {
+  const id = s && ((s.motion && s.motion.id) || s.motionMan);
+  const p = id && s.byId && s.byId[id];
+  const who = p ? String(p.label || p.pos || "").toUpperCase() : "";
+  if (!who || who.length > 2) return "After motion";
+  const type = (s.motion && s.motion.type) || s.motionType;
+  return type === "shift" ? `${who} shifting` : who.length > 1 ? `${who} motion` : `${who} in motion`;
 }
 
-// Fills `W` for this frame. `W.show` says whether there is a wait to tell of.
+export const createWait = () => ({ of: null, from: 0, k: 0 });
+
+// Fills `W.k`, 0 to 1, with how far through the wait this frame is.
 export function readWait(W, s) {
-  if (!armed(s)) { W.of = null; W.show = false; return W; }
-  const rem = waitLeft(s);
-  if (W.of !== s) {
-    W.of = s; W.from = s.t; W.k = 0; W.known = false;
-    // A wait too short to read goes unannounced.
-    W.show = rem >= WAIT.least;
-  }
+  if (!armed(s)) { W.of = null; W.k = 0; return W; }
+  if (W.of !== s) { W.of = s; W.from = s.t; W.k = 0; }
   const gone = s.t - W.from;
-  W.k = Math.max(W.k, clamp(gone / Math.max(0.05, gone + rem), 0, 0.98));
-  const m = s.motion, id = (m && m.id) || s.motionMan || null, p = id && s.byId[id];
-  const type = (m && m.type) || s.motionType || "across";
-  const what = type === "shift" ? "shift" : "motion";
-  W.id = p ? id : null;
-  W.who = p ? String(p.label || p.pos || "").toUpperCase() : "";
-  const stage = !p ? "set" : !m ? "soon" : !m.done && !m.settle ? "go" : s.t - (m.doneT ?? s.t) >= (type === "shift" ? WAIT.shiftSet : WAIT.motionSet) ? "adjust" : "set";
-  if (stage !== W.stage || gone === 0 || !W.title) {
-    W.stage = stage;
-    W.title = "Snap armed";
-    W.what = what;
-    W.text = stage === "soon" ? `${W.who} ${what} is about to start` : stage === "go" ? (type === "jet" ? `Snaps as ${W.who} crosses` : `Waiting on ${W.who} ${what}`) : stage === "adjust" ? "Snapping any moment" : p ? `${W.who} is getting set` : "Getting set";
-  }
-  if (!p) return W;
-  if (m && !W.known) {
-    W.known = true;
-    let lo = m.from.x, hi = m.from.x;
-    for (const w of m.path) { lo = Math.min(lo, w.x); hi = Math.max(hi, w.x); }
-    W.lo = Math.min(lo, s.ballX - 5) - 1.5; W.hi = Math.max(hi, s.ballX + 5) + 1.5;
-    W.a = lo; W.b = hi;
-  } else if (!W.known) {
-    W.lo = Math.min(p.x, s.ballX - 8) - 1.5; W.hi = Math.max(p.x, s.ballX + 8) + 1.5;
-    W.a = W.b = p.x;
-  }
-  W.x = p.x; W.y = p.y;
-  W.way = stage === "go" ? (Math.abs(p.vx || 0) > 0.5 ? Math.sign(p.vx) : m.dir || 0) : 0;
+  W.k = Math.max(W.k, clamp(gone / Math.max(0.05, gone + waitLeft(s)), 0, 0.98));
   return W;
 }

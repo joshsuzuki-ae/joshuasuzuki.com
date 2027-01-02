@@ -1,82 +1,19 @@
-/* An armed snap waiting on pre-snap motion (js/hud/snap-wait.js). */
-body.fp .fp-stage > .hud-snap-wait {
+/* The Snap armed button fills while it waits on pre-snap motion (js/hud/snap-wait.js). */
+body.fp .fp-stage .ps-btn.go.wait[data-fill] {
+  overflow: hidden;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--hud-accent) 34%, transparent) var(--sw, 0%), var(--hud-accent-soft) var(--sw, 0%));
+}
+body.fp .fp-stage .ps-btn.go.wait[data-fill]::after {
+  content: "";
   position: absolute;
   left: 0;
-  top: 0;
-  z-index: var(--hud-z-hud);
-  box-sizing: border-box;
-  width: min(340px, calc(100vw - 24px));
-  padding: 9px 14px 11px;
-  border: 1px solid color-mix(in srgb, var(--hud-accent) 55%, transparent);
-  border-radius: var(--hud-r);
-  background: var(--hud-panel);
-  box-shadow: var(--hud-shadow);
-  color: var(--hud-text);
-  font: 600 17px / 1.15 var(--hud-display);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
+  bottom: 0;
+  width: var(--sw, 0%);
+  height: 4px;
+  background: var(--hud-accent);
   pointer-events: none;
 }
-body.fp .fp-stage > .hud-snap-wait[hidden],
-.hud-snap-wait [hidden],
-.sw-tag[hidden] { display: none; }
-
-.sw-head { display: flex; align-items: baseline; justify-content: center; gap: 10px; }
-.sw-head b { color: var(--hud-accent); font-weight: 800; letter-spacing: var(--hud-track-wide); }
-.sw-head span { overflow: hidden; text-overflow: ellipsis; }
-
-.sw-track { position: relative; height: 26px; margin: 8px 12px 6px; }
-.sw-track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--hud-line-2); }
-.sw-track i { position: absolute; top: 50%; font-style: normal; }
-.sw-lane { height: 0; border-top: 2px dashed color-mix(in srgb, var(--hud-accent) 70%, transparent); transform: translateY(-50%); }
-.sw-line { height: 10px; transform: translateY(-50%); background: repeating-linear-gradient(90deg, var(--hud-text-2) 0 14%, transparent 14% 21.5%); opacity: 0.75; border-radius: 1px; }
-.sw-man {
-  display: grid;
-  place-items: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  transform: translate(-50%, -50%);
-  border-radius: 12px;
-  background: var(--hud-accent);
-  color: var(--hud-accent-ink);
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0;
-}
-.sw-man[data-way="left"]::after,
-.sw-man[data-way="right"]::after { position: absolute; top: 50%; transform: translateY(-52%); color: var(--hud-accent); font-size: 20px; }
-.sw-man[data-way="left"]::after { content: "‹‹"; right: calc(100% + 3px); }
-.sw-man[data-way="right"]::after { content: "››"; left: calc(100% + 3px); }
-
-.sw-bar { height: 4px; margin-top: 6px; border-radius: 2px; overflow: hidden; background: var(--hud-raised-2); }
-.sw-bar i { display: block; height: 100%; background: var(--hud-accent); transform-origin: left; transform: scaleX(0); }
-
-.sw-tag {
-  position: absolute;
-  left: 0;
-  top: 0;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--hud-r-sm);
-  background: var(--hud-accent);
-  box-shadow: var(--hud-shadow);
-  color: var(--hud-accent-ink);
-  font: 700 14px / 1.1 var(--hud-display);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  will-change: transform;
-}
-.sw-tag b { font-weight: 800; }
-
-@media (max-height: 520px), (max-width: 520px) {
-  body.fp .fp-stage > .hud-snap-wait { width: min(290px, calc(100vw - 24px)); padding: 6px 10px 8px; font-size: 14px; }
-  .sw-head { gap: 7px; }
-  .sw-track { height: 22px; margin: 5px 10px 4px; }
-  .sw-man { min-width: 20px; height: 20px; font-size: 12px; }
+body.fp .fp-stage .ps-btn.go.wait[data-fill] .ps-sub {
+  color: var(--hud-text);
+  opacity: 1;
 }

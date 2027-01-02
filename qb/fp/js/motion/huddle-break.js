@@ -6,6 +6,10 @@
 // the picture, and everyone is seen taking the last strides onto his spot.
 // Nothing here touches the flow or the play clock. No DOM or WebGL here.
 
+// Set false for the huddle and walk as they were before this file: every
+// man slides straight to his spot in the same second.
+export const HUDDLE_BREAK_ON = true;
+
 const DOWNFIELD = Math.PI / 2;
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 const smooth = (k) => { const c = clamp(k, 0, 1); return c * c * (3 - 2 * c); };
@@ -60,7 +64,37 @@ function layoutOf(s) {
   return at;
 }
 
+// The huddle and walk with HUDDLE_BREAK_ON false.
+export function plainSpot(s, p) {
+  const cx = s.ballX;
+  const cy = s.los - 8;
+  if (p.pos === "QB") return { x: cx, y: cy - 3.6, facing: DOWNFIELD };
+  const line = p.pos === "OL";
+  const row = s.offense.filter((q) => (q.pos === "OL") === line && q.pos !== "QB");
+  const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : 1.1);
+  const y = line ? cy + 0.5 - Math.abs(x) * 0.22 : cy + 1.7 - Math.abs(x) * 0.2;
+  return { x: cx + x, y, facing: -DOWNFIELD };
+}
+
+export function plainPlace(p, i, k, jog, hs) {
+  const delay = p.pos === "OL" ? 0 : p.pos === "QB" ? 0.28 : 0.08 + (i % 5) * 0.04;
+  const kk = Math.max(0, Math.min(1, (k - delay) / (1 - 0.28)));
+  const e = kk * kk * (3 - 2 * kk);
+  const dx = p.x - hs.x;
+  const dy = p.y - hs.y;
+  p.x = hs.x + dx * e;
+  p.y = hs.y + dy * e;
+  const moving = kk > 0 && kk < 1;
+  const speed = moving ? (Math.hypot(dx, dy) / (jog * 0.72)) * 1.5 * (6 * kk * (1 - kk)) : 0;
+  const ang = Math.atan2(dy, dx);
+  p.vx = Math.cos(ang) * speed;
+  p.vy = Math.sin(ang) * speed;
+  if (moving) p.facing = ang;
+  else if (kk <= 0) p.facing = hs.facing;
+}
+
 export function huddleSpot(s, p) {
+  if (!HUDDLE_BREAK_ON) return plainSpot(s, p);
   const at = layoutOf(s).get(p.id);
   return at ? { x: at.x, y: at.y, facing: at.facing } : { x: p.x, y: p.y, facing: p.facing };
 }
