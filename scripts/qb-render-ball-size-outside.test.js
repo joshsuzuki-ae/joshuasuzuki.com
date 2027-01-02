@@ -138,7 +138,7 @@ test("shovels and very short throws stay near true size from any camera", () => 
     const S = rig({ cam, route: "shovel" }).ready(), F = S.fly(0.4, [28, 30]);
     assert.ok(M.motion.isFlip(S.s));
     near(peak(F), M.Z.heldLength(), "shovel");
-    const T = rig({ cam }).ready(), H = T.fly(0.35, [29, 30]);
+    const T = rig({ cam }).ready(), H = T.fly(0.3, [28, 28.5]);
     near(peak(H), M.Z.heldLength(), "short throw");
   }
 });
@@ -172,7 +172,7 @@ test("thrown from the eyes the ball grows slowly as it recedes and is full size 
 
 test("from the eyes a shovel or short throw goes straight to the catcher's size", () => {
   for (const eyesBall of EYES) for (const [route, T] of [["shovel", 0.3], ["slant", 0.4]]) {
-    const R = rig({ eyes: true, eyesBall, route }).ready(), F = R.fly(T, [28, 30]);
+    const R = rig({ eyes: true, eyesBall, route }).ready(), F = R.fly(T, route === "shovel" ? [28, 30] : [28, 29]);
     const out = F.filter((q) => q.stage === "fly");
     near(out[out.length - 1].size, M.Z.heldLength(), `${route} arrives at the catcher's size`, 0.006);
     for (let i = 1; i < out.length; i++) assert.ok(out[i].size / out[i].away <= out[i - 1].size / out[i - 1].away, `${route} never swells on screen`);
@@ -181,6 +181,42 @@ test("from the eyes a shovel or short throw goes straight to the catcher's size"
     assert.ok(oneWay(all), `${route} swells`);
     assert.ok(peak(all) <= M.Z.heldLength() + 1e-9);
     assert.ok(worst(all) < 0.035, `${route} steps ${worst(all)}`);
+  }
+});
+
+test("a dump-off from the eyes adds no size while it is not receding", () => {
+  for (const eyesBall of EYES) {
+    const R = rig({ eyes: true, eyesBall }).ready();
+    // Let go well ahead of where the arc starts, so the path first comes back.
+    const hand = [R.qb.x, R.qb.y + 1.3, 2.05];
+    R.qbHand = () => hand;
+    R.run(0.3);
+    const F = R.fly(0.2, [26, 27.5]), out = F.filter((q) => q.stage === "fly");
+    assert.ok(out.length > 5);
+    near(out[1].size, TRUE * eyesBall, "holds its size until it recedes");
+    for (let i = 1; i < out.length; i++) {
+      assert.ok(out[i].away >= out[0].away - 1e-6, "never nearer the eye than at release");
+      assert.ok(out[i].size / out[i].away <= (out[i - 1].size / out[i - 1].away) * 1.005, `swells on screen at ${out[i].t}`);
+    }
+    assert.ok(out[out.length - 1].size < M.Z.heldLength() * 0.97, "part of the change is left to the catch");
+    R.catch();
+    near(R.run(0.6).size, M.Z.heldLength(), "settled in the hands");
+    assert.ok(worst(R.frames.slice(R.frames.indexOf(F[0]))) < 0.04, "gentle");
+  }
+});
+
+test("throws of 8 to 14 yards are still helped in flight, from the eyes and far off", () => {
+  for (const [T, far] of [[0.45, 8], [0.52, 10], [0.6, 14]]) {
+    const to = [26, 25 + far];
+    const E = rig({ eyes: true }).ready().fly(T, to);
+    assert.ok(peak(E) > TRUE * (far < 10 ? 1.12 : 1.25), `${far} yd from the eyes peaks at ${peak(E) / TRUE}`);
+    assert.ok(worst(E) < 0.07, `${far} yd from the eyes steps ${worst(E)}`);
+    const out = E.filter((q) => q.stage === "fly");
+    for (let i = 1; i < out.length; i++) assert.ok(out[i].size / out[i].away <= (out[i - 1].size / out[i - 1].away) * 1.001, "never swells on screen");
+    const O = rig({ cam: FAR }).ready().fly(T, to);
+    assert.ok(peak(O) > TRUE * (far < 10 ? 1.2 : 1.3), `${far} yd far off peaks at ${peak(O) / TRUE}`);
+    assert.ok(worst(O) < 0.06, `${far} yd far off steps ${worst(O)}`);
+    near(peak(rig({ cam: CHASE }).ready().fly(T, to)), M.Z.heldLength(), "true size in a close shot");
   }
 });
 

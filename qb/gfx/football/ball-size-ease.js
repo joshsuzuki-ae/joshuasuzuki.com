@@ -54,8 +54,10 @@ const reachOf = (shot) => {
   return shot.reach;
 };
 
-// A short throw gets little or none of the help.
-const longEnough = (span, far) => smooth((span - 0.3) / 0.35) * smooth((far - 6) / 8);
+// A very short throw gets none of the help; it fades in from there.
+const longEnough = (span, far) => smooth((span - 0.18) / 0.17) * smooth((far - 4.5) / 4);
+// 1 on a quick throw, 0 on one long enough to take its time.
+const quickness = (span) => 1 - smooth((span - 0.5) / 0.3);
 
 // Share of the picture's height a ball `size` long fills `away` yards off.
 const shareOf = (view, size, away) => (view.perYard > 0 && view.pxH > 0 ? (size * view.perYard) / Math.max(away, 0.5) / view.pxH : 1);
@@ -78,8 +80,10 @@ const CLEAR = 0.04, PACE = 1.1, LONGEST = 0.5;
 export function flightGrowth(t, span, by, back = 1) {
   const room = span - CLEAR;
   if (room <= 0 || by <= 1e-6) return 0;
-  const both = 1 + back, most = (PACE * room) / both, g = Math.min(by, most);
-  const up = Math.min(Math.max(0.3, g / PACE), LONGEST, room / both), down = Math.min(Math.max(0.3 * back, (g * back) / PACE), LONGEST, room - up);
+  // A quick throw seen small may grow faster.
+  const pace = PACE * (1 + quickness(span));
+  const both = 1 + back, most = (pace * room) / both, g = Math.min(by, most);
+  const up = Math.min(Math.max(0.3, g / pace), LONGEST, room / both), down = Math.min(Math.max(0.3 * back, (g * back) / pace), LONGEST, room - up);
   const rise = even((t - CLEAR) / up), fall = down > 1e-4 ? even((span - t) / down) : 1;
   return g * rise * (1 - back * (1 - fall));
 }
@@ -102,7 +106,7 @@ export function outsideFlight(c, shot, F, at, s1, taken) {
   const top = readable(Math.max(base, truth * (1 + (ask - 1) * help)), at, false);
   const by = Math.log(Math.max(1, top / base)) * long;
   // Seen small where it arrives, it keeps some of its help into the hands.
-  const keep = 0.5 * (1 - smooth((there - 0.012) / 0.012));
+  const keep = Math.max(0.5 * (1 - smooth((there - 0.012) / 0.012)), 0.65 * quickness(span) * help);
   return base * Math.exp(flightGrowth(tt, span, by, taken * (1 - keep)));
 }
 
@@ -114,7 +118,7 @@ const LEAVE = 0.8, RATE = 0.7;
 // takes up its flying size, however fast it leaves.
 const EYES_CLEAR = 0.03, EYES_RISE = 0.33;
 // From the eyes a throw is ordinary sooner than seen from outside.
-const eyesLong = (span, far) => smooth((span - 0.3) / 0.25) * smooth((far - 7) / 6);
+const eyesLong = (span, far) => smooth((span - 0.16) / 0.2) * smooth((far - 4.8) / 4);
 
 // Log growth allowed `away` yards from the eye, easing in.
 function recede(away) {
@@ -142,20 +146,37 @@ function settleShare(tt, span, grows, long) {
   return early + (late - early) * long;
 }
 
+// Seconds a throw from the eye waits before it grows: until its path has
+// carried it clear of where it was let go. Found once, at release.
+function waitOf(c, shot, span) {
+  if (shot.wait !== undefined) return shot.wait;
+  const d0 = c.away(shot.path.at(shot.lag)), n = 32, at = (i) => c.away(shot.path.at(shot.lag + (span * i) / n));
+  let i = 1;
+  while (i < n && at(i) < d0 * 1.02) i++;
+  // A path that sets off outward is clear at once.
+  const t = (span * (i - 1)) / n;
+  return (shot.wait = t < 0.02 ? 0 : t);
+}
+
 // Drawn length in flight of a ball thrown from the viewer's own hand.
 export function eyesFlight(c, shot, F, at, s1, taken) {
   const { scale, away, readable } = c, { since, tt, span, left, flip, end } = F;
   const peak = Math.max(ASKED, peakOf(c, shot, since)), long = flip ? 0 : eyesLong(span, reachOf(shot) / scale);
-  const base = between(shot.s0, s1, settleShare(tt, span, s1 > shot.s0, long));
+  const grows = s1 > shot.s0;
+  // What a delayed start leaves over goes to the catch.
+  const wait = grows && long < 1 && !flip ? waitOf(c, shot, span) : 0;
+  const base = between(shot.s0, s1, settleShare(tt - wait * (1 - long), span - wait * (1 - long), grows, long));
   if (long <= 0) return base;
   const full = TRUE_LENGTH * scale * peak, by = Math.log(Math.max(1, full / base)) * long;
-  // Eases in, so nothing is added while it is still large on screen.
-  const u = clamp((tt - EYES_CLEAR) / Math.min(EYES_RISE, Math.max(0.28, span * 0.6))), rise = 0.25 * u + 0.75 * smooth(u);
+  // Eases in, so nothing is added while it is still large on screen. A
+  // quick throw sets off sooner.
+  const quick = quickness(span), clear = EYES_CLEAR * (1 - 0.5 * quick);
+  const u = clamp((tt - clear) / Math.min(EYES_RISE, Math.max(0.24, span * 0.55))), rise = 0.25 * u + 0.75 * smooth(u) + quick * 0.4 * (u - smooth(u));
   // Past that it grows only as far as staying readable asks.
   const more = Math.log(readable(full, at, true) / full) * long * rise;
   const g = lesser(recede(away(at) / scale), by) * rise + more;
   // Far off it stays readable; the catch takes up the rest.
-  const keep = 0.8 * clamp((away(end) / scale - 5) / 15);
+  const far = away(end) / scale, keep = Math.max(0.8 * clamp((far - 5) / 15), 0.5 * quick * clamp((far - 4) / 6));
   const back = taken * (1 - keep);
   return base * Math.exp(g * (1 - back * (1 - even(left / Math.min(0.3, span * 0.4)))));
 }
@@ -163,3 +184,28 @@ export function eyesFlight(c, shot, F, at, s1, taken) {
 // Drawn length of a missed ball seen from the eye: true size close by,
 // a little larger far off.
 export const eyesLoose = (scale, away) => TRUE_LENGTH * scale * (1 + 0.25 * smooth((away / scale - 4) / 10));
+
+// A very short throw from a hand held out ahead of where the arc starts
+// would first come back toward the eye and swell on screen. Its path is
+// kept no nearer the eye than it was let go, along the same line of
+// sight. `path` as drawnPath() gives.
+const HOLD_OFF = 0.3;
+export function outward(c, path) {
+  const E = c.view.at.slice(), { lag, span, T } = path;
+  const off = (p) => Math.hypot(p[0] - E[0], p[1] - E[1], p[2] - E[2]);
+  const r0 = off(path.at(lag)), r1 = off(path.at(T));
+  if (r0 < 0.2 || r1 < r0 * 1.3) return path;
+  let near = r0;
+  for (let i = 1; i < 16; i++) near = Math.min(near, off(path.at(lag + (span * i) / 16)));
+  if (near > r0 - 0.005) return path;
+  const most = HOLD_OFF * c.scale;
+  return {
+    ...path,
+    at(t) {
+      const p = path.at(t), u = clamp((t - lag) / span), r = off(p);
+      if (u <= 0 || u >= 1 || r >= r0 || r < 1e-3) return p;
+      const k = 1 + (Math.min(r0 - r, most) * (1 - smooth((u - 0.6) / 0.4))) / r;
+      return [E[0] + (p[0] - E[0]) * k, E[1] + (p[1] - E[1]) * k, E[2] + (p[2] - E[2]) * k];
+    },
+  };
+}
