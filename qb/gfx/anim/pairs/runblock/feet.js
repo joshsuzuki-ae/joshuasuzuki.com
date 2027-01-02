@@ -45,6 +45,9 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
       const dx = cx - n[0], dy = cy - n[1], d = hypot2(dx, dy);
       if (d < n[2] && d > 1e-4) { const push = Math.min(n[2] - d, 0.2); cx += (dx / d) * push; cy += (dy / d) * push; }
     }
+    // Feet stay on his own side of the ground between the two.
+    const W = o.wall;
+    if (W) { const over = (cx - W[0]) * W[2] + (cy - W[1]) * W[3]; if (over > 0) { cx -= W[2] * over; cy -= W[3] * over; } }
     const reach = (0.7 + 0.75 * run) * k, dx = cx - f.fx, dy = cy - f.fy, d = hypot2(dx, dy);
     if (d > reach) { cx = f.fx + (dx / d) * reach; cy = f.fy + (dy / d) * reach; }
   }
@@ -60,17 +63,26 @@ export function createFeet(P, R, { width = 0.2, stagger = 0.12, lead = 1, dur = 
         const d = hypot2(dx, dy);
         if (d > 0.35) { dx *= 0.35 / d; dy *= 0.35 / d; }
         f.x += dx; f.y += dy; f.z0 = clamp(b[2] - floor, 0, 0.3);
+        const W = o.wall;
+        if (W) { const over = (f.x - W[0]) * W[2] + (f.y - W[1]) * W[3] - 0.08 * k; if (over > 0) { f.x -= W[2] * over; f.y -= W[3] * over; } }
       }
       f.gx = f.x; f.gy = f.y;
     }
   };
 
-  // o: { back, wide, stag, heel, churn 0..1, tempo, others, cross, free, drag }
+  // o: { back, wide, stag, heel, churn 0..1, tempo, others, cross, free, drag, wall: [x, y, nx, ny] }
   st.update = (bx, by, vx, vy, yaw, o) => {
     fx = Math.cos(yaw); fy = Math.sin(yaw);
     const sp = hypot2(vx, vy), run = sat((sp - 1.2) / 2.6);
     st.landed = -1;
-    const err = (f) => { if (f.t < 1) return -1; home(f, bx + vx * 0.06, by + vy * 0.06, o); return hypot2(cx - f.x, cy - f.y) + Math.abs(wrap(yaw + f.S.sg * splay - f.yaw)) * 0.12; };
+    const W = o.wall;
+    const err = (f) => {
+      if (f.t < 1) return -1;
+      home(f, bx + vx * 0.06, by + vy * 0.06, o);
+      // A foot the fight has carried over into the other man's ground steps back.
+      const over = W ? Math.max(0, (f.x - W[0]) * W[2] + (f.y - W[1]) * W[3] - 0.06 * k) : 0;
+      return hypot2(cx - f.x, cy - f.y) + Math.abs(wrap(yaw + f.S.sg * splay - f.yaw)) * 0.12 + (over > 0 ? 0.2 * k + over * 2 : 0);
+    };
     const e0 = err(feet[0]), e1 = err(feet[1]), far = Math.max(e0, e1);
     // The other foot may leave before this one lands when he is moving.
     const gate = lerp(lerp(o.churn > 0.6 ? 0.85 : 1, 0.45, sat((sp - 0.8) / 2.4)), 0.5, sat((far - 0.3 * k) / 0.25) * 0.9);
