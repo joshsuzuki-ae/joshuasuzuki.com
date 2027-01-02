@@ -4,8 +4,9 @@
 import { clamp, lerp, smooth, createTrack, trackPlan, trackTo } from "./track.js";
 
 // A man's half width and height as drawn, and what linemen add. `see` is
-// the heights on the watched man the look tries to reach.
-export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.15, from: 1.3, gap: 2.5 });
+// the heights on the watched man the look tries to reach. Men nearer than
+// `room` stay drawn, eased off to about that far (mesh-keep.js).
+export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.15, from: 0.3, room: 1.15, gap: 2.5 });
 // The lean: `most` yards either way, tried in `steps`; `cost` per yard
 // keeps it small. It takes `quick` to `slow` seconds. (His hands stay with
 // a camera within `reach` of his eyes.) While he leans, up to `hold` yards
@@ -39,10 +40,15 @@ export function hidden(s, ex, ey, ez, x, y, skip, ahead = 0) {
       const on = ahead > 0 ? carry(p, ahead) : 0;
       const px = p.x + (p.vx || 0) * on - ex;
       const py = p.y + (p.vy || 0) * on - ey;
-      const along = px * ux + py * uy;
+      let along = px * ux + py * uy;
       if (along < SIGHT.from || along > d - SIGHT.gap) continue;
-      const off = px * uy - py * ux;
+      let off = px * uy - py * ux;
       if (off > 1 || off < -1) continue;
+      if (along < SIGHT.room) {
+        const out = SIGHT.room / Math.max(0.3, Math.min(SIGHT.room, Math.hypot(px, py)));
+        along *= out;
+        off *= out;
+      }
       const big = isBig(p);
       const hw = SIGHT.body + (big ? SIGHT.wide : 0);
       const top = SIGHT.top + (big ? SIGHT.big : 0);
