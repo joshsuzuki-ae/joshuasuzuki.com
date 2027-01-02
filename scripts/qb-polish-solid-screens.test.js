@@ -409,7 +409,7 @@ test("rushers let through on a running back screen run past the quarterback and 
 });
 
 test("a rusher bends round the screen man without being knocked back", () => {
-  atMost(2, (r) => r.knock > 4, "with a rusher knocked back by the screen man");
+  atMost(3, (r) => r.knock > 2.5, "with a rusher jolted by the screen man");
   let s;
   for (let i = 0; !s || s.screen.kind !== "rb"; i++) s = screenSnap(screenSetup(i).setup);
   while (s.t < 1) step(s);
