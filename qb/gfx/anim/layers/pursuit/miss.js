@@ -199,9 +199,11 @@ export function timeMiss(M, len) {
   // Short of time the climb runs a little over, and both ends give.
   if (M.by && M.by.on) {
     // Down at once, and kept low for most of the time he is out.
-    const end = (M.end = Math.max(len + 0.15, Math.min(S.least + 0.1, len + OVER)));
     M.fall = Math.min(S.tFall + 0.04, PASS.fall + (M.style === "drop" ? 0.06 : 0));
-    M.rise = clamp(end - M.fall - 0.2, Math.max(0.58, S.tRise * 0.85), S.tRise * 1.1);
+    const want = Math.max(len + 0.15, Math.min(S.least + 0.1, len + OVER));
+    M.rise = clamp(want - M.fall - 0.2, Math.max(0.58, S.tRise * 0.85), S.tRise * 1.1);
+    // Even the shortest leaves time to settle from the landing.
+    M.end = Math.max(want, M.fall + M.rise + 0.14);
     return;
   }
   const end = (M.end = Math.max(len, Math.min(S.least, len + OVER)));

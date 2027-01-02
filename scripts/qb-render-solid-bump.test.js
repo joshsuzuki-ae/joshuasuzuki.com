@@ -202,6 +202,10 @@ test("a missed tackler always goes down, beside the carrier", () => {
   const X = { style: "sprawl", by: M.pass.createBy() };
   X.by.on = true; timeMiss(X, 1);
   assert.ok(X.fall <= 0.45 && X.end >= 1 && X.end <= 1.4);
+  for (const style of ["sprawl", "trip", "drop"]) {
+    X.style = style; timeMiss(X, 0.4);
+    assert.ok(X.end - X.rise - X.fall > 0.1, `${style}: time to settle`);
+  }
 
   const B = M.pass.createBy();
   M.pass.foreBy(B, 0.5, -1.5, 0, -4, 0, 6, 1);
