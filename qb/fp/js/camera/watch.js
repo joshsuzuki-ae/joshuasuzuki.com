@@ -378,8 +378,9 @@ export function watch(f, view, s, ctx, g, dt, cut, kit) {
   // (After the whistle the page asks for more when he is still hidden.)
   const over = (run.on ? (kit.may ? RUN.lift * (ctx.calm ? 0.6 : 1) : 0) : Math.max(rise, (ctx.calm ? 0.6 : 1) * f.over)) * down;
   const z = f.ez + Math.max(over, Math.min(Math.max(over + 0.3, CLEAR.after), over + (ctx.lift || 0)));
-  if (!cut) {
-    const look = kit.may && (what === "air" || what === "carry") && !dead && (thrown || run.on);
+  // (From contact on, whoever stepped aside stays there.)
+  if (!cut && !(dead && what === "carry")) {
+    const look = kit.may && (what === "air" || what === "carry") && (thrown || run.on);
     // (From where the lean is taking the head.)
     const ax = run.on ? f.ex : bx + sight.rx * sight.want;
     const ay = run.on ? f.ey : by + sight.ry * sight.want;

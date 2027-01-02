@@ -12,7 +12,7 @@ export const SIGHT = Object.freeze({ body: 0.36, wide: 0.08, top: 2.05, big: 0.1
 export const LEAN = Object.freeze({ most: 0.55, steps: 5, cost: 0.15, least: 0.05, quick: 0.45, slow: 1.1 });
 // Easing aside: `most` yards, out at `pace` yards a second when the catch
 // is near (`easy` with time to spare) and home at `back`.
-export const ASIDE = Object.freeze({ most: 1.0, pace: 2.4, easy: 1.4, back: 0.7, room: 0.75, ahead: 1.0, keep: 2.8, many: 8 });
+export const ASIDE = Object.freeze({ most: 1.0, deep: 0.3, pace: 2.4, easy: 1.4, back: 0.7, room: 0.75, ahead: 1.0, keep: 2.8, many: 8 });
 
 const isBig = (p) => p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE";
 const HEIGHTS = [1.2, 1.55, 1.9];
@@ -191,6 +191,9 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
     G.ex = ex;
     G.ey = ey;
     G.look = Math.min(ahead, ASIDE.ahead);
+    // (Further off, a man may go a little further and nearer the catch.)
+    const deep = smooth((d - 20) / 10);
+    const keep = ASIDE.keep - 0.4 * deep;
     for (let side = 0; side < 2; side++) {
       const list = side ? s.defense : s.offense;
       if (!list) continue;
@@ -198,7 +201,7 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         const p = list[i];
         if (p === s.qb || p.id === skip || p.id === s.carrier || p.down > 0) continue;
         const along = alongOf(p);
-        if (along < 1 || along > d - ASIDE.keep) continue;
+        if (along < 1 || along > d - keep) continue;
         const off = offOf(p);
         const big = isBig(p);
         const t = along / d;
@@ -208,7 +211,7 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         const under = smooth((top + 0.2 - (ez + (1.15 - ez) * t)) / 0.35);
         const across = (p.vx || 0) * uy - (p.vy || 0) * ux;
         // (A man crossing the look briskly is through it in a moment.)
-        const k = under * smooth((d - ASIDE.keep - along) / 1.2) * gain * (big ? 1 : 1 - smooth((Math.abs(across) - 3.5) / 2));
+        const k = under * smooth((d - keep - along) / lerp(1.2, 0.6, deep)) * gain * (big ? 1 : 1 - smooth((Math.abs(across) - 3.5) / 2));
         if (k <= 0.01) continue;
         const mate = mateOf(s, p.id);
         let q = mate && mate !== skip && mate !== s.carrier && s.byId ? s.byId[mate] : null;
@@ -228,7 +231,8 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
         // look, they are let back.
         const u = Math.max(Math.min(off * way, off2 * way), mid * way - 0.25);
         const need = room - u;
-        const want = Math.min(ASIDE.most, Math.max(0, need)) * k * (1 - smooth((need - ASIDE.most - 0.5) / 0.4));
+        const most = ASIDE.most + ASIDE.deep * deep * smooth((along - 8) / 6);
+        const want = Math.min(most, Math.max(0, need)) * k * (1 - smooth((need - most - 0.5) / 0.4));
         if (want <= 0.01) continue;
         m = m || take(o, p.id, way);
         if (!m) continue;
@@ -246,7 +250,7 @@ export function stepAside(o, s, ex, ey, ez, x, y, skip, ahead, dt, on, gain = 1)
       }
     }
   }
-  const pace = lerp(ASIDE.pace, ASIDE.easy, smooth((ahead - 0.6) / 0.8));
+  const pace = lerp(ASIDE.pace, ASIDE.easy, smooth((ahead - 0.7) / 0.8));
   for (let i = 0; i < o.n; i++) {
     const m = o.men[i];
     const e = m.want - m.by;

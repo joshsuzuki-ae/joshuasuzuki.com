@@ -58,7 +58,8 @@ function begin(o, s, ctx, look) {
   o.back = o.held = 0;
   const d = s.drop;
   if (!ctx.opens || !d || !d.rpo || d.run || s.noPass || !s.reads || !s.byId || s.t > 0.3) return;
-  if (Math.abs(look) > OPEN.own) return;
+  // (An upright screen has an opening turn of its own.)
+  if (Math.abs(look) > OPEN.own || (ctx.aspect > 0 && ctx.aspect < 0.75)) return;
   if (d.shovel) {
     const key = s.conflictId && s.byId[s.conflictId];
     if (key) {
@@ -114,8 +115,10 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
   let top = OPEN.home;
   let push = OPEN.push;
   const q = kit.aim && s.phase === "live" && s.throwQueue && s.byId ? s.byId[s.throwQueue.id] : null;
-  // A play fake's own turn has the head.
-  const faking = !!(f.turn && f.turn.live);
+  // A throw pressed during a play fake is left to the fake's own turn,
+  // whether or not that turn is switched on.
+  const d = s.drop;
+  const faking = !!(f.turn && f.turn.live) || (!!q && !!d && d.fake > 0 && !(d.mesh || d.run || d.rpo || d.option || d.shovel) && (s.throwQueue.t0 ?? s.t) < Math.max(d.setTime || 0, d.fake + 1.2));
   if (kit.aim && s.phase === "live" && !faking && s.ball && s.ball.state === "held") {
     const room = roomOf(view.fov, ctx.aspect);
     if (q) {
@@ -132,8 +135,8 @@ export function stepOpen(f, view, s, ctx, dt, kit) {
         o.top = topFor(Math.abs(off) - farFor(room), wait + flight * TURN.due, ctx.calm, room);
       }
       want = wrap(to + o.leave - look);
-      // Never back away from him when he is already inside the slack.
-      if (want * wrap(to - look) < 0 && Math.abs(wrap(to - look - k.x)) <= Math.abs(o.leave) + 0.02) want = k.x;
+      // Never back away from him once he is inside the slack.
+      if ((want - k.x) * o.leave > 0) want = k.x;
       top = o.top;
       push = TURN.push;
       wide = o.wide;
