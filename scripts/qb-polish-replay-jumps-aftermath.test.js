@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DT, PHASES, snap, record } from "./qb-camera-plays.js";
 import { command, step } from "../qb/js/sim/engine.js";
+import { SOLID } from "../qb/js/sim/solid.js";
 import { createAftermath as createPage } from "../qb/fp/js/motion/aftermath.js";
 import { createStateOverlay, replayViewState } from "../qb/fp/js/view.js";
 import { parseClips } from "../qb/js/gameday/captured.js";
@@ -21,6 +22,14 @@ const env = {
   builds: describeBuilds({ receiver: await parseGlb(bytes("gfx/anim/assets/receiver_lod1.glb"), false) }, parseLibrary(bytes("gfx/anim/locomotion/assets/locomotion.bin"))),
 };
 
+// Runs `fn` on snaps without solid bodies, where a receiver is
+// drawn detouring round the quarterback.
+function unsolid(fn) {
+  const was = SOLID.on;
+  SOLID.on = false;
+  try { return fn(); } finally { SOLID.on = was; }
+}
+
 // The engine refuses a run before 0.6 of the drop.
 function scrambled(date, book) {
   const s = snap(date, book), frames = [];
@@ -36,11 +45,11 @@ function scrambled(date, book) {
 
 // A scramble in which a receiver is about to run through the quarterback
 // as the whistle blows, so that he is drawn detouring round him.
-function crossing() {
+function crossing(back = 0.4) {
   const G = scrambled("2027-01-04", "johnson"), { s, frames } = G, all = [...s.offense, ...s.defense], last = frames.length - 1;
   assert.equal(s.result.kind, "scramble");
   const q = all.indexOf(s.qb) * 7, mate = s.offense.find((p) => p.pos === "WR"), k = all.indexOf(mate) * 7;
-  const end = frames[last], x = end[q] - 0.1, y = end[q + 1] - 0.4;
+  const end = frames[last], x = end[q] - 0.1, y = end[q + 1] - back;
   for (let i = 0; i <= last; i++) frames[i].set([x, y - (last - i) * 5 * DT, Math.PI / 2, 0, 5, 0], k);
   return { ...G, all, last, mate };
 }
@@ -77,6 +86,7 @@ function runOff(R, G) {
   R.rewind(); R.draw();
   while (R.lp.i < G.last - 1) R.step();
   const a = R.under().avoid, detour = a ? Math.hypot(a[0], a[1]) : 0;
+  const m = R.d.men.find((o) => o.id === G.mate.id), off = Math.hypot(m.offX || 0, m.offZ || 0);
   let was = R.hips();
   R.step();
   assert.ok(R.d.loose && !R.d.cut, "runs on into the aftermath without a cut");
@@ -84,16 +94,28 @@ function runOff(R, G) {
   const first = far(was, R.hips());
   let worst = 0;
   for (let i = 0; i < 40; i++) { was = R.hips(); R.step(); worst = Math.max(worst, far(was, R.hips())); }
-  return { detour, first, worst };
+  return { detour, off, first, worst };
 }
 
-const G = crossing();
+const G = unsolid(() => crossing());
 
 test("a receiver detouring round the quarterback does not jump as the aftermath begins", () => {
   const R = rig(G);
   for (const loop of [1, 2]) {
     const r = runOff(R, G);
     assert.ok(r.detour > 0.4, `he is detouring at the whistle (${r.detour})`);
+    assert.ok(r.first < 0.2, `loop ${loop}: moves ${r.first} yd on the first frame`);
+    assert.ok(r.worst < 0.25, `loop ${loop}: moves ${r.worst} yd in a later frame`);
+  }
+});
+
+test("with solid bodies a receiver kept off the quarterback does not jump as the aftermath begins", () => {
+  const P = crossing(0.2), R = rig(P);
+  assert.equal(P.s.solid, 1);
+  for (const loop of [1, 2]) {
+    const r = runOff(R, P);
+    assert.equal(r.detour, 0, "he takes no detour");
+    assert.ok(r.off > 0.1, `he is kept off him at the whistle (${r.off})`);
     assert.ok(r.first < 0.2, `loop ${loop}: moves ${r.first} yd on the first frame`);
     assert.ok(r.worst < 0.25, `loop ${loop}: moves ${r.worst} yd in a later frame`);
   }
