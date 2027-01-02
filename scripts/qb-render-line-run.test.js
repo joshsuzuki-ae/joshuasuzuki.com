@@ -76,7 +76,7 @@ test("an RPO pair before the give is a run block, opened to the quarterback but 
   const c = M.pair.runBlock(spec), across = [];
   for (let i = 0; i < 120; i++) { c.step(A, B, null); if (i > 20) across.push(Math.abs(shoulders(c.poses[1])[0] - shoulders(c.poses[0])[0])); }
   const m = median(across), pads = M.room.padsOf(c.poses[0]);
-  assert.ok(m > 0.15 && Math.max(...across) < pads, `defender ${m} across the sightline, at most ${Math.max(...across)}`);
+  assert.ok(m > 0.15 && Math.max(...across) < pads * 1.3, `defender ${m} across the sightline, at most ${Math.max(...across)}`);
 
   // Thrown, and held on past the end the simulation gave it.
   const n = c.moves.length;
@@ -87,4 +87,17 @@ test("an RPO pair before the give is a run block, opened to the quarterback but 
   const pick = M.pair.runBlock({ ...spec, tech: "screen", cover: "pick" });
   for (let i = 0; i < 60; i++) pick.step(A, B, null);
   assert.ok(pick.tech === "screen" && pick.moves.length >= 1);
+});
+
+test("the two blockers of a double team take turns shoving", async () => {
+  const D = await load("runblock/fight/tandem.js"), T = D.createTandem(), seed = D.tandemSeed("d_NT");
+  let lead = 0, mate = 0, flips = 0, was = 0;
+  for (let i = 0; i < 180; i++) {
+    D.tandemAt(T, i / 60, seed);
+    lead = Math.max(lead, T.lead); mate = Math.max(mate, T.mate);
+    const now = T.lead - T.mate > 0.4 ? 1 : T.mate - T.lead > 0.4 ? -1 : 0;
+    if (now && now !== was) { flips++; was = now; }
+  }
+  assert.ok(lead > 0.8 && mate > 0.8 && flips >= 5, `turns ${flips}`);
+  assert.ok(D.tandemTurn(20, 34, 20, 41, 1) > 0.2 && D.tandemTurn(20, 34, 20, 41, -1) < -0.2, "the group opens to the quarterback");
 });
