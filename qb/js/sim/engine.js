@@ -4018,6 +4018,10 @@ export function leadPoint(state, r, typeKey) {
   return plainLead(state, r, typeKey);
 }
 // (lane-read.js moves that lead round a body in the lane.)
+// The ball and the lead a route asks for, whoever stands in the lane: for
+// watching, tick after tick, where one defender will be.
+export const routeThrow = (state, r) => (state.physics === 2 ? pickThrow(state, r, 1.2 + SHIFT) : autoThrowType(state, r));
+export const routeLead = (state, r, typeKey) => plainLead(state, r, typeKey);
 const LANE_HOW = { lead: plainLead, arm: leadArm, moving: (state, r, type) => !!runFor(state, r, r, type) };
 function plainLead(state, r, typeKey) {
   if (state.free && runFor(state, r, r, typeKey)) return freeLead(state, r, typeKey);
