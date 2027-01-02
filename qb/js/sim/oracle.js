@@ -1,4 +1,4 @@
-import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanOnly } from "./oracle-replay.js";
+import { newKey, watchSeed, studySnap, sameSack, sackSnap, scanSnap, scannedSack, scanOnly } from "./oracle-replay.js";
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
@@ -335,7 +335,7 @@ export function analyzeSnap(setup, opts = {}) {
   // the first the game allows).
   const snapAt = opts.snapAt === undefined ? SNAP_AT_CLOCK : opts.snapAt;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = freshSnap(setup, {}, snapAt, true);
+  const scan = opts.sackT === undefined ? scanSnap(() => freshSnap(setup, {}, snapAt, true)) : freshSnap(setup, {}, snapAt, true);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -374,6 +374,7 @@ export function analyzeSnap(setup, opts = {}) {
   const seen = { inMotion: null };
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
+    scannedSack(scan, horizon, sackT);
     for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon, 0, 0, at === null ? seen : null));
     // A press lands on any frame: the first chance and the early count a frame
     // or two either side too (a blitz can get home on one and not the next).

@@ -9,7 +9,8 @@
 //                start from the same state, and then the rush gets home at
 //                the same time. That state is played once.
 //   sackSnap     such a snap is known before its bodies are planned, so
-//                they are not planned again.
+//                they are not planned again. The key's own scan counts as
+//                one played.
 //   unseen       what only the picture or the grade reads is not kept up.
 //
 // Anything in a snap's state that can't be copied or compared (a closure
@@ -22,7 +23,7 @@ import { copyRng, rngStands } from "./rng.js";
 
 // Switches and counts, for the tests that hold the fast way to the plain one.
 // `windup`: the fewest throws of one study worth sharing the windup for.
-export const REPLAY = { shared: true, sacks: true, early: true, unseen: true, every: 60, windup: 4 };
+export const REPLAY = { shared: true, sacks: true, early: true, scanned: true, unseen: true, every: 60, windup: 4 };
 export const replayed = { copies: 0, sacks: 0, windups: 0 };
 
 const OBJ = Object.prototype;
@@ -447,7 +448,7 @@ function sameSacks() {
     if (s.phase !== "live") return run();
     const at = early && early.s === s && (early.had || early).horizon === horizon ? early : look(s, horizon, false);
     early = null;
-    if (at === null) return run();
+    if (at === null || at.none) return run();
     if (at.had) {
       replayed.sacks++;
       return at.had.r;
@@ -461,8 +462,9 @@ function sameSacks() {
   const build = (horizon, make) => {
     early = null;
     askAtSnap((s) => {
-      early = look(s, horizon, true);
-      return !!(early && early.had);
+      if (early) return false;
+      early = look(s, horizon, true) || { s, none: true, horizon };
+      return !!early.had;
     });
     try {
       return make();
@@ -470,12 +472,28 @@ function sameSacks() {
       askAtSnap(null);
     }
   };
-  return { play, build };
+  // The scan was built before its horizon was known.
+  const scanned = (s, horizon, r) => {
+    const at = early;
+    early = null;
+    if (at && at.s === s && at.print) at.group.push({ print: at.print, horizon, before: true, r });
+  };
+  return { play, build, scanned };
 }
 
 // The snap `make()` builds for sameSack(s, horizon, ...).
 export function sackSnap(horizon, make) {
   return key && REPLAY.sacks && REPLAY.early ? key.sacks.build(horizon, make) : make();
+}
+
+// The key's scan, built as a sack snap is: `scanSnap` builds it and
+// `scannedSack` tells when the rush got home on it, played to `horizon`.
+export function scanSnap(make) {
+  return key && REPLAY.sacks && REPLAY.early && REPLAY.scanned ? unseen(key.sacks.build(NaN, make)) : make();
+}
+
+export function scannedSack(s, horizon, r) {
+  if (key && REPLAY.sacks && REPLAY.early && REPLAY.scanned) key.sacks.scanned(s, horizon, r);
 }
 
 export function sameSack(s, horizon, run) {
