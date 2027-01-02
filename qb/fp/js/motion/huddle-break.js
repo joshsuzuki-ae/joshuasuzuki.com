@@ -173,7 +173,7 @@ export function createBreak(s, jog = 1.6, eyes = true, half = 0.84) {
     const back = !qb && !big && inBackfield(s, p);
     const m = { id: p.id, qb, big, back, x0: h.x, y0: h.y, x1: p.x, y1, D: Math.hypot(dx, y1 - h.y), f0: h.facing, f1: Number.isFinite(p.facing) ? p.facing : DOWNFIELD,
       ox: D > 1e-3 ? dx / D : 0, oy: D > 1e-3 ? dy / D : 1, ix: 0, iy: 1, swing: 0, swing0: 0, swingW: 0, side: 1, r: u, w, z, far: clamp(D / 16, 0, 1), rank: big ? order.indexOf(p) / Math.max(1, line.length - 1) : 0,
-      t0: 0, tT: 0.5, go: 0, v: 0, land: 0, end: 0, span: 0, late: 0, whole: false, hopAt: 0, top: 0, ra: 0.4, rb: 0.5, hx: 0, hy: 1, flank: false,
+      t0: 0, tT: 0.5, tT0: 0.5, go: 0, v: 0, land: 0, end: 0, span: 0, late: 0, whole: false, hopAt: 0, top: 0, ra: 0.4, rb: 0.5, hx: 0, hy: 1, flank: false,
       x: h.x, y: h.y, vx: 0, vy: 0, face: h.facing, lead: h.facing, moving: false, there: false, going: false, hopped: false, u: 0 };
     // The way out. A back, whose spot is near the huddle, keeps ahead of the line.
     m.flank = back && s.qb.y < s.los - 3;
@@ -188,7 +188,7 @@ export function createBreak(s, jog = 1.6, eyes = true, half = 0.84) {
     m.side = h.x - q.x > 0.2 ? 1 : h.x - q.x < -0.2 ? -1 : u < 0.5 ? 1 : -1;
     m.swing0 = qb ? 0 : swingTo(m, Math.atan2(m.oy, m.ox));
     m.swingW = qb ? 0 : swingTo(m, back ? m.f1 + clamp(wrap(Math.atan2(dy, dx) - m.f1), -1.2, 1.2) : Math.atan2(dy, dx));
-    m.tT = BREAK.turn + BREAK.turnPer * Math.abs(m.swing0) + 0.08 * w;
+    m.tT = m.tT0 = BREAK.turn + BREAK.turnPer * Math.abs(m.swing0) + 0.08 * w;
     m.v = (qb ? BREAK.qb : m.flank ? 2 : back ? BREAK.back : big ? BREAK.line : BREAK.skill * (0.8 + 0.2 * m.far)) * (0.93 + 0.14 * z);
     m.land = (qb ? BREAK.landQb : big ? BREAK.landLine * (s.qb.y > s.los - 2.2 ? 0.75 : 1) : BREAK.land) * (0.9 + 0.2 * w);
     m.late = qb ? 0.03 : BREAK.settle + 0.2 * z * (1 - 0.5 * m.far);
@@ -205,9 +205,10 @@ function swingTo(m, way) {
 }
 
 // The row nearest the line of scrimmage leaves first.
-function stagger(m, spread) {
+function stagger(m, spread, quick = 1) {
+  m.tT = m.tT0 * quick;
   if (m.qb) { m.t0 = 0; m.go = 0.25 + 0.3 * spread; return; }
-  m.t0 = spread * (m.big ? 0.15 + 0.85 * m.rank : m.back ? 0.2 * m.r : 0.4 * m.r * (1.2 - 0.5 * m.far));
+  m.t0 = spread * (m.big ? (quick < 0.95 ? 0.05 : 0.15) + 0.85 * m.rank : m.back ? 0.2 * m.r : 0.4 * m.r * (1.2 - 0.5 * m.far));
   m.go = m.t0 + (m.back ? 0.3 : BREAK.go) * m.tT;
 }
 
@@ -228,9 +229,9 @@ export function plan(B, early) {
   B.walk = B.jog + BREAK.more; B.total = early + B.walk;
   const arrive = clamp(B.total * BREAK.arrive, BREAK.arriveLeast, BREAK.arriveMost);
   B.cutAt = B.total - arrive;
-  const spread = BREAK.stagger * clamp(B.cutAt / 1.6, 0.8, 1.3);
+  const spread = BREAK.stagger * clamp(B.cutAt / 1.6, 0.75, 1.3), quick = B.cutAt < 1.6 ? 0.84 : 1;
   for (const m of B.men) {
-    stagger(m, spread);
+    stagger(m, spread, quick);
     m.whole = false; m.swing = m.swing0; m.hopAt = B.cutAt;
     m.end = B.total - m.late; m.span = m.end - B.cutAt;
     m.hx = m.ix; m.hy = m.iy; m.top = m.land;
