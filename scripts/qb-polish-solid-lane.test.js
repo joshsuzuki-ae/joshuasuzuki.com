@@ -6,7 +6,7 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import { createRng } from "../qb/js/sim/rng.js";
 import { launch, ballStep, inFlightContest, ballHeightAt, throwFeel } from "../qb/js/sim/ball.js";
-import { FLIGHT_BODY, laneRisk, launchBody, topOf } from "../qb/js/sim/ball-body.js";
+import { FLIGHT_BODY, laneRisk, launchBody, topOf, windUpBody } from "../qb/js/sim/ball-body.js";
 
 const DT = 1 / 60;
 const X = FIELD_WIDTH / 2;
@@ -274,4 +274,32 @@ test("in a real snap a pick in the lane on the right read on time is a tip", () 
   assert.ok(safe.s.result.savedPick);
   assert.equal(safe.s.ballTouch.kind, "tip");
   assert.ok(safe.s.ballTouch.out);
+});
+
+test("a man running in from wide is still met, and an idle wind-up reads no dice", () => {
+  const S = stage();
+  // 5 yd off the line at the release, crossing it as the ball comes.
+  put(S.lb, 10, -5, true);
+  const b = fire(S, 14, 1, 0.8);
+  S.lb.vx = 5 / ((10 / 14) * b.T);
+  S.lb.facing = 0;
+  assert.ok(fly(S, S.lb));
+  assert.equal(S.s.ballTouch.by, S.lb.id);
+
+  const s = S.s;
+  let reads = 0;
+  s.setup = { ...s.setup };
+  Object.defineProperty(s.setup, "throwSeed", { get: () => (reads++, 3), enumerable: true, configurable: true });
+  s.ball = { state: "held" };
+  s.reaches = [];
+  Object.assign(S.r, { x: X, y: Y + 16, vx: 0, vy: 0 });
+  put(S.dl, 4, 0.1);
+  S.dl.rush.phase = "engaged";
+  s.throwQueue = { id: S.r.id, t0: s.t, releaseT: s.t + 0.15, throwType: "bullet" };
+  windUpBody(s);
+  assert.equal(reads, 0);
+  S.dl.rush.phase = "free";
+  s.throwQueue = { id: S.r.id, t0: s.t, releaseT: s.t + 0.15, throwType: "bullet" };
+  windUpBody(s);
+  assert.ok(reads > 0);
 });
